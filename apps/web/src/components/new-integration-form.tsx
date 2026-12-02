@@ -18,16 +18,11 @@ export function NewIntegrationForm() {
     setPending(true);
     setError(null);
     try {
-      const body = await api<{ run: { id: string } }>("/api/integrations", {
+      const run = await api<{ id: string }>("/api/integrations", {
         method: "POST",
-        body: JSON.stringify({
-          docsUrl: data.get("docsUrl"),
-          scenario: data.get("scenario"),
-          mode: data.get("mode"),
-          app: "Calendly",
-        }),
+        body: JSON.stringify({ docsUrl: data.get("docsUrl") }),
       });
-      router.push(`/runs/${body.run.id}`);
+      router.push(`/runs/${run.id}`);
     } catch (reason) {
       setPending(false);
       setError(reason instanceof Error ? reason.message : "Could not start the run.");
@@ -39,45 +34,13 @@ export function NewIntegrationForm() {
       <div className="flex flex-col gap-2">
         <h2 className="text-xl leading-7 font-semibold text-foreground">New integration</h2>
         <p className="text-sm leading-5 text-muted-foreground">
-          Paste the API docs URL. The preview runs the Calendly demo with scripted agents and fixture data.
+          Paste the https URL of the API docs. Nest fetches and reads that page. Spec approval and production promotion both wait for you.
         </p>
       </div>
       <form className="flex flex-col gap-4" onSubmit={onSubmit}>
         <label className="flex flex-col gap-2">
           <span className="text-sm font-medium text-foreground">API docs URL</span>
-          <Input
-            name="docsUrl"
-            type="url"
-            required
-            defaultValue="https://developer.calendly.com/api-docs"
-            aria-label="API docs URL"
-          />
-        </label>
-        <label className="flex flex-col gap-2">
-          <span className="text-sm font-medium text-foreground">Scenario</span>
-          <select
-            name="scenario"
-            aria-label="Scenario"
-            className="h-10 rounded-lg border border-border bg-white px-3 text-sm"
-            defaultValue="happy"
-          >
-            <option value="happy">Happy path</option>
-            <option value="fix-loop">Tests fail, then Developer fixes</option>
-            <option value="qa-reject">QA rejects</option>
-            <option value="human-reject">Stop for a human no</option>
-          </select>
-        </label>
-        <label className="flex flex-col gap-2">
-          <span className="text-sm font-medium text-foreground">Approval</span>
-          <select
-            name="mode"
-            aria-label="Approval mode"
-            className="h-10 rounded-lg border border-border bg-white px-3 text-sm"
-            defaultValue="auto"
-          >
-            <option value="auto">Auto through spec, stop before production</option>
-            <option value="manual">Stop at spec approval</option>
-          </select>
+          <Input name="docsUrl" type="url" required placeholder="https://developer.calendly.com/api-docs" aria-label="API docs URL" />
         </label>
         {error ? (
           <p className="text-sm text-error-text" role="alert">
@@ -85,7 +48,7 @@ export function NewIntegrationForm() {
           </p>
         ) : null}
         <Button type="submit" disabled={pending} data-testid="start-run">
-          {pending ? "Starting" : "Start run"}
+          {pending ? "Reading docs" : "Start run"}
         </Button>
       </form>
     </Card>

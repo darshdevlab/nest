@@ -7,151 +7,93 @@ import type {
   DataRecord,
   Integration,
   Run,
-  Session,
+  SecretHint,
   Store,
-  User,
   Version,
 } from "./types";
 
-const DEMO_PASSWORD = "password";
-
-function seedIntegrations(): Integration[] {
-  return [
-    {
-      id: "int_calendly",
-      app: "Calendly",
-      docsUrl: "https://developer.calendly.com/api-docs",
-      status: "Live",
-      owner: "Darsh Dave",
-      lastSync: "2 min ago",
-      host: "api.calendly.com",
-      activeVersionId: "ver_calendly_1",
-    },
-    {
-      id: "int_slack",
-      app: "Slack",
-      docsUrl: "",
-      status: "Building",
-      owner: "Darsh Dave",
-      lastSync: "—",
-      host: "slack.com",
-      activeVersionId: null,
-    },
-    {
-      id: "int_salesforce",
-      app: "Salesforce",
-      docsUrl: "",
-      status: "Waiting approval",
-      owner: "Darsh Dave",
-      lastSync: "—",
-      host: "login.salesforce.com",
-      activeVersionId: null,
-    },
-    {
-      id: "int_zoom",
-      app: "Zoom",
-      docsUrl: "",
-      status: "Failing",
-      owner: "Darsh Dave",
-      lastSync: "1 hour ago",
-      host: "api.zoom.us",
-      activeVersionId: null,
-    },
-  ];
+interface Memory {
+  integrations: Integration[];
+  runs: Run[];
+  versions: Version[];
+  audit: AuditEvent[];
+  alerts: Alert[];
+  approvals: Approval[];
+  records: DataRecord[];
+  halt: Map<string, boolean>;
+  secrets: Map<string, { ciphertext: string; hint: string }>;
 }
 
-export function createMemoryStore(): Store {
-  const users: User[] = [
-    { id: "usr_darsh", email: "darsh@acme.com", name: "Darsh Dave", password: DEMO_PASSWORD },
-  ];
-  const sessions = new Map<string, Session>();
-  const integrations = new Map<string, Integration>(seedIntegrations().map((row) => [row.id, row]));
-  const runs = new Map<string, Run>();
-  const versions = new Map<string, Version>([
-    [
-      "ver_calendly_1",
-      {
-        id: "ver_calendly_1",
-        integrationId: "int_calendly",
-        tag: "v1",
-        active: true,
-        plan: { calls: [{ method: "GET", path: "/users" }] },
-      },
-    ],
-  ]);
-  const audit: AuditEvent[] = [];
-  const alerts: Alert[] = [
-    {
-      id: "al_zoom",
-      integrationId: "int_zoom",
-      level: "error",
-      message: "Zoom sync failed schema validation. Connector paused.",
-    },
-  ];
-  const approvals: Approval[] = [];
-  const records: DataRecord[] = [
-    {
-      id: "rec_ada",
-      integrationId: "int_calendly",
-      schema: "data",
-      app: "Calendly",
-      user: "ada@acme.com",
-      licence: "Acme",
-      lastActive: "2026-12-01T10:00:00Z",
-      usage: 12,
-    },
-  ];
-  let halted = false;
-
+function empty(): Memory {
   return {
-    async findUser(email) {
-      return users.find((user) => user.email === email) ?? null;
+    integrations: [],
+    runs: [],
+    versions: [],
+    audit: [],
+    alerts: [],
+    approvals: [],
+    records: [],
+    halt: new Map(),
+    secrets: new Map(),
+  };
+}
+
+function secretKey(userId: string, host: string): string {
+  return `${userId}\n${host}`;
+}
+
+export function createMemoryStore(seed: Memory = empty()): Store {
+  const db = seed;
+  return {
+    async listIntegrations(userId) {
+      return db.integrations.filter((row) => row.userId === userId);
     },
-    async createSession(user) {
-      const session = { id: randomUUID(), userId: user.id, email: user.email, name: user.name };
-      sessions.set(session.id, session);
-      return session;
-    },
-    async readSession(id) {
-      return sessions.get(id) ?? null;
-    },
-    async deleteSession(id) {
-      sessions.delete(id);
-    },
-    async listIntegrations() {
-      return [...integrations.values()];
-    },
-    async getIntegration(id) {
-      return integrations.get(id) ?? null;
+    async getIntegration(userId, id) {
+      return db.integrations.find((row) => row.userId === userId && row.id === id) ?? null;
     },
     async saveIntegration(row) {
-      integrations.set(row.id, row);
+      const index = db.integrations.findIndex((item) => item.id === row.id);
+      if (index === -1) db.integrations.push(row);
+      else db.integrations[index] = row;
     },
-    async listRuns(integrationId) {
-      return [...runs.values()].filter((run) => !integrationId || run.integrationId === integrationId);
+    async listRuns(userId, integrationId) {
+      return db.runs.filter(
+        (run) => run.userId === userId && (!integrationId || run.integrationId === integrationId),
+      );
     },
-    async getRun(id) {
-      return runs.get(id) ?? null;
+    async getRun(userId, id) {
+      return db.runs.find((run) => run.userId === userId && run.id === id) ?? null;
+    },
+    async loadRun(id) {
+      return db.runs.find((run) => run.id === id) ?? null;
     },
     async saveRun(run) {
-      runs.set(run.id, structuredClone(run));
+      const index = db.runs.findIndex((item) => item.id === run.id);
+      if (index === -1) db.runs.push(run);
+      else db.runs[index] = run;
     },
-    async listVersions(integrationId) {
-      return [...versions.values()].filter((version) => version.integrationId === integrationId);
+    async listVersions(userId, integrationId) {
+      const owned = db.integrations.find((row) => row.userId === userId && row.id === integrationId);
+      if (!owned) return [];
+      return db.versions.filter((version) => version.integrationId === integrationId);
     },
     async saveVersion(version) {
-      versions.set(version.id, version);
+      const index = db.versions.findIndex((item) => item.id === version.id);
+      if (index === -1) db.versions.push(version);
+      else db.versions[index] = version;
     },
-    async activateVersion(integrationId, versionId) {
-      for (const version of versions.values()) {
+    async activateVersion(userId, integrationId, versionId) {
+      const owned = db.integrations.find((row) => row.userId === userId && row.id === integrationId);
+      if (!owned) return;
+      for (const version of db.versions) {
         if (version.integrationId === integrationId) version.active = version.id === versionId;
       }
-      const integration = integrations.get(integrationId);
-      if (integration) integration.activeVersionId = versionId;
+      owned.activeVersionId = versionId;
     },
     async appendAudit(event) {
-      const prev = audit.at(-1)?.hash ?? GENESIS_HASH;
+      const prev = db.audit.at(-1)?.hash ?? GENESIS_HASH;
       const body = {
+        userId: event.userId,
         runId: event.runId,
         agent: event.agent,
         model: event.model,
@@ -166,47 +108,67 @@ export function createMemoryStore(): Store {
         prevHash: prev,
         hash: auditHash(prev, body),
       };
-      audit.push(row);
+      db.audit.push(row);
       return row;
     },
-    async listAudit(runId) {
-      return audit.filter((event) => !runId || event.runId === runId);
+    async listAudit(userId, runId) {
+      return db.audit.filter((event) => event.userId === userId && (!runId || event.runId === runId));
     },
-    async halt() {
-      return halted;
+    async halt(userId) {
+      return db.halt.get(userId) ?? false;
     },
-    async setHalt(next) {
-      halted = next;
+    async setHalt(userId, halt) {
+      db.halt.set(userId, halt);
     },
-    async listAlerts() {
-      return alerts;
+    async listAlerts(userId) {
+      return db.alerts.filter((alert) => alert.userId === userId);
     },
     async addAlert(alert) {
-      alerts.unshift(alert);
+      db.alerts.push(alert);
     },
     async addApproval(approval) {
-      approvals.push(approval);
+      db.approvals.push(approval);
     },
     async listApprovals(runId) {
-      return approvals.filter((approval) => approval.runId === runId);
+      return db.approvals.filter((approval) => approval.runId === runId);
     },
-    async replaceRecords(integrationId, schema, rows) {
-      for (let index = records.length - 1; index >= 0; index -= 1) {
-        const row = records[index];
-        if (row.integrationId === integrationId && row.schema === schema) records.splice(index, 1);
+    async replaceRecords(userId, integrationId, schema, rows) {
+      const owned = db.integrations.find((row) => row.userId === userId && row.id === integrationId);
+      if (!owned) return;
+      db.records = db.records.filter(
+        (row) => !(row.integrationId === integrationId && row.schema === schema),
+      );
+      db.records.push(...rows);
+    },
+    async listRecords(userId, integrationId, schema) {
+      const owned = db.integrations.find((row) => row.userId === userId && row.id === integrationId);
+      if (!owned) return [];
+      return db.records.filter((row) => row.integrationId === integrationId && row.schema === schema);
+    },
+    async listSecrets(userId) {
+      const hints: SecretHint[] = [];
+      for (const [key, value] of db.secrets) {
+        const [owner, host] = key.split("\n");
+        if (owner === userId) hints.push({ host, hint: value.hint });
       }
-      records.push(...rows);
+      return hints;
     },
-    async listRecords(integrationId, schema) {
-      return records.filter((row) => row.integrationId === integrationId && row.schema === schema);
+    async saveSecret(userId, host, ciphertext, hint) {
+      db.secrets.set(secretKey(userId, host), { ciphertext, hint });
+    },
+    async readSecret(userId, host) {
+      return db.secrets.get(secretKey(userId, host))?.ciphertext ?? null;
+    },
+    async deleteSecret(userId, host) {
+      db.secrets.delete(secretKey(userId, host));
     },
   };
 }
 
-const globalStore = globalThis as { __nestStore?: Store };
+const globalStore = globalThis as typeof globalThis & { __nestStore?: Store };
 
 export function getMemoryStore(): Store {
-  if (!globalStore.__nestStore) globalStore.__nestStore = createMemoryStore();
+  globalStore.__nestStore ??= createMemoryStore();
   return globalStore.__nestStore;
 }
 

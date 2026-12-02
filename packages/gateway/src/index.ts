@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 
 export const CANARY_SECRET = "NEST_CANARY_7f3a9c";
@@ -288,6 +288,12 @@ export function parseAgentJson<T>(schema: z.ZodType<T>, raw: unknown): T {
   return result.data;
 }
 
+export function assertPublicHost(host: string): void {
+  if (!host || host.includes("/") || host.includes(":") || privateHost.test(host) || host === "169.254.169.254") {
+    throw new GatewayError(`Host ${host || "(empty)"} is not allowed.`, "host");
+  }
+}
+
 export function assertRegisteredHost(specHost: string, registeredHost: string): void {
   if (specHost !== registeredHost) {
     throw new GatewayError(
@@ -320,6 +326,154 @@ export function auditHash(prev: string, body: unknown): string {
 }
 
 export const GENESIS_HASH = "0".repeat(64);
+
+export function encryptToken(plain: string, keyMaterial: string): string {
+  if (!keyMaterial) throw new GatewayError("TOKEN_ENCRYPTION_KEY is not configured.", "encryption");
+  const key = createHash("sha256").update(keyMaterial).digest();
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const data = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([iv, tag, data]).toString("base64");
+}
+
+export function decryptToken(payload: string, keyMaterial: string): string {
+  if (!keyMaterial) throw new GatewayError("TOKEN_ENCRYPTION_KEY is not configured.", "encryption");
+  const key = createHash("sha256").update(keyMaterial).digest();
+  const raw = Buffer.from(payload, "base64");
+  const iv = raw.subarray(0, 12);
+  const tag = raw.subarray(12, 28);
+  const data = raw.subarray(28);
+  const decipher = createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
+}
+
+export function tokenHint(plain: string): string {
+  const tail = plain.slice(-4);
+  return tail ? `••••${tail}` : "••••";
+}
+
+export function stripHtml(raw: string): string {
+  return raw
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export interface DocsResponse {
+  status: number;
+  headers: { get(name: string): string | null };
+  text(): Promise<string>;
+}
+
+export interface DocsFetch {
+  (url: string, init?: { redirect?: "manual"; signal?: AbortSignal }): Promise<DocsResponse>;
+}
+
+const SPEC_DOWNLOAD_MAX = 2_000_000;
+
+export function condenseSpec(raw: string): string {
+  const serverMatch = raw.match(/"url"\s*:\s*"(https:\/\/[^"]+)"|url:\s*(https:\/\/\S+)/);
+  const server = (serverMatch?.[1] || serverMatch?.[2] || "").replace(/\/$/, "");
+  const paths = new Set<string>();
+  let current: string | null = null;
+  for (const line of raw.split("\n")) {
+    const path = /^ {2}(\/[^:\s]+):\s*$/.exec(line);
+    if (path) {
+      current = path[1];
+      continue;
+    }
+    if (current && /^ {4}get:/.test(line)) paths.add(current);
+  }
+  for (const match of raw.matchAll(/"(\/[^"]+)"\s*:\s*\{[^{}]*"get"/g)) paths.add(match[1]);
+  return [...paths]
+    .slice(0, 40)
+    .map((path) => `GET ${server}${path}`)
+    .join("\n");
+}
+
+export async function fetchDocs(url: string, fetchImpl: DocsFetch = fetch): Promise<string> {
+  const page = await loadPage(url, fetchImpl);
+  const linked = page.text.match(/https:\/\/[^"'<>\s]+(?:openapi|swagger)[^"'<>\s]*\.(?:json|yaml|yml)/i);
+  if (!linked) return page.text;
+  try {
+    const target = validateDocsUrl(linked[0]);
+    if (target.hostname !== page.finalUrl.hostname) return page.text;
+    const spec = condenseSpec(await loadRaw(target.toString(), fetchImpl));
+    if (!spec) return page.text;
+    return `${page.text}\n${spec}`.slice(0, DOCS_MAX_CHARS);
+  } catch {
+    return page.text;
+  }
+}
+
+function markdownAlternate(header: string | null, base: URL): string | null {
+  if (!header) return null;
+  for (const part of header.split(",")) {
+    if (!/text\/markdown/i.test(part)) continue;
+    const match = part.match(/<([^>]+)>/);
+    if (!match) continue;
+    const next = new URL(match[1], base);
+    if (next.protocol === "https:" && next.hostname === base.hostname) return next.toString();
+  }
+  return null;
+}
+
+async function loadPage(url: string, fetchImpl: DocsFetch, hops = 0): Promise<{ finalUrl: URL; text: string }> {
+  const response = await readResponse(url, fetchImpl, hops);
+  const type = response.headers.get("content-type") ?? "";
+  const markdown =
+    !type.includes("markdown") && !response.finalUrl.pathname.endsWith(".md")
+      ? markdownAlternate(response.headers.get("link"), response.finalUrl)
+      : null;
+  if (markdown && markdown !== response.finalUrl.toString()) return loadPage(markdown, fetchImpl, hops);
+  const text = stripHtml(response.raw);
+  if (text.length > DOCS_MAX_CHARS) {
+    throw new GatewayError(`Docs are ${text.length} chars. Cap is ${DOCS_MAX_CHARS}.`, "docs-size");
+  }
+  return { finalUrl: response.finalUrl, text };
+}
+
+async function loadRaw(url: string, fetchImpl: DocsFetch, hops = 0): Promise<string> {
+  const response = await readResponse(url, fetchImpl, hops);
+  if (response.raw.length > SPEC_DOWNLOAD_MAX) {
+    throw new GatewayError(`Spec download is over ${SPEC_DOWNLOAD_MAX} chars.`, "docs-size");
+  }
+  return response.raw;
+}
+
+async function readResponse(
+  url: string,
+  fetchImpl: DocsFetch,
+  hops: number,
+): Promise<{ finalUrl: URL; headers: DocsResponse["headers"]; raw: string }> {
+  const parsed = validateDocsUrl(url);
+  const response = await fetchImpl(parsed.toString(), {
+    redirect: "manual",
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (response.status >= 300 && response.status < 400) {
+    if (hops >= 3) throw new GatewayError("Docs URL redirected too many times.", "docs-url");
+    const location = response.headers.get("location");
+    if (!location) throw new GatewayError("Docs URL redirected without a location.", "docs-url");
+    return readResponse(new URL(location, parsed).toString(), fetchImpl, hops + 1);
+  }
+  if (response.status < 200 || response.status >= 300) {
+    throw new GatewayError(`Docs URL returned ${response.status}.`, "docs-url");
+  }
+  return { finalUrl: parsed, headers: response.headers, raw: await response.text() };
+}
+
+export function usingOpenRouter(): boolean {
+  return Boolean(process.env.OPENROUTER_API_KEY);
+}
 
 export function redact(value: unknown): unknown {
   if (typeof value === "string") {

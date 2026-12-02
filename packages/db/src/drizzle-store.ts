@@ -3,21 +3,18 @@ import { eq } from "drizzle-orm";
 import { GENESIS_HASH, auditHash } from "@nest/gateway";
 import {
   alerts,
+  apiTokens,
   approvals,
   auditEvents,
   connectorVersions,
   dataRecords,
   integrations,
   runs,
-  sessions,
   stagingRecords,
   systemFlags,
-  users,
 } from "./schema";
-import type { AuditEvent, DataRecord, Integration, Run, Session, Store, User, Version } from "./types";
+import type { Alert, Approval, AuditEvent, DataRecord, Integration, Run, SecretHint, Store, Version } from "./types";
 
-// Both the Neon HTTP driver and pglite satisfy this query builder.
-// The concrete driver is chosen by the caller.
 type Db = {
   select: () => {
     from: (table: unknown) => {
@@ -46,55 +43,36 @@ export function createDrizzleStore(db: Db): Store {
   const recordTable = (schema: "staging" | "data") => (schema === "staging" ? stagingRecords : dataRecords);
 
   return {
-    async findUser(email) {
-      const rows = as<User>(await db.select().from(users).where(eq(users.email, email)));
-      return rows[0] ?? null;
+    async listIntegrations(userId) {
+      const rows = as<Integration>(await db.select().from(integrations));
+      return rows.filter((row) => row.userId === userId);
     },
-    async createSession(user) {
-      const session: Session = {
-        id: randomUUID(),
-        userId: user.id,
-        email: user.email,
-        name: user.name,
-      };
-      await db.insert(sessions).values(session);
-      return session;
-    },
-    async readSession(id) {
-      const rows = as<Session>(await db.select().from(sessions).where(eq(sessions.id, id)));
-      return rows[0] ?? null;
-    },
-    async deleteSession(id) {
-      await db.delete(sessions).where(eq(sessions.id, id));
-    },
-    async listIntegrations() {
-      return as<Integration>(await db.select().from(integrations));
-    },
-    async getIntegration(id) {
-      const rows = as<Integration>(
-        await db.select().from(integrations).where(eq(integrations.id, id)),
-      );
-      return rows[0] ?? null;
+    async getIntegration(userId, id) {
+      const rows = as<Integration>(await db.select().from(integrations).where(eq(integrations.id, id)));
+      const row = rows[0];
+      return row && row.userId === userId ? row : null;
     },
     async saveIntegration(row) {
-      await db
-        .insert(integrations)
-        .values(row)
-        .onConflictDoUpdate({ target: integrations.id, set: row });
+      await db.insert(integrations).values(row).onConflictDoUpdate({ target: integrations.id, set: row });
     },
-    async listRuns(integrationId) {
+    async listRuns(userId, integrationId) {
       const rows = as<{ payload: Run }>(await db.select().from(runs));
       return rows
         .map((row) => row.payload)
-        .filter((run) => !integrationId || run.integrationId === integrationId);
+        .filter((run) => run.userId === userId && (!integrationId || run.integrationId === integrationId));
     },
-    async getRun(id) {
+    async getRun(userId, id) {
+      const run = await this.loadRun(id);
+      return run && run.userId === userId ? run : null;
+    },
+    async loadRun(id) {
       const rows = as<{ payload: Run }>(await db.select().from(runs).where(eq(runs.id, id)));
       return rows[0]?.payload ?? null;
     },
     async saveRun(run) {
       const value = {
         id: run.id,
+        userId: run.userId,
         integrationId: run.integrationId,
         state: run.state,
         scenario: run.scenario,
@@ -103,7 +81,9 @@ export function createDrizzleStore(db: Db): Store {
       };
       await db.insert(runs).values(value).onConflictDoUpdate({ target: runs.id, set: value });
     },
-    async listVersions(integrationId) {
+    async listVersions(userId, integrationId) {
+      const owned = await this.getIntegration(userId, integrationId);
+      if (!owned) return [];
       const rows = as<Version>(await db.select().from(connectorVersions));
       return rows.filter((version) => version.integrationId === integrationId);
     },
@@ -113,7 +93,9 @@ export function createDrizzleStore(db: Db): Store {
         .values(version)
         .onConflictDoUpdate({ target: connectorVersions.id, set: version });
     },
-    async activateVersion(integrationId, versionId) {
+    async activateVersion(userId, integrationId, versionId) {
+      const owned = await this.getIntegration(userId, integrationId);
+      if (!owned) return;
       const rows = as<Version>(await db.select().from(connectorVersions));
       for (const version of rows) {
         if (version.integrationId !== integrationId) continue;
@@ -122,15 +104,13 @@ export function createDrizzleStore(db: Db): Store {
           .set({ active: version.id === versionId })
           .where(eq(connectorVersions.id, version.id));
       }
-      await db
-        .update(integrations)
-        .set({ activeVersionId: versionId })
-        .where(eq(integrations.id, integrationId));
+      await db.update(integrations).set({ activeVersionId: versionId }).where(eq(integrations.id, integrationId));
     },
     async appendAudit(event) {
       const existing = as<AuditEvent>(await db.select().from(auditEvents));
       const prev = existing.at(-1)?.hash ?? GENESIS_HASH;
       const body = {
+        userId: event.userId,
         runId: event.runId,
         agent: event.agent,
         model: event.model,
@@ -151,26 +131,27 @@ export function createDrizzleStore(db: Db): Store {
       });
       return row;
     },
-    async listAudit(runId) {
+    async listAudit(userId, runId) {
       const rows = as<AuditEvent & { costUsd: number }>(await db.select().from(auditEvents));
       return rows
         .map((row) => ({ ...row, costUsd: row.costUsd / 1_000_000 }))
-        .filter((row) => !runId || row.runId === runId);
+        .filter((row) => row.userId === userId && (!runId || row.runId === runId));
     },
-    async halt() {
+    async halt(userId) {
       const rows = as<{ halt: boolean }>(
-        await db.select().from(systemFlags).where(eq(systemFlags.id, "global")),
+        await db.select().from(systemFlags).where(eq(systemFlags.id, userId)),
       );
       return rows[0]?.halt ?? false;
     },
-    async setHalt(halt) {
+    async setHalt(userId, halt) {
       await db
         .insert(systemFlags)
-        .values({ id: "global", halt })
+        .values({ id: userId, halt })
         .onConflictDoUpdate({ target: systemFlags.id, set: { halt } });
     },
-    async listAlerts() {
-      return as<import("./types").Alert>(await db.select().from(alerts));
+    async listAlerts(userId) {
+      const rows = as<Alert>(await db.select().from(alerts));
+      return rows.filter((alert) => alert.userId === userId);
     },
     async addAlert(alert) {
       await db.insert(alerts).values(alert);
@@ -179,23 +160,51 @@ export function createDrizzleStore(db: Db): Store {
       await db.insert(approvals).values(approval);
     },
     async listApprovals(runId) {
-      const rows = as<import("./types").Approval>(await db.select().from(approvals));
+      const rows = as<Approval>(await db.select().from(approvals));
       return rows.filter((approval) => approval.runId === runId);
     },
-    async replaceRecords(integrationId, schema, rows) {
+    async replaceRecords(userId, integrationId, schema, rows) {
+      const owned = await this.getIntegration(userId, integrationId);
+      if (!owned) return;
       const table = recordTable(schema);
       const current = as<DataRecord>(await db.select().from(table));
       for (const row of current) {
-        if (row.integrationId === integrationId) {
-          await db.delete(table).where(eq(table.id, row.id));
-        }
+        if (row.integrationId === integrationId) await db.delete(table).where(eq(table.id, row.id));
       }
       for (const row of rows) await db.insert(table).values(row);
     },
-    async listRecords(integrationId, schema) {
+    async listRecords(userId, integrationId, schema) {
+      const owned = await this.getIntegration(userId, integrationId);
+      if (!owned) return [];
       const table = recordTable(schema);
       const rows = as<DataRecord>(await db.select().from(table));
       return rows.filter((row) => row.integrationId === integrationId);
+    },
+    async listSecrets(userId) {
+      const rows = as<SecretHint & { userId: string }>(await db.select().from(apiTokens));
+      return rows.filter((row) => row.userId === userId).map((row) => ({ host: row.host, hint: row.hint }));
+    },
+    async saveSecret(userId, host, ciphertext, hint) {
+      const value = { id: randomUUID(), userId, host, ciphertext, hint };
+      const existing = as<{ id: string; userId: string; host: string }>(await db.select().from(apiTokens));
+      const prior = existing.find((row) => row.userId === userId && row.host === host);
+      if (prior) {
+        await db
+          .update(apiTokens)
+          .set({ ciphertext, hint })
+          .where(eq(apiTokens.id, prior.id));
+        return;
+      }
+      await db.insert(apiTokens).values(value);
+    },
+    async readSecret(userId, host) {
+      const rows = as<{ userId: string; host: string; ciphertext: string }>(await db.select().from(apiTokens));
+      return rows.find((row) => row.userId === userId && row.host === host)?.ciphertext ?? null;
+    },
+    async deleteSecret(userId, host) {
+      const rows = as<{ id: string; userId: string; host: string }>(await db.select().from(apiTokens));
+      const prior = rows.find((row) => row.userId === userId && row.host === host);
+      if (prior) await db.delete(apiTokens).where(eq(apiTokens.id, prior.id));
     },
   };
 }

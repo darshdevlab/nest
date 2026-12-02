@@ -5,6 +5,7 @@ const variantByStatus = {
   Live: "live",
   Building: "building",
   "Waiting approval": "waiting",
+  "Needs token": "waiting",
   Failing: "failing",
   Halted: "failing",
 } as const;

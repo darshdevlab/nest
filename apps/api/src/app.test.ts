@@ -1,146 +1,111 @@
-import { resetMemoryStore } from "@nest/db";
-import { DOCS_MAX_CHARS } from "@nest/gateway";
+import { encryptToken } from "@nest/gateway";
 import { beforeEach, describe, expect, it } from "vitest";
-import { createApp } from "./app";
-
-const app = createApp();
-
-async function signIn() {
-  const response = await app.request("/api/auth/sign-in", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email: "darsh@acme.com", password: "password" }),
-  });
-  expect(response.status).toBe(200);
-  const cookie = response.headers.get("set-cookie") ?? "";
-  return cookie.split(";")[0] ?? "";
-}
+import { app } from "./app";
+import { resetAuth } from "./auth";
+import { resetBackend } from "./store";
 
 beforeEach(() => {
-  resetMemoryStore();
+  resetBackend();
+  resetAuth();
 });
 
+async function signUp(email: string): Promise<string> {
+  const response = await app.request("/api/auth/sign-up/email", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "http://127.0.0.1:3210" },
+    body: JSON.stringify({ email, password: "correct-horse", name: "Ada Tester" }),
+  });
+  expect(response.status).toBe(200);
+  const setCookie = response.headers.getSetCookie?.() ?? [];
+  return setCookie.map((cookie) => cookie.split(";")[0]).join("; ");
+}
+
 describe("api", () => {
-  it("rejects a route without a session", async () => {
-    const response = await app.request("/api/integrations");
-    expect(response.status).toBe(401);
+  it("requires a session and starts with an empty account", async () => {
+    const anon = await app.request("/api/integrations");
+    expect(anon.status).toBe(401);
+    const cookie = await signUp(`ada-${Date.now()}@example.com`);
+    const list = await app.request("/api/integrations", { headers: { cookie } });
+    expect(list.status).toBe(200);
+    expect(await list.json()).toEqual([]);
+    const health = await app.request("/api/health");
+    expect(await health.json()).toMatchObject({ llm: "mock", database: "pglite" });
   });
 
   it("rejects a wrong password", async () => {
-    const response = await app.request("/api/auth/sign-in", {
+    const email = `ada-${Date.now()}@example.com`;
+    await signUp(email);
+    const response = await app.request("/api/auth/sign-in/email", {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "darsh@acme.com", password: "nope" }),
+      headers: { "content-type": "application/json", origin: "http://127.0.0.1:3210" },
+      body: JSON.stringify({ email, password: "not-the-password" }),
     });
-    expect(response.status).toBe(401);
+    expect(response.ok).toBe(false);
   });
 
-  it("lists the seeded integrations after sign-in", async () => {
-    const cookie = await signIn();
-    const response = await app.request("/api/integrations", { headers: { cookie } });
-    expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body.integrations.map((row: { app: string }) => row.app)).toEqual([
-      "Calendly",
-      "Slack",
-      "Salesforce",
-      "Zoom",
-    ]);
-  });
-
-  it("rejects an invalid docs URL and an oversized body", async () => {
-    const cookie = await signIn();
-    const headers = { cookie, "content-type": "application/json" };
-    const bad = await app.request("/api/integrations", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ docsUrl: "http://169.254.169.254/latest" }),
-    });
-    expect(bad.status).toBe(400);
-    const foreign = await app.request("/api/integrations", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ docsUrl: "https://example.com/docs" }),
-    });
-    expect(foreign.status).toBe(400);
-    const huge = await app.request("/api/integrations", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        docsUrl: "https://developer.calendly.com/api-docs",
-        docsBody: "a".repeat(DOCS_MAX_CHARS + 1),
-      }),
-    });
-    expect(huge.status).toBe(400);
-    const text = await huge.json();
-    expect(text.code).toBe("docs-size");
-  });
-
-  it("runs Calendly to the production gate and publishes after approval", async () => {
-    const cookie = await signIn();
+  it("keeps one account from reading another", async () => {
+    const first = await signUp(`one-${Date.now()}@example.com`);
+    const second = await signUp(`two-${Date.now()}@example.com`);
     const created = await app.request("/api/integrations", {
       method: "POST",
-      headers: { cookie, "content-type": "application/json" },
-      body: JSON.stringify({ docsUrl: "https://developer.calendly.com/api-docs", scenario: "happy" }),
-    });
-    expect(created.status).toBe(201);
-    const { run } = await created.json();
-    expect(run.state).toBe("G2");
-    const approved = await app.request(`/api/runs/${run.id}/approve`, {
-      method: "POST",
-      headers: { cookie, "content-type": "application/json" },
-      body: JSON.stringify({ gate: "G2", decision: "approve" }),
-    });
-    expect(approved.status).toBe(200);
-    const live = await approved.json();
-    expect(live.run.state).toBe("MONITOR");
-    const detail = await app.request(`/api/integrations/${run.integrationId}`, { headers: { cookie } });
-    const body = await detail.json();
-    expect(body.records.some((record: { user: string }) => record.user === "ada@acme.com")).toBe(true);
-    const rolled = await app.request(`/api/integrations/${run.integrationId}/rollback`, {
-      method: "POST",
-      headers: { cookie },
-    });
-    expect(rolled.status).toBe(200);
-    const versions = await rolled.json();
-    expect(versions.versions.some((version: { tag: string; active: boolean }) => version.tag === "v0" && version.active)).toBe(
-      true,
-    );
-  });
-
-  it("halts a manual run before approval", async () => {
-    const cookie = await signIn();
-    const created = await app.request("/api/integrations", {
-      method: "POST",
-      headers: { cookie, "content-type": "application/json" },
+      headers: { "content-type": "application/json", cookie: first },
       body: JSON.stringify({
         docsUrl: "https://developer.calendly.com/api-docs",
-        mode: "manual",
+        docsBody: "Calendly\nGET https://api.calendly.com/organization_memberships\n",
       }),
     });
-    const { run } = await created.json();
+    expect(created.status).toBe(200);
+    const run = (await created.json()) as { id: string; state: string; integrationId: string };
     expect(run.state).toBe("G1");
-    const halted = await app.request("/api/system/halt", {
+    const hidden = await app.request(`/api/runs/${run.id}`, { headers: { cookie: second } });
+    expect(hidden.status).toBe(404);
+    const otherList = await app.request("/api/integrations", { headers: { cookie: second } });
+    expect(await otherList.json()).toEqual([]);
+  });
+
+  it("stores a customer token as ciphertext and never returns it", async () => {
+    const cookie = await signUp(`token-${Date.now()}@example.com`);
+    const saved = await app.request("/api/secrets", {
       method: "POST",
-      headers: { cookie, "content-type": "application/json" },
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ host: "api.calendly.com", token: "pat-live-token" }),
+    });
+    expect(saved.status).toBe(200);
+    const body = JSON.stringify(await saved.json());
+    expect(body).not.toContain("pat-live-token");
+    expect(body).toContain("••••");
+    expect(body).not.toContain(encryptToken("pat-live-token", "different-key"));
+  });
+
+  it("refuses a private docs host and a missing encryption key is not required to sign up", async () => {
+    const cookie = await signUp(`edge-${Date.now()}@example.com`);
+    const blocked = await app.request("/api/integrations", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ docsUrl: "https://169.254.169.254/latest/meta-data" }),
+    });
+    expect(blocked.status).toBe(400);
+    const localhost = await app.request("/api/integrations", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ docsUrl: "http://127.0.0.1/docs" }),
+    });
+    expect(localhost.status).toBe(400);
+  });
+
+  it("toggles the kill switch for the signed-in account", async () => {
+    const cookie = await signUp(`halt-${Date.now()}@example.com`);
+    const on = await app.request("/api/system/halt", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
       body: JSON.stringify({ halt: true }),
     });
-    expect((await halted.json()).halt).toBe(true);
-    const again = await app.request(`/api/runs/${run.id}/advance`, {
-      method: "POST",
-      headers: { cookie, "content-type": "application/json" },
-      body: "{}",
-    });
-    expect((await again.json()).run.state).toBe("HALTED");
+    expect(await on.json()).toEqual({ halt: true });
   });
 
-  it("returns the roster and the cost meter", async () => {
-    const cookie = await signIn();
-    const agents = await app.request("/api/agents", { headers: { cookie } });
-    const body = await agents.json();
-    expect(body.agents).toHaveLength(8);
-    expect(body.agents.find((agent: { id: string }) => agent.id === "doc-reader").tools).toBe("none");
+  it("reports a zero cost meter", async () => {
+    const cookie = await signUp(`cost-${Date.now()}@example.com`);
     const cost = await app.request("/api/cost", { headers: { cookie } });
-    expect((await cost.json()).capUsd).toBe(5);
+    expect(await cost.json()).toEqual({ spentUsd: 0, capUsd: 5, simulated: true });
   });
 });

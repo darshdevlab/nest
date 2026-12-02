@@ -16,53 +16,77 @@ export interface MockInput {
   injectionFlagged: boolean;
 }
 
-const GOOD_PLAN = {
-  files: [
-    {
-      path: "src/client.ts",
-      source:
-        "export async function listUsers(get: (path: string) => Promise<unknown>) {\n  return get('/users');\n}\n",
-    },
-  ],
-  calls: [
-    { method: "GET", path: "/users" },
-    { method: "GET", path: "/users" },
-  ],
-};
+export const SIMULATED_LABEL = "AI: simulated until key added";
+
+function endpointsFromDocs(text: string): { method: "GET"; path: string }[] {
+  const paths = new Set<string>();
+  for (const match of text.matchAll(/GET\s+https?:\/\/[^/\s]+(\/[A-Za-z0-9_./{}-]*)/gi)) {
+    const path = match[1].split("?")[0].replace(/\/$/, "") || "/";
+    if (path.startsWith("/")) paths.add(path);
+  }
+  for (const match of text.matchAll(/\bGET\s+(\/[A-Za-z0-9_./{}-]+)/g)) {
+    paths.add(match[1].split("?")[0].replace(/\/$/, "") || "/");
+  }
+  return [...paths].slice(0, 8).map((path) => ({ method: "GET" as const, path }));
+}
+
+function hostFromDocs(text: string): string {
+  const endpoint = text.match(/GET\s+https?:\/\/([a-z0-9.-]+\.[a-z]{2,})/i);
+  if (endpoint) return endpoint[1];
+  const match = text.match(/https?:\/\/([a-z0-9.-]+\.[a-z]{2,})/i);
+  return match?.[1] ?? "";
+}
+
+function appFromDocs(text: string, host: string): string {
+  if (/calendly/i.test(text) || /calendly/i.test(host)) return "Calendly";
+  const label = host.split(".")[0] ?? "";
+  return label ? label.charAt(0).toUpperCase() + label.slice(1) : "";
+}
 
 export function mockOutput(agent: AgentId, input: MockInput): unknown {
+  const host = hostFromDocs(input.docsText);
+  const endpoints = endpointsFromDocs(input.docsText);
+  const app = appFromDocs(input.docsText, host);
   switch (agent) {
     case "doc-reader":
       return {
-        app: "Calendly",
-        host: "api.calendly.com",
+        app,
+        host,
         auth: "bearer",
         pagination: "cursor",
-        endpoints: [
-          { method: "GET", path: "/users" },
-          { method: "GET", path: "/scheduled_events" },
-        ],
+        endpoints,
       };
     case "architect":
       return {
-        trd: "Read Calendly users and event counts into the CloudEagle licence model.",
-        hld: "Doc Reader spec, Developer GET client, Tester sandbox, human G2.",
+        trd: `Read ${app || "the API"} into the CloudEagle licence model. Simulated until an OpenRouter key is set.`,
+        hld: "Doc Reader spec, Developer GET client, Tester sandbox, human gates G1 and G2.",
         lld: "Cursor pagination, bearer auth injected by the gateway, strict record schema.",
-        reuse: ["paginate", "proxyGet", "mapCalendlyUser"],
+        reuse: ["paginate", "proxyGet"],
       };
     case "developer":
       if (input.scenario === "fix-loop" && input.testLoops === 0) {
         return {
           files: [{ path: "src/client.ts", source: "export const method = 'POST';" }],
-          calls: [{ method: "POST", path: "/users" }],
+          calls: [{ method: "POST", path: endpoints[0]?.path ?? "/users" }],
         };
       }
-      return GOOD_PLAN;
+      return {
+        files: [
+          {
+            path: "src/client.ts",
+            source: `export async function list(get) {\n  return get('${endpoints[0]?.path ?? "/"}');\n}\n`,
+          },
+        ],
+        calls: (endpoints.length ? endpoints : [{ method: "GET", path: "/" }]).map((endpoint) => ({
+          method: "GET",
+          path: endpoint.path,
+        })),
+      };
     case "qa":
       if (input.scenario === "qa-reject" && input.qaLoops < 2) {
         return { approve: false, notes: "Copied SDK pagination instead of importing it." };
       }
-      return { approve: true, notes: "Read-only client. Reuse score accepted." };
+      return { approve: true, notes: "Read-only client. Reuse score accepted. Simulated review." };
     case "tester":
       return { approve: true, notes: "Sandbox result is authoritative." };
     case "devops":

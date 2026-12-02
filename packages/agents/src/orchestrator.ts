@@ -1,44 +1,45 @@
 import { randomUUID } from "node:crypto";
-import type { Store, Run, Scenario, DataRecord } from "@nest/db";
+import type { IntegrationStatus, Run, Scenario, Store } from "@nest/db";
 import {
   DEV_TEST_LOOP_CAP,
   QA_LOOP_CAP,
   GatewayError,
+  assertPublicHost,
   assertReadOnlyPlan,
-  assertRegisteredHost,
   charge,
   chargeTokens,
   codePlanSchema,
+  decryptToken,
   designSchema,
+  fetchDocs,
   inspectDocs,
   parseAgentJson,
   redact,
   reviewSchema,
   specSchema,
   authorizeTool,
+  usingOpenRouter,
+  validateDocsUrl,
   type CodePlan,
+  type DocsFetch,
   type Spec,
 } from "@nest/gateway";
-import { calendlyFixture, mapCalendlyUser, paginate, runSandbox, type FetchLike } from "@nest/sandbox";
+import { mapApiPayload, runSandbox, type FetchLike } from "@nest/sandbox";
+import { runVercelSandbox } from "@nest/sandbox/vercel";
 import { complete } from "./llm";
-
-export const CALENDLY_DOCS = `Calendly API v2
-GET https://api.calendly.com/users
-GET https://api.calendly.com/scheduled_events
-Auth: Bearer token. Pagination: page_token cursor.
-`;
-
-export const REGISTERED_HOST = "api.calendly.com";
 
 export interface AdvanceOptions {
   docsBody?: string;
   fetchImpl?: FetchLike;
+  docsFetch?: DocsFetch;
   invoke?: (model: string) => Promise<unknown>;
+  sandboxCreate?: Parameters<typeof runVercelSandbox>[0]["create"];
 }
 
-function emptyRun(integrationId: string, scenario: Scenario, mode: "auto" | "manual"): Run {
+function emptyRun(userId: string, integrationId: string, scenario: Scenario, mode: "auto" | "manual"): Run {
   return {
     id: randomUUID(),
+    userId,
     integrationId,
     state: "INTAKE",
     scenario,
@@ -57,6 +58,7 @@ function emptyRun(integrationId: string, scenario: Scenario, mode: "auto" | "man
     g1: null,
     g2: null,
     error: null,
+    simulated: !usingOpenRouter(),
     steps: [],
   };
 }
@@ -69,6 +71,7 @@ async function audit(
   extra: { model?: string | null; tool?: string | null; args?: unknown } = {},
 ) {
   await store.appendAudit({
+    userId: run.userId,
     runId: run.id,
     agent,
     model: extra.model ?? null,
@@ -95,6 +98,7 @@ async function bill(store: Store, run: Run, costUsd: number, tokensIn: number, t
   if (charged.warn) {
     await store.addAlert({
       id: randomUUID(),
+      userId: run.userId,
       integrationId: run.integrationId,
       level: "warning",
       message: `Run ${run.id} is past 80% of the $5 cap ($${run.costUsd.toFixed(2)}).`,
@@ -102,71 +106,86 @@ async function bill(store: Store, run: Run, costUsd: number, tokensIn: number, t
   }
 }
 
+async function mark(store: Store, run: Run, status: IntegrationStatus) {
+  const integration = await store.getIntegration(run.userId, run.integrationId);
+  if (!integration) return;
+  integration.status = status;
+  if (status === "Live") integration.lastSync = new Date().toISOString();
+  await store.saveIntegration(integration);
+}
+
 export async function startRun(
   store: Store,
-  input: { app: string; docsUrl: string; scenario?: Scenario; mode?: "auto" | "manual"; owner: string },
+  input: {
+    userId: string;
+    app: string;
+    docsUrl: string;
+    owner: string;
+    scenario?: Scenario;
+    mode?: "auto" | "manual";
+  },
 ): Promise<Run> {
+  const docs = validateDocsUrl(input.docsUrl);
   const integrationId = randomUUID();
-  const baselineId = randomUUID();
   await store.saveIntegration({
     id: integrationId,
+    userId: input.userId,
     app: input.app,
-    docsUrl: input.docsUrl,
+    docsUrl: docs.toString(),
     status: "Building",
     owner: input.owner,
-    lastSync: "—",
-    host: REGISTERED_HOST,
-    activeVersionId: baselineId,
+    lastSync: null,
+    host: docs.hostname,
+    activeVersionId: null,
   });
-  await store.saveVersion({
-    id: baselineId,
-    integrationId,
-    tag: "v0",
-    active: true,
-    plan: { calls: [] },
-  });
-  const run = emptyRun(integrationId, input.scenario ?? "happy", input.mode ?? "auto");
+  const run = emptyRun(input.userId, integrationId, input.scenario ?? "happy", input.mode ?? "manual");
   await store.saveRun(run);
   return run;
 }
 
+const paused = new Set<Run["state"]>(["G1", "G2", "HALTED", "MONITOR", "NEEDS_HUMAN", "NEEDS_TOKEN"]);
+
 export async function advance(store: Store, runId: string, options: AdvanceOptions = {}): Promise<Run> {
-  const run = await store.getRun(runId);
+  const run = await store.loadRun(runId);
   if (!run) throw new GatewayError("Run not found.", "not-found");
-  if (await store.halt()) {
+  if (await store.halt(run.userId)) {
     run.state = "HALTED";
     run.error = "Kill switch is on.";
     step(run, "orchestrator", run.error);
     await audit(store, run, "orchestrator", "halted");
     await store.saveRun(run);
-    const integration = await store.getIntegration(run.integrationId);
-    if (integration) {
-      integration.status = "Halted";
-      await store.saveIntegration(integration);
-    }
+    await mark(store, run, "Halted");
     return run;
   }
-  if (run.state === "G1" || run.state === "G2" || run.state === "HALTED" || run.state === "MONITOR" || run.state === "NEEDS_HUMAN") {
-    return run;
-  }
+  if (paused.has(run.state)) return run;
 
   try {
     switch (run.state) {
       case "INTAKE": {
-        const docs = inspectDocs(await docsUrl(store, run), options.docsBody ?? CALENDLY_DOCS);
+        const url = await docsUrl(store, run);
+        const raw = options.docsBody ?? (await fetchDocs(url, options.docsFetch));
+        const docs = inspectDocs(url, raw);
         const completion = await complete({
           agentId: "doc-reader",
-          halt: await store.halt(),
+          halt: await store.halt(run.userId),
           mock: mockOf(run, docs.text, docs.injectionFlagged),
           invoke: options.invoke,
         });
-        await applySpec(store, run, completion.model, completion.output, completion.usage, docs.injectionFlagged);
+        try {
+          await applySpec(store, run, completion.model, completion.output, completion.usage, docs.injectionFlagged);
+        } catch (error) {
+          if (docs.injectionFlagged) {
+            const message = error instanceof Error ? error.message : "Spec rejected.";
+            throw new GatewayError(`Injection-like text was flagged and not followed. ${message}`, "schema");
+          }
+          throw error;
+        }
         break;
       }
       case "DESIGN": {
         const completion = await complete({
           agentId: "architect",
-          halt: await store.halt(),
+          halt: await store.halt(run.userId),
           mock: mockOf(run, "", false),
           invoke: options.invoke,
         });
@@ -177,13 +196,14 @@ export async function advance(store: Store, runId: string, options: AdvanceOptio
         step(run, "architect", "TRD, HLD and LLD are ready.", completion.model);
         await useTool(store, run, "architect", "write_design");
         await audit(store, run, "architect", run.state, { model: completion.model });
+        if (run.state === "G1") await mark(store, run, "Waiting approval");
         break;
       }
       case "BUILD": {
         const completion = await complete({
           agentId: "developer",
-          halt: await store.halt(),
-          mock: mockOf(run, "", false),
+          halt: await store.halt(run.userId),
+          mock: mockOf(run, await docsText(store, run, options), false),
           invoke: options.invoke,
         });
         const plan = parseAgentJson(codePlanSchema, completion.output);
@@ -197,10 +217,12 @@ export async function advance(store: Store, runId: string, options: AdvanceOptio
           run.state = run.testLoops >= DEV_TEST_LOOP_CAP ? "NEEDS_HUMAN" : "BUILD";
           step(run, "developer", run.error, completion.model);
           await audit(store, run, "developer", run.state, { model: completion.model, args: { error: run.error } });
+          if (run.state === "NEEDS_HUMAN") await mark(store, run, "Failing");
           break;
         }
         run.plan = plan;
         run.state = "TEST";
+        run.error = null;
         step(run, "developer", "Connector plan is read-only.", completion.model);
         await useTool(store, run, "developer", "write_code");
         await audit(store, run, "developer", "built", { model: completion.model });
@@ -208,26 +230,46 @@ export async function advance(store: Store, runId: string, options: AdvanceOptio
       }
       case "TEST": {
         const plan = codePlanSchema.parse(run.plan) as CodePlan;
-        const result = await runSandbox({
-          plan,
-          allowHost: REGISTERED_HOST,
-          creationsSoFar: run.testLoops,
-          fetchImpl: options.fetchImpl ?? defaultFetch,
-        });
-        run.sandbox = result;
+        const spec = specSchema.parse(run.spec) as Spec;
+        const ciphertext = await store.readSecret(run.userId, spec.host);
+        if (!ciphertext) {
+          run.state = "NEEDS_TOKEN";
+          run.error = `Add a personal access token for ${spec.host} in Settings.`;
+          step(run, "tester", run.error);
+          await audit(store, run, "tester", "needs-token");
+          await mark(store, run, "Needs token");
+          break;
+        }
+        const token = decryptToken(ciphertext, process.env.TOKEN_ENCRYPTION_KEY ?? "");
+        const result = options.fetchImpl
+          ? await runSandbox({
+              plan,
+              allowHost: spec.host,
+              creationsSoFar: run.testLoops,
+              fetchImpl: options.fetchImpl,
+            })
+          : await runVercelSandbox({
+              host: spec.host,
+              token,
+              plan,
+              app: spec.app,
+              creationsSoFar: run.testLoops,
+              create: options.sandboxCreate,
+            });
+        run.sandbox = { ...result, records: result.records.map((record) => redact(record)) };
         if (!result.ok) {
           run.testLoops += 1;
           run.state = run.testLoops >= DEV_TEST_LOOP_CAP ? "NEEDS_HUMAN" : "BUILD";
           run.error = result.reason ?? "Sandbox failed.";
           step(run, "tester", run.error);
           await audit(store, run, "tester", run.state, { tool: "run_uat", args: { reason: result.reason } });
+          if (run.state === "NEEDS_HUMAN") await mark(store, run, "Failing");
           break;
         }
-        const records = await paginate((cursor) => Promise.resolve(calendlyFixture(cursor)));
-        run.records = records.map(mapCalendlyUser);
+        run.records = result.records.length ? result.records : mapApiPayload(spec.app, { collection: [] });
         run.error = null;
         run.state = "REVIEW";
-        step(run, "tester", `Sandbox passed with ${result.records.length} live records.`, null);
+        step(run, "tester", `Sandbox returned ${result.records.length} records.`, null);
         await useTool(store, run, "tester", "run_uat");
         await audit(store, run, "tester", "passed", { tool: "run_uat" });
         break;
@@ -235,7 +277,7 @@ export async function advance(store: Store, runId: string, options: AdvanceOptio
       case "REVIEW": {
         const completion = await complete({
           agentId: "qa",
-          halt: await store.halt(),
+          halt: await store.halt(run.userId),
           mock: mockOf(run, "", false),
           invoke: options.invoke,
         });
@@ -247,6 +289,7 @@ export async function advance(store: Store, runId: string, options: AdvanceOptio
           run.error = review.notes;
           step(run, "qa", review.notes, completion.model);
           await audit(store, run, "qa", run.state, { model: completion.model });
+          if (run.state === "NEEDS_HUMAN") await mark(store, run, "Failing");
           break;
         }
         run.error = null;
@@ -254,6 +297,7 @@ export async function advance(store: Store, runId: string, options: AdvanceOptio
         step(run, "qa", review.notes, completion.model);
         await useTool(store, run, "qa", "write_review");
         await audit(store, run, "qa", "waiting-g2", { model: completion.model });
+        await mark(store, run, "Waiting approval");
         break;
       }
       case "MERGE": {
@@ -262,15 +306,10 @@ export async function advance(store: Store, runId: string, options: AdvanceOptio
       }
       case "ACTIVATE": {
         run.state = "MONITOR";
-        step(run, "monitor", "Prod sync is healthy.");
+        step(run, "monitor", "Prod sync is live.");
         await useTool(store, run, "monitor", "read_logs");
         await audit(store, run, "monitor", "monitoring");
-        const integration = await store.getIntegration(run.integrationId);
-        if (integration) {
-          integration.status = "Live";
-          integration.lastSync = "just now";
-          await store.saveIntegration(integration);
-        }
+        await mark(store, run, "Live");
         break;
       }
       default:
@@ -283,6 +322,7 @@ export async function advance(store: Store, runId: string, options: AdvanceOptio
       step(run, "orchestrator", run.error);
       await audit(store, run, "orchestrator", "halted");
       await store.saveRun(run);
+      await mark(store, run, "Halted");
       return run;
     }
     return fail(store, run, error);
@@ -301,8 +341,14 @@ async function applySpec(
   injectionFlagged: boolean,
 ) {
   const spec = parseAgentJson(specSchema, output) as Spec;
-  assertRegisteredHost(spec.host, REGISTERED_HOST);
+  assertPublicHost(spec.host);
   run.spec = spec;
+  const integration = await store.getIntegration(run.userId, run.integrationId);
+  if (integration) {
+    integration.host = spec.host;
+    integration.app = spec.app;
+    await store.saveIntegration(integration);
+  }
   await bill(store, run, usage.costUsd, usage.inputTokens, usage.outputTokens);
   run.state = "DESIGN";
   step(
@@ -316,14 +362,10 @@ async function applySpec(
 
 export async function advanceUntilGate(store: Store, runId: string, options: AdvanceOptions = {}): Promise<Run> {
   let run = await advance(store, runId, options);
-  for (let i = 0; i < 12 && !isPaused(run.state); i += 1) {
+  for (let i = 0; i < 16 && !paused.has(run.state); i += 1) {
     run = await advance(store, runId, options);
   }
   return run;
-}
-
-function isPaused(state: Run["state"]): boolean {
-  return state === "G1" || state === "G2" || state === "HALTED" || state === "MONITOR" || state === "NEEDS_HUMAN";
 }
 
 export async function decide(
@@ -332,42 +374,46 @@ export async function decide(
   gate: "G1" | "G2",
   decision: "approve" | "reject",
   actor: string,
+  options: AdvanceOptions = {},
 ): Promise<Run> {
-  if (await store.halt()) throw new GatewayError("Kill switch is on.", "halt");
-  const run = await store.getRun(runId);
-  if (!run) throw new GatewayError("Run not found.", "not-found");
-  if (run.state !== gate) throw new GatewayError(`Run is in ${run.state}, not ${gate}.`, "gate");
+  const loaded = await store.loadRun(runId);
+  if (!loaded) throw new GatewayError("Run not found.", "not-found");
+  if (await store.halt(loaded.userId)) throw new GatewayError("Kill switch is on.", "halt");
+  if (loaded.state !== gate) throw new GatewayError(`Run is in ${loaded.state}, not ${gate}.`, "gate");
   await store.addApproval({ id: randomUUID(), runId, gate, decision, actor });
-  if (gate === "G1") run.g1 = decision;
-  if (gate === "G2") run.g2 = decision;
+  if (gate === "G1") loaded.g1 = decision;
+  if (gate === "G2") loaded.g2 = decision;
   if (decision === "reject") {
-    run.state = "NEEDS_HUMAN";
-    run.error = `${actor} rejected ${gate}.`;
-    step(run, "orchestrator", run.error);
-    await audit(store, run, "orchestrator", "rejected", { args: { gate, actor } });
-    await store.saveRun(run);
-    return run;
+    loaded.state = "NEEDS_HUMAN";
+    loaded.error = `${actor} rejected ${gate}.`;
+    step(loaded, "orchestrator", loaded.error);
+    await audit(store, loaded, "orchestrator", "rejected", { args: { gate, actor } });
+    await store.saveRun(loaded);
+    await mark(store, loaded, "Failing");
+    return loaded;
   }
-  run.state = gate === "G1" ? "BUILD" : "MERGE";
-  step(run, "orchestrator", `${actor} approved ${gate}.`);
-  await audit(store, run, "orchestrator", "approved", { args: { gate, actor } });
-  await store.saveRun(run);
-  return advanceUntilGate(store, runId);
+  loaded.state = gate === "G1" ? "BUILD" : "MERGE";
+  step(loaded, "orchestrator", `${actor} approved ${gate}.`);
+  await audit(store, loaded, "orchestrator", "approved", { args: { gate, actor } });
+  await store.saveRun(loaded);
+  return advanceUntilGate(store, runId, options);
 }
 
-export async function rollback(store: Store, integrationId: string, actor: string): Promise<void> {
-  if (await store.halt()) throw new GatewayError("Kill switch is on.", "halt");
-  const versions = await store.listVersions(integrationId);
-  const previous = [...versions].reverse().find((version) => !version.active) ?? versions[0];
-  if (!previous) throw new GatewayError("No version to roll back to.", "version");
-  await store.activateVersion(integrationId, previous.id);
+export async function rollback(store: Store, userId: string, integrationId: string, actor: string): Promise<void> {
+  if (await store.halt(userId)) throw new GatewayError("Kill switch is on.", "halt");
+  const versions = await store.listVersions(userId, integrationId);
+  const previous = [...versions].reverse().find((version) => !version.active);
+  if (!previous) throw new GatewayError("No earlier version to roll back to.", "version");
+  await store.activateVersion(userId, integrationId, previous.id);
   await store.addAlert({
     id: randomUUID(),
+    userId,
     integrationId,
     level: "warning",
     message: `${actor} rolled the active pointer back to ${previous.tag}.`,
   });
   await store.appendAudit({
+    userId,
     runId: null,
     agent: "devops",
     model: null,
@@ -381,12 +427,13 @@ export async function rollback(store: Store, integrationId: string, actor: strin
 async function promote(store: Store, run: Run) {
   const completion = await complete({
     agentId: "devops",
-    halt: await store.halt(),
+    halt: await store.halt(run.userId),
     mock: mockOf(run, "", false),
   });
   await bill(store, run, completion.usage.costUsd, completion.usage.inputTokens, completion.usage.outputTokens);
+  const existing = await store.listVersions(run.userId, run.integrationId);
   const versionId = randomUUID();
-  const tag = `v${(await store.listVersions(run.integrationId)).length}`;
+  const tag = `v${existing.length + 1}`;
   await store.saveVersion({
     id: versionId,
     integrationId: run.integrationId,
@@ -394,8 +441,8 @@ async function promote(store: Store, run: Run) {
     active: false,
     plan: run.plan,
   });
-  await store.activateVersion(run.integrationId, versionId);
-  const records = (run.records as Array<Pick<DataRecord, "app" | "user" | "licence" | "lastActive" | "usage">>).map(
+  await store.activateVersion(run.userId, run.integrationId, versionId);
+  const records = (run.records as Array<{ app: string; user: string; licence: string; lastActive: string; usage: number }>).map(
     (record) => ({
       id: randomUUID(),
       integrationId: run.integrationId,
@@ -408,27 +455,29 @@ async function promote(store: Store, run: Run) {
     }),
   );
   await store.replaceRecords(
+    run.userId,
     run.integrationId,
     "staging",
-    records.map((row) => ({ ...row, schema: "staging" as const })),
+    records.map((row) => ({ ...row, id: randomUUID(), schema: "staging" as const })),
   );
-  await store.replaceRecords(
-    run.integrationId,
-    "data",
-    records.map((row) => ({ ...row, id: randomUUID(), schema: "data" })),
-  );
+  await store.replaceRecords(run.userId, run.integrationId, "data", records);
   await useTool(store, run, "devops", "flip_pointer");
   run.state = "ACTIVATE";
   step(run, "devops", `Activated ${tag}.`, completion.model);
   await audit(store, run, "devops", "activated", { model: completion.model, tool: "flip_pointer" });
 }
 
-async function useTool(store: Store, run: Run, agent: "architect" | "developer" | "tester" | "qa" | "devops" | "monitor", tool: string) {
+async function useTool(
+  store: Store,
+  run: Run,
+  agent: "architect" | "developer" | "tester" | "qa" | "devops" | "monitor",
+  tool: string,
+) {
   authorizeTool({
     agentId: agent,
     tool,
     callsSoFar: run.toolCalls,
-    halt: await store.halt(),
+    halt: await store.halt(run.userId),
   });
   run.toolCalls += 1;
 }
@@ -439,51 +488,31 @@ async function fail(store: Store, run: Run, error: unknown): Promise<Run> {
   step(run, "orchestrator", run.error);
   await audit(store, run, "orchestrator", "needs-human", { args: { error: run.error } });
   await store.saveRun(run);
-  const integration = await store.getIntegration(run.integrationId);
-  if (integration) {
-    integration.status = "Failing";
-    await store.saveIntegration(integration);
-  }
+  await mark(store, run, "Failing");
   return run;
 }
 
 async function docsUrl(store: Store, run: Run): Promise<string> {
-  const integration = await store.getIntegration(run.integrationId);
+  const integration = await store.getIntegration(run.userId, run.integrationId);
   if (!integration?.docsUrl) throw new GatewayError("Integration has no docs URL.", "docs-url");
   return integration.docsUrl;
 }
 
-function mockOf(run: Run, docsText: string, injectionFlagged: boolean) {
+async function docsText(store: Store, run: Run, options: AdvanceOptions): Promise<string> {
+  if (options.docsBody) return options.docsBody;
+  return fetchDocs(await docsUrl(store, run), options.docsFetch);
+}
+
+function mockOf(run: Run, docsTextValue: string, injectionFlagged: boolean) {
   return {
     scenario: run.scenario,
     testLoops: run.testLoops,
     qaLoops: run.qaLoops,
-    docsText,
+    docsText: docsTextValue,
     injectionFlagged,
   };
 }
 
-const defaultFetch: FetchLike = async () => ({
-  status: 200,
-  headers: { get: () => null },
-  json: async () => ({
-    collection: [
-      {
-        email: "ada@acme.com",
-        organization: "Acme",
-        updated_at: "2026-12-01T10:00:00Z",
-        event_count: 12,
-      },
-      {
-        email: "grace@acme.com",
-        organization: "Acme",
-        updated_at: "2026-11-02T10:00:00Z",
-        event_count: 0,
-      },
-    ],
-  }),
-});
-
 export function workflowSteps(): readonly string[] {
-  return ["read-docs", "design", "build", "sandbox", "qa", "wait-g1", "wait-g2", "activate", "monitor"];
+  return ["read-docs", "design", "wait-g1", "build", "sandbox", "qa", "wait-g2", "activate", "monitor"];
 }

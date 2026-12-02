@@ -3,9 +3,11 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./vercel": "./src/vercel.ts"
   },
   "dependencies": {
-    "@nest/gateway": "workspace:*"
+    "@nest/gateway": "workspace:*",
+    "@vercel/sandbox": "^5.1.0"
   }
 }

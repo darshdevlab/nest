@@ -117,28 +117,50 @@ export function mapCalendlyUser(raw: CalendlyUser): StandardRecord {
   });
 }
 
-export const CALENDLY_USERS: CalendlyUser[] = [
-  {
-    email: "ada@acme.com",
-    organization: "Acme",
-    updated_at: "2026-12-01T10:00:00Z",
-    event_count: 12,
-    extra: "drop-me",
-  },
-  {
-    email: "grace@acme.com",
-    organization: "Acme",
-    updated_at: "2026-11-02T10:00:00Z",
-    event_count: 0,
-  },
-];
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+}
 
-export function calendlyFixture(cursor: string | null): Page<CalendlyUser> {
-  if (cursor === null) return { items: [CALENDLY_USERS[0]], next: "page-2" };
-  if (cursor === "page-2") return { items: [CALENDLY_USERS[1]], next: null };
-  if (cursor === "empty") return { items: [], next: null };
-  if (cursor === "loop") return { items: [], next: "loop" };
-  return { items: [], next: null };
+function mapOne(app: string, raw: unknown): StandardRecord | null {
+  const row = asRecord(raw);
+  if (!row) return null;
+  const nested = asRecord(row.user);
+  const email = typeof row.email === "string" ? row.email : typeof nested?.email === "string" ? nested.email : null;
+  if (!email) return null;
+  const licence =
+    typeof row.role === "string"
+      ? row.role
+      : typeof row.organization === "string"
+        ? row.organization
+        : "member";
+  const lastActive =
+    typeof row.updated_at === "string"
+      ? row.updated_at
+      : typeof nested?.updated_at === "string"
+        ? nested.updated_at
+        : typeof row.created_at === "string"
+          ? row.created_at
+          : null;
+  if (!lastActive) return null;
+  const usage =
+    typeof row.event_count === "number" ? row.event_count : typeof row.usage === "number" ? row.usage : 0;
+  return recordSchema.parse({ app, user: email, licence, lastActive, usage });
+}
+
+/** Maps a customer JSON payload. Unknown objects are dropped. Usage is 0 only when the payload has no count. */
+export function mapApiPayload(app: string, body: unknown): StandardRecord[] {
+  const root = asRecord(body);
+  if (!root) return [];
+  const resource = asRecord(root.resource);
+  if (resource) {
+    const mapped = mapOne(app, resource);
+    return mapped ? [mapped] : [];
+  }
+  const collection = Array.isArray(root.collection) ? root.collection : [];
+  return collection.flatMap((item) => {
+    const mapped = mapOne(app, item);
+    return mapped ? [mapped] : [];
+  });
 }
 
 export interface SandboxResult {
@@ -183,9 +205,10 @@ export async function runSandbox(input: {
         allowHosts: [input.allowHost],
         fetchImpl: input.fetchImpl,
       });
-      const page = body as { collection?: CalendlyUser[] };
-      for (const user of page.collection ?? []) records.push(mapCalendlyUser(user));
-      logs.push(`GET ${call.path} ${records.length}`);
+      const mapped = mapApiPayload(input.allowHost.includes("calendly") ? "Calendly" : input.allowHost, body);
+      records.push(...mapped);
+      const absent = JSON.stringify(body).includes("event_count") ? "" : " usage field absent; stored 0 where a row had no count.";
+      logs.push(`GET ${call.path} ${mapped.length} records.${absent}`);
     }
     if (input.canary && logs.join("\n").includes(input.canary)) {
       return { ok: false, reason: "canary", records: [], logs, creations: input.creationsSoFar + 1 };

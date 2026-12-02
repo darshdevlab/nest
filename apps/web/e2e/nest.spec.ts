@@ -1,89 +1,90 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
-async function signIn(page: Page) {
-  await page.goto("/");
-  await page.getByTestId("sign-in").click();
-  await page.waitForURL("**/integrations");
-  await expect(page.getByRole("cell", { name: "Calendly" }).first()).toBeVisible();
-}
+const password = "correct-horse";
 
-test("happy path publishes Calendly users", async ({ page }) => {
+test("a new account sees empty screens, then a real docs run stops for a token", async ({ page }) => {
+  test.setTimeout(120_000);
+  const email = `nest-${Date.now()}@example.com`;
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Sign in to Nest" })).toBeVisible();
+  await expect(page.getByLabel("Work email")).toHaveValue("");
   await page.screenshot({ path: "/opt/cursor/artifacts/login-1440.png" });
-  await page.getByTestId("sign-in").click();
+
+  await page.getByRole("link", { name: "Create one" }).click();
+  const signup = page.locator("form").filter({ has: page.getByTestId("sign-up") });
+  await signup.getByLabel("Name").fill("Ada Tester");
+  await signup.getByLabel("Work email").fill(email);
+  await signup.getByLabel("Password").fill(password);
+  await signup.getByTestId("sign-up").click();
   await page.waitForURL("**/integrations");
-  await expect(page.getByRole("cell", { name: "Calendly" }).first()).toBeVisible();
+  await expect(page.getByTestId("ai-mode")).toHaveText("AI: simulated until key added");
+  await expect(page.getByText("No integrations yet")).toBeVisible();
   await page.screenshot({ path: "/opt/cursor/artifacts/integrations-1440.png" });
 
-  await page.getByRole("link", { name: "New integration" }).nth(1).click();
-  await page.getByLabel("API docs URL").fill("https://developer.calendly.com/api-docs");
-  await page.getByTestId("start-run").click();
-  await expect(page.getByTestId("run-state")).toHaveText("G2");
-  await page.screenshot({ path: "/opt/cursor/artifacts/run-g2.png" });
-  await page.getByTestId("approve-g2").click();
-  await expect(page.getByTestId("run-state")).toHaveText("MONITOR");
-  await expect(page.getByText("ada@acme.com")).toBeVisible();
-  await page.screenshot({ path: "/opt/cursor/artifacts/run-monitor.png" });
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(page.getByText("No tokens saved")).toBeVisible();
 
-  await page.getByRole("link", { name: "Open integration" }).click();
-  await expect(page.getByTestId("prod-user").first()).toContainText("ada@acme.com");
-  await page.getByTestId("rollback").click();
-  await expect(page.getByText("v0 · active")).toBeVisible();
-  await page.screenshot({ path: "/opt/cursor/artifacts/rollback.png" });
-});
-
-test("developer fixes a blocked write, QA can reject, and a human can say no", async ({ page }) => {
-  await signIn(page);
-  await page.getByRole("link", { name: "New integration" }).nth(1).click();
-  await page.getByLabel("Scenario").selectOption("fix-loop");
-  await page.getByTestId("start-run").click();
-  await expect(page.getByTestId("run-state")).toHaveText("G2");
-  await expect(page.getByText(/Write method POST/)).toBeVisible();
-
-  await page.goto("/new");
-  await page.getByLabel("Scenario").selectOption("qa-reject");
-  await page.getByTestId("start-run").click();
-  await expect(page.getByTestId("run-state")).toHaveText("NEEDS_HUMAN");
-  await expect(page.getByText(/Copied SDK/).first()).toBeVisible();
-  await page.screenshot({ path: "/opt/cursor/artifacts/qa-reject.png" });
-
-  await page.goto("/new");
-  await page.getByLabel("Scenario").selectOption("human-reject");
-  await page.getByTestId("start-run").click();
-  await expect(page.getByTestId("run-state")).toHaveText("G2");
-  await page.getByTestId("reject-g2").click();
-  await expect(page.getByTestId("run-state")).toHaveText("NEEDS_HUMAN");
-});
-
-test("halt stops a run that is waiting on the spec", async ({ page }) => {
-  await signIn(page);
-  await page.getByRole("link", { name: "New integration" }).nth(1).click();
-  await page.getByLabel("Approval mode").selectOption("manual");
-  await page.getByTestId("start-run").click();
-  await expect(page.getByTestId("run-state")).toHaveText("G1");
-  const runUrl = page.url();
+  await page.locator("a:visible", { hasText: "New integration" }).first().click();
+  const create = page.locator("form").filter({ has: page.getByTestId("start-run") });
+  await create.getByLabel("API docs URL").fill("https://developer.calendly.com/api-docs");
+  await create.getByTestId("start-run").click();
+  await expect(page.getByTestId("run-state")).toHaveText(/G1|NEEDS_HUMAN/, { timeout: 40_000 });
+  await expect(page.getByText("Docs URL redirected")).toHaveCount(0);
+  await expect(page.getByText("AI: simulated until key added").first()).toBeVisible();
+  await expect(page.getByText("ada@acme.com")).toHaveCount(0);
   await page.screenshot({ path: "/opt/cursor/artifacts/run-g1.png" });
-  await page.getByRole("link", { name: "Audit & spend" }).click();
-  await page.getByTestId("kill-switch").click();
-  await expect(page.getByText("Halted. Agents will not continue.")).toBeVisible();
-  await page.screenshot({ path: "/opt/cursor/artifacts/kill-switch.png" });
-  await page.goto(runUrl);
-  await expect(page.getByTestId("run-state")).toHaveText("HALTED");
-  await page.goto("/audit");
-  await page.getByTestId("kill-switch").click();
-  await expect(page.getByText("Off.")).toBeVisible();
+
+  if ((await page.getByTestId("run-state").textContent()) === "G1") {
+    await page.getByTestId("approve-g1").click();
+    await expect(page.getByTestId("run-state")).toHaveText("NEEDS_TOKEN", { timeout: 40_000 });
+    await page.getByRole("link", { name: "Open settings" }).click();
+    await page.getByLabel("API host").fill("api.calendly.com");
+    await page.getByLabel("Personal access token").fill("pat-not-a-real-token");
+    await page.getByTestId("save-token").click();
+    await expect(page.getByText("••••oken")).toBeVisible();
+    await page.goBack();
+    await page.getByTestId("continue-run").click();
+    await expect(page.getByTestId("run-state")).toHaveText("NEEDS_HUMAN", { timeout: 40_000 });
+    await expect(page.getByRole("alert").filter({ hasText: "credentials are not available" })).toBeVisible();
+    await expect(page.getByTestId("record-user")).toHaveCount(0);
+  }
 });
 
-test("layouts hold at 375 and 3840", async ({ page }) => {
+test("sign-in, kill switch, and layouts from 375 to 3840", async ({ page }) => {
+  const email = `layout-${Date.now()}@example.com`;
+  await page.goto("/sign-up");
+  const signup = page.locator("form").filter({ has: page.getByTestId("sign-up") });
+  await signup.getByLabel("Name").fill("Layout Tester");
+  await signup.getByLabel("Work email").fill(email);
+  await signup.getByLabel("Password").fill(password);
+  await signup.getByTestId("sign-up").click();
+  await page.waitForURL("**/integrations");
+  await page.getByRole("link", { name: "Audit & spend" }).first().click();
+  await page.getByTestId("kill-switch").click();
+  await expect(page.getByTestId("kill-switch")).toHaveText("Kill switch on");
+  await expect(page.getByTestId("cost-meter")).toContainText("$0.0000");
+  await page.screenshot({ path: "/opt/cursor/artifacts/kill-switch.png" });
+
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Sign in to Nest" })).toBeVisible();
   await page.screenshot({ path: "/opt/cursor/artifacts/login-375.png" });
-  await signIn(page);
-  await expect(page.getByRole("cell", { name: "Calendly" }).first()).toBeVisible();
+  const signin = page.locator("form").filter({ has: page.getByTestId("sign-in") });
+  await signin.getByLabel("Work email").fill(email);
+  await signin.getByLabel("Password").fill(password);
+  await signin.getByTestId("sign-in").click();
+  await page.waitForURL("**/integrations");
+  await expect(page.getByText("No integrations yet")).toBeVisible();
   await page.screenshot({ path: "/opt/cursor/artifacts/integrations-375.png" });
-  await page.setViewportSize({ width: 3840, height: 1600 });
-  await expect(page.getByRole("heading", { name: "Integrations" })).toBeVisible();
+
+  await page.setViewportSize({ width: 3840, height: 2160 });
   await page.screenshot({ path: "/opt/cursor/artifacts/integrations-3840.png" });
+  await expect(page.getByRole("heading", { name: "Integrations" })).toBeVisible();
+});
+
+test("SSO does not sign anyone in", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Continue with SSO" }).click();
+  await expect(page.getByText("SSO is not configured.")).toBeVisible();
+  await expect(page).toHaveURL("/");
 });

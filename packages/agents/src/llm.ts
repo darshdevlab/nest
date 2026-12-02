@@ -1,4 +1,4 @@
-import { assertModelAllowed, withFallback, type AgentId } from "@nest/gateway";
+import { assertModelAllowed, usingOpenRouter, withFallback, type AgentId } from "@nest/gateway";
 import { ROSTER } from "./roster";
 import { mockOutput, mockUsage, type MockInput, type ModelUsage } from "./mock-llm";
 
@@ -22,8 +22,8 @@ export async function complete(input: {
 }): Promise<Completion> {
   assertModelAllowed(input.halt);
   const chain = agentChain(input.agentId);
-  const real = process.env.LLM_MODE === "real" && Boolean(process.env.OPENROUTER_API_KEY);
-  if (!real || !input.invoke) {
+  const real = usingOpenRouter();
+  if (!real || input.invoke) {
     const { model, result } = await withFallback(chain, async (modelId) => {
       if (input.invoke) return input.invoke(modelId);
       return mockOutput(input.agentId, input.mock);

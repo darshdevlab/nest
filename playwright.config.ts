@@ -9,6 +9,13 @@ export default defineConfig({
     command: "pnpm --filter web start --port 3210",
     url: "http://127.0.0.1:3210",
     reuseExistingServer: false,
-    timeout: 120_000,
+    timeout: 180_000,
+    env: {
+      NEST_DB: "pglite",
+      NEST_WORKFLOW: "inline",
+      BETTER_AUTH_SECRET: "test-only-better-auth-secret-32chars",
+      BETTER_AUTH_URL: "http://127.0.0.1:3210",
+      TOKEN_ENCRYPTION_KEY: "test-only-token-key",
+    },
   },
 });

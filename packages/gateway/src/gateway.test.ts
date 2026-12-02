@@ -19,6 +19,9 @@ import {
   codePlanSchema,
   containsCanary,
   inspectDocs,
+  decryptToken,
+  encryptToken,
+  fetchDocs,
   parseAgentJson,
   recordSchema,
   redact,
@@ -221,5 +224,74 @@ describe("sandbox limits", () => {
 
   it("accepts a clean spec", () => {
     expect(parseAgentJson(specSchema, goodSpec).app).toBe("Calendly");
+  });
+});
+
+describe("docs fetch and token encryption", () => {
+  it("follows an https redirect and strips markup", async () => {
+    const text = await fetchDocs("https://docs.example.com/start", async (url) => {
+      if (url.endsWith("/start")) {
+        return {
+          status: 302,
+          headers: { get: (name) => (name.toLowerCase() === "location" ? "https://docs.example.com/final" : null) },
+          text: async () => "",
+        };
+      }
+      return {
+        status: 200,
+        headers: { get: () => null },
+        text: async () => "<p>GET https://api.example.com/users</p>",
+      };
+    });
+    expect(text).toContain("GET https://api.example.com/users");
+    expect(text).not.toContain("<p>");
+  });
+
+  it("refuses a redirect onto a private host", async () => {
+    await expect(
+      fetchDocs("https://docs.example.com/start", async () => ({
+        status: 302,
+        headers: { get: () => "https://169.254.169.254/latest" },
+        text: async () => "",
+      })),
+    ).rejects.toThrow(/not allowed/);
+  });
+
+  it("reads a markdown alternate and condenses the OpenAPI file", async () => {
+    const text = await fetchDocs("https://docs.example.com/guide", async (url) => {
+      if (url.endsWith("/guide")) {
+        return {
+          status: 200,
+          headers: {
+            get: (name) =>
+              name.toLowerCase() === "link"
+                ? '</guide.md>; rel="alternate"; type="text/markdown"'
+                : "text/html",
+          },
+          text: async () => "<p>ignored</p>",
+        };
+      }
+      if (url.endsWith("/guide.md")) {
+        return {
+          status: 200,
+          headers: { get: (name) => (name.toLowerCase() === "content-type" ? "text/markdown" : null) },
+          text: async () => "OpenAPI: https://docs.example.com/openapi/api.yaml",
+        };
+      }
+      return {
+        status: 200,
+        headers: { get: () => "text/yaml" },
+        text: async () => "servers:\n  - url: https://api.example.com\npaths:\n  /users/me:\n    get:\n      summary: me\n",
+      };
+    });
+    expect(text).toContain("GET https://api.example.com/users/me");
+    expect(text).not.toContain("<p>");
+  });
+
+  it("round-trips a token and fails closed without a key", () => {
+    const cipher = encryptToken("pat-value", "key-material");
+    expect(cipher).not.toContain("pat-value");
+    expect(decryptToken(cipher, "key-material")).toBe("pat-value");
+    expect(() => encryptToken("pat-value", "")).toThrow(/TOKEN_ENCRYPTION_KEY/);
   });
 });

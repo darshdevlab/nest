@@ -1,6 +1,7 @@
 export { ROSTER } from "./roster";
 export { authorizeToolCall, getAgent, runAgentTurn } from "./run";
-export { advance, advanceUntilGate, decide, rollback, startRun, workflowSteps, CALENDLY_DOCS } from "./orchestrator";
+export { advance, advanceUntilGate, decide, rollback, startRun, workflowSteps } from "./orchestrator";
+export { SIMULATED_LABEL } from "./mock-llm";
 export { complete } from "./llm";
 export type {
   AgentDefinition,

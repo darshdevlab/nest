@@ -10,6 +10,7 @@
     "@nest/db": "workspace:*",
     "@nest/gateway": "workspace:*",
     "better-auth": "1.4.7",
+    "drizzle-orm": "^0.44.7",
     "hono": "^4.10.4"
   }
 }

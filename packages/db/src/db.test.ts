@@ -3,14 +3,17 @@ import { drizzle } from "drizzle-orm/pglite";
 import { describe, expect, it } from "vitest";
 import { createDrizzleStore } from "./drizzle-store";
 import { resetMemoryStore } from "./memory";
-import { AUDIT_TRIGGER_SQL, SCHEMA_SQL } from "./sql";
+import { schemaStatements } from "./sql";
+
+const userId = "user_test";
 
 describe("memory store", () => {
-  it("seeds the demo user and refuses audit mutation by not exposing update", async () => {
+  it("starts empty and chains audit hashes", async () => {
     const store = resetMemoryStore();
-    const user = await store.findUser("darsh@acme.com");
-    expect(user?.name).toBe("Darsh Dave");
+    expect(await store.listIntegrations(userId)).toEqual([]);
+    expect(await store.listSecrets(userId)).toEqual([]);
     const first = await store.appendAudit({
+      userId,
       runId: null,
       agent: "monitor",
       model: null,
@@ -20,6 +23,7 @@ describe("memory store", () => {
       costUsd: 0,
     });
     const second = await store.appendAudit({
+      userId,
       runId: null,
       agent: "monitor",
       model: null,
@@ -33,27 +37,30 @@ describe("memory store", () => {
     expect(store).not.toHaveProperty("deleteAudit");
   });
 
-  it("stores the halt flag", async () => {
+  it("stores the halt flag per account", async () => {
     const store = resetMemoryStore();
-    expect(await store.halt()).toBe(false);
-    await store.setHalt(true);
-    expect(await store.halt()).toBe(true);
+    expect(await store.halt(userId)).toBe(false);
+    await store.setHalt(userId, true);
+    expect(await store.halt(userId)).toBe(true);
+    expect(await store.halt("someone-else")).toBe(false);
   });
 });
 
 describe("pglite schemas", () => {
-  it("creates ctl, staging, and data, and rejects audit updates", async () => {
+  it("creates the schemas, rejects audit updates, and scopes rows by user", async () => {
     const client = new PGlite();
-    await client.exec(SCHEMA_SQL);
-    await client.exec(AUDIT_TRIGGER_SQL);
+    for (const statement of schemaStatements()) {
+      await client.exec(statement);
+    }
     const db = drizzle(client);
     const store = createDrizzleStore(db as never);
-    await store.setHalt(false);
-    expect(await store.halt()).toBe(false);
-    await store.setHalt(true);
-    expect(await store.halt()).toBe(true);
+    await store.setHalt(userId, false);
+    expect(await store.halt(userId)).toBe(false);
+    await store.setHalt(userId, true);
+    expect(await store.halt(userId)).toBe(true);
 
     const event = await store.appendAudit({
+      userId,
       runId: "run_1",
       agent: "developer",
       model: "anthropic/claude-sonnet-5.5",
@@ -63,23 +70,25 @@ describe("pglite schemas", () => {
       costUsd: 0.01,
     });
     expect(event.prevHash).toBe("0".repeat(64));
-    const listed = await store.listAudit("run_1");
+    const listed = await store.listAudit(userId, "run_1");
     expect(listed).toHaveLength(1);
+    expect(await store.listAudit("other")).toHaveLength(0);
 
     await expect(
       client.query("UPDATE ctl.audit_events SET decision = 'tampered' WHERE id = $1", [event.id]),
     ).rejects.toThrow(/append-only/);
-    await expect(
-      client.query("DELETE FROM ctl.audit_events WHERE id = $1", [event.id]),
-    ).rejects.toThrow(/append-only/);
+    await expect(client.query("DELETE FROM ctl.audit_events WHERE id = $1", [event.id])).rejects.toThrow(
+      /append-only/,
+    );
 
     await store.saveIntegration({
       id: "int_test",
+      userId,
       app: "Calendly",
       docsUrl: "https://developer.calendly.com/api-docs",
       status: "Building",
-      owner: "Darsh Dave",
-      lastSync: "—",
+      owner: "Tester",
+      lastSync: null,
       host: "api.calendly.com",
       activeVersionId: null,
     });
@@ -97,11 +106,18 @@ describe("pglite schemas", () => {
       active: false,
       plan: { calls: [] },
     });
-    await store.activateVersion("int_test", "ver_1");
-    const versions = await store.listVersions("int_test");
+    await store.activateVersion(userId, "int_test", "ver_1");
+    const versions = await store.listVersions(userId, "int_test");
     expect(versions.find((version) => version.id === "ver_1")?.active).toBe(true);
     expect(versions.find((version) => version.id === "ver_2")?.active).toBe(false);
-    const integration = await store.getIntegration("int_test");
+    const integration = await store.getIntegration(userId, "int_test");
     expect(integration?.activeVersionId).toBe("ver_1");
+    expect(await store.getIntegration("other", "int_test")).toBeNull();
+
+    await store.saveSecret(userId, "api.calendly.com", "ciphertext", "••••abcd");
+    expect(await store.readSecret(userId, "api.calendly.com")).toBe("ciphertext");
+    expect(await store.listSecrets("other")).toEqual([]);
+    const users = await client.query(`SELECT count(*)::int AS count FROM "user"`);
+    expect(users.rows[0]).toEqual({ count: 0 });
   });
 });

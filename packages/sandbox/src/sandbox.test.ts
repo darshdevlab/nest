@@ -3,7 +3,6 @@ import type { FetchLike, FetchResponse } from "./index";
 import {
   AuthError,
   RateLimitError,
-  calendlyFixture,
   mapCalendlyUser,
   paginate,
   proxyGet,
@@ -22,17 +21,21 @@ function response(status: number, body: unknown, headers: Record<string, string>
 
 describe("pagination", () => {
   it("walks a cursor until the last page", async () => {
-    const rows = await paginate((cursor) => Promise.resolve(calendlyFixture(cursor)));
-    expect(rows.map((row) => row.email)).toEqual(["ada@acme.com", "grace@acme.com"]);
+    const rows = await paginate<string>((cursor) => {
+      if (cursor === null) return Promise.resolve({ items: ["one"], next: "page-2" });
+      if (cursor === "page-2") return Promise.resolve({ items: ["two"], next: null });
+      return Promise.resolve({ items: [], next: null });
+    });
+    expect(rows).toEqual(["one", "two"]);
   });
 
   it("returns an empty page", async () => {
-    const rows = await paginate(() => Promise.resolve(calendlyFixture("empty")));
+    const rows = await paginate(() => Promise.resolve({ items: [], next: null }));
     expect(rows).toEqual([]);
   });
 
   it("stops a cursor loop", async () => {
-    await expect(paginate(() => Promise.resolve(calendlyFixture("loop")))).rejects.toThrow(
+    await expect(paginate(() => Promise.resolve({ items: [], next: "loop" }))).rejects.toThrow(
       /Cursor loop/,
     );
   });
@@ -109,16 +112,16 @@ describe("egress and writes", () => {
 describe("standard model", () => {
   it("drops unknown Calendly fields", () => {
     const record = mapCalendlyUser({
-      email: "ada@acme.com",
-      organization: "Acme",
+      email: "member@example.com",
+      organization: "Example",
       updated_at: "2026-12-01T10:00:00Z",
       event_count: 12,
       extra: "nope",
     });
     expect(record).toEqual({
       app: "Calendly",
-      user: "ada@acme.com",
-      licence: "Acme",
+      user: "member@example.com",
+      licence: "Example",
       lastActive: "2026-12-01T10:00:00Z",
       usage: 12,
     });
@@ -140,8 +143,8 @@ describe("sandbox runner", () => {
         response(200, {
           collection: [
             {
-              email: "ada@acme.com",
-              organization: "Acme",
+              email: "member@example.com",
+              organization: "Example",
               updated_at: "2026-12-01T10:00:00Z",
               event_count: 3,
             },

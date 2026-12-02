@@ -1,16 +1,14 @@
+"use client";
+
 import type { ReactNode } from "react";
 import Link from "next/link";
-import {
-  Bell,
-  Bot,
-  CirclePlus,
-  ClipboardList,
-  Plug,
-  Server,
-} from "lucide-react";
+import { useEffect, useState } from "react";
+import { Bell, Bot, CirclePlus, ClipboardList, KeyRound, Plug, Server } from "lucide-react";
 import { cn } from "cn";
 import { NestMark } from "@/components/nest-mark";
 import { CloudEagleWordmark } from "@/components/wordmark";
+import { ApiError, api } from "@/lib/api";
+import { useRouter } from "next/navigation";
 
 const nav = [
   { href: "/integrations", label: "Integrations", icon: Plug },
@@ -19,6 +17,7 @@ const nav = [
   { href: "/alerts", label: "Alerts", icon: Bell },
   { href: "/army", label: "Agent Army", icon: Bot },
   { href: "/audit", label: "Audit & spend", icon: ClipboardList },
+  { href: "/settings", label: "Settings", icon: KeyRound },
 ] as const;
 
 export type NavHref = (typeof nav)[number]["href"];
@@ -32,22 +31,43 @@ export function AppShell({
   active: NavHref;
   children: ReactNode;
 }) {
+  const router = useRouter();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [llm, setLlm] = useState<"mock" | "openrouter" | null>(null);
+
+  useEffect(() => {
+    api<{ name: string; email: string; llm: "mock" | "openrouter" }>("/api/session")
+      .then((session) => {
+        setName(session.name);
+        setEmail(session.email);
+        setLlm(session.llm);
+      })
+      .catch((reason: Error) => {
+        if (reason instanceof ApiError && reason.status === 401) router.replace("/");
+      });
+  }, [router]);
+
+  const initials = name
+    .split(" ")
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+
   return (
     <div className="flex min-h-screen bg-background">
       <aside className="hidden w-60 shrink-0 flex-col border-r border-border bg-white md:flex">
         <div className="flex h-20 items-center gap-2 border-b border-border px-6">
           <NestMark size={32} />
           <div className="flex min-w-0 flex-col">
-            <span className="text-base leading-6 font-semibold text-foreground">
-              Nest
-            </span>
+            <span className="text-base leading-6 font-semibold text-foreground">Nest</span>
             <span className="flex items-center gap-2">
               <span className="text-xs leading-4 text-muted-foreground">by</span>
               <CloudEagleWordmark height={14} />
             </span>
           </div>
         </div>
-
         <nav className="flex flex-col gap-1 px-4 pt-4" aria-label="Primary">
           {nav.map((item) => {
             const Icon = item.icon;
@@ -59,9 +79,7 @@ export function AppShell({
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
                   "flex h-10 items-center gap-2 rounded-lg px-3 text-sm leading-5 font-medium",
-                  isActive
-                    ? "bg-tint text-primary"
-                    : "text-muted-foreground hover:bg-tint/60 hover:text-foreground",
+                  isActive ? "bg-tint text-primary" : "text-muted-foreground hover:bg-tint/60 hover:text-foreground",
                 )}
               >
                 <Icon className="size-5 shrink-0" aria-hidden="true" />
@@ -70,14 +88,9 @@ export function AppShell({
             );
           })}
         </nav>
-
         <div className="mt-auto border-t border-border px-6 py-4">
-          <p className="text-sm leading-5 font-medium text-foreground">
-            Acme Corp
-          </p>
-          <p className="text-xs leading-4 text-muted-foreground">
-            1 org · 1 user
-          </p>
+          <p className="truncate text-sm leading-5 font-medium text-foreground">{name || "Signed in"}</p>
+          <p className="truncate text-xs leading-4 text-muted-foreground">{email}</p>
         </div>
       </aside>
 
@@ -87,19 +100,29 @@ export function AppShell({
             <span className="md:hidden">
               <NestMark size={32} />
             </span>
-            <h1 className="text-lg leading-6 font-semibold text-foreground">
-              {title}
-            </h1>
+            <h1 className="text-lg leading-6 font-semibold text-foreground">{title}</h1>
           </div>
           <div className="flex items-center gap-3">
-            <span className="hidden text-sm leading-5 font-medium text-muted-foreground sm:inline">
-              Acme Corp
+            <span className="hidden max-w-48 truncate text-sm leading-5 font-medium text-muted-foreground sm:inline">
+              {email}
             </span>
             <span className="flex size-8 items-center justify-center rounded-full bg-primary text-xs leading-4 font-semibold text-white">
-              DD
+              {initials || "·"}
             </span>
           </div>
         </header>
+        {llm === "mock" ? (
+          <p
+            className="border-b border-border bg-tint px-4 py-2 text-sm text-foreground md:px-8"
+            data-testid="ai-mode"
+          >
+            AI: simulated until key added
+          </p>
+        ) : llm === "openrouter" ? (
+          <p className="border-b border-border bg-tint px-4 py-2 text-sm text-foreground md:px-8" data-testid="ai-mode">
+            AI: OpenRouter
+          </p>
+        ) : null}
         <nav className="flex gap-2 overflow-x-auto border-b border-border bg-white px-4 py-2 md:hidden" aria-label="Primary mobile">
           {nav.map((item) => {
             const isActive = item.href === active;
