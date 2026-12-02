@@ -49,7 +49,7 @@ export function LoginForm() {
           {error}
         </p>
       ) : null}
-      <div className="mt-2">
+      <div className="mt-2 flex flex-col">
         <Button type="submit" disabled={pending} data-testid="sign-in">
           Sign in
         </Button>
