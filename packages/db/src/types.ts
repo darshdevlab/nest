@@ -129,6 +129,17 @@ export interface Membership {
   role: string;
 }
 
+export interface RunMessage {
+  id: string;
+  runId: string;
+  userId: string;
+  role: "user" | "agent";
+  agent: string | null;
+  body: string;
+  simulated: boolean;
+  createdAt: string;
+}
+
 export interface Store {
   listIntegrations(userId: string): Promise<Integration[]>;
   getIntegration(userId: string, id: string): Promise<Integration | null>;
@@ -166,4 +177,6 @@ export interface Store {
   readSecret(userId: string, host: string): Promise<string | null>;
   deleteSecret(userId: string, host: string): Promise<void>;
   membership(userId: string): Promise<Membership | null>;
+  listMessages(userId: string, runId: string): Promise<RunMessage[]>;
+  addMessage(message: Omit<RunMessage, "id" | "createdAt">): Promise<RunMessage>;
 }

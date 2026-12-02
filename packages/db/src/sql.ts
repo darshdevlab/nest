@@ -181,5 +181,15 @@ $$ LANGUAGE plpgsql`,
     `ALTER TABLE ctl.system_flags ADD COLUMN IF NOT EXISTS review text NOT NULL DEFAULT 'auto'`,
     `ALTER TABLE ctl.system_flags ADD COLUMN IF NOT EXISTS tour_completed boolean NOT NULL DEFAULT false`,
     `ALTER TABLE ctl.system_flags ADD COLUMN IF NOT EXISTS simulation boolean NOT NULL DEFAULT true`,
+    `CREATE TABLE IF NOT EXISTS ctl.run_messages (
+  id text PRIMARY KEY,
+  run_id text NOT NULL,
+  user_id text NOT NULL,
+  role text NOT NULL,
+  agent text,
+  body text NOT NULL,
+  simulated boolean NOT NULL DEFAULT false,
+  created_at text NOT NULL
+)`,
   ];
 }

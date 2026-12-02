@@ -7,6 +7,7 @@ import type {
   DataRecord,
   Integration,
   Run,
+  RunMessage,
   SecretHint,
   Store,
   Version,
@@ -25,6 +26,7 @@ interface Memory {
   tour: Map<string, boolean>;
   simulation: Map<string, boolean>;
   secrets: Map<string, { ciphertext: string; hint: string }>;
+  messages: RunMessage[];
 }
 
 function empty(): Memory {
@@ -41,6 +43,7 @@ function empty(): Memory {
     tour: new Map(),
     simulation: new Map(),
     secrets: new Map(),
+    messages: [],
   };
 }
 
@@ -185,6 +188,20 @@ export function createMemoryStore(seed: Memory = empty()): Store {
     },
     async deleteSecret(userId, host) {
       db.secrets.delete(secretKey(userId, host));
+    },
+    async listMessages(userId, runId) {
+      return db.messages
+        .filter((message) => message.userId === userId && message.runId === runId)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    },
+    async addMessage(message) {
+      const row: RunMessage = {
+        ...message,
+        id: randomUUID(),
+        createdAt: new Date().toISOString(),
+      };
+      db.messages.push(row);
+      return row;
     },
     async membership() {
       return null;

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { AgentPortrait } from "@/components/agent-portrait";
+import { RunChat, type ChatMessage } from "@/components/run-chat";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api";
@@ -64,6 +65,7 @@ const settled = new Set(["MONITOR", "HALTED", "NEEDS_HUMAN"]);
 
 export function RunView({ id }: { id: string }) {
   const [run, setRun] = useState<Run | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [audit, setAudit] = useState<AuditRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState(1);
@@ -74,10 +76,11 @@ export function RunView({ id }: { id: string }) {
     async function tick() {
       const seen = revision.current;
       try {
-        const body = await api<{ run: Run; audit: AuditRow[] }>(`/api/runs/${id}`);
+        const body = await api<{ run: Run; audit: AuditRow[]; messages: ChatMessage[] }>(`/api/runs/${id}`);
         if (stop || seen !== revision.current) return;
         setRun(body.run);
         setAudit(body.audit);
+        setMessages(body.messages);
         if (!settled.has(body.run.state)) window.setTimeout(() => void tick(), 1500);
       } catch (reason) {
         if (!stop) setError(reason instanceof Error ? reason.message : "Run failed.");
@@ -91,12 +94,26 @@ export function RunView({ id }: { id: string }) {
 
   const runId = run?.id ?? "";
   const stepCount = run?.steps.length ?? 0;
+  const revealed = useRef(0);
   useEffect(() => {
     if (!runId) return;
+    if (revealed.current > 1 && revealed.current < stepCount) {
+      revealed.current = stepCount;
+      setShown(stepCount);
+      return;
+    }
+    if (revealed.current >= stepCount) return;
     setShown(1);
-    if (stepCount <= 1) return;
+    if (stepCount <= 1) {
+      revealed.current = stepCount;
+      return;
+    }
     const timer = window.setInterval(() => {
-      setShown((count) => (count >= stepCount ? count : count + 1));
+      setShown((count) => {
+        const next = count >= stepCount ? count : count + 1;
+        revealed.current = next;
+        return next;
+      });
     }, 380);
     return () => window.clearInterval(timer);
   }, [runId, stepCount]);
@@ -104,16 +121,33 @@ export function RunView({ id }: { id: string }) {
   async function decide(gate: "G1" | "G2", decision: "approve" | "reject") {
     setError(null);
     revision.current += 1;
+    const seen = revision.current;
     try {
-      const next = await api<Run>(`/api/runs/${id}/approve`, {
+      await api<Run>(`/api/runs/${id}/approve`, {
         method: "POST",
         body: JSON.stringify({ gate, decision }),
       });
-      revision.current += 1;
-      setRun(next);
+      const detail = await api<{ run: Run; audit: AuditRow[]; messages: ChatMessage[] }>(`/api/runs/${id}`);
+      if (seen !== revision.current) return;
+      setRun(detail.run);
+      setAudit(detail.audit);
+      setMessages(detail.messages);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Approval failed.");
     }
+  }
+
+  async function send(text: string) {
+    setError(null);
+    revision.current += 1;
+    const seen = revision.current;
+    const body = await api<{ run: Run; messages: ChatMessage[] }>(`/api/runs/${id}/chat`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    });
+    if (seen !== revision.current) return;
+    setRun(body.run);
+    setMessages(body.messages);
   }
 
   async function resume() {
@@ -133,7 +167,7 @@ export function RunView({ id }: { id: string }) {
   const qa = [...run.steps].reverse().find((step) => step.agent === "qa");
 
   return (
-    <div className="flex w-full max-w-[1040px] flex-col gap-6">
+    <div className="flex w-full max-w-[1200px] flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Run</p>
@@ -216,6 +250,8 @@ export function RunView({ id }: { id: string }) {
         </Card>
       ) : null}
 
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="order-2 flex flex-col gap-6 lg:order-1">
       <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
         <h3 className="text-base font-semibold">Timeline</h3>
         {run.steps.length === 0 ? <p className="text-sm text-muted-foreground">No steps yet.</p> : null}
@@ -314,6 +350,11 @@ export function RunView({ id }: { id: string }) {
           ))}
         </ul>
       </Card>
+      </div>
+      <div className="order-1 lg:order-2">
+        <RunChat messages={messages} state={run.state} onSend={send} onDecide={(gate, decision) => void decide(gate, decision)} />
+      </div>
+      </div>
     </div>
   );
 }
