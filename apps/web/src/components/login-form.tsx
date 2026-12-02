@@ -1,15 +1,33 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import type { FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 export function LoginForm() {
   const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
 
-  function signIn(event: FormEvent<HTMLFormElement>) {
+  async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setPending(true);
+    setError(null);
+    const response = await fetch("/api/auth/sign-in", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: data.get("email"),
+        password: data.get("password"),
+      }),
+    });
+    setPending(false);
+    if (!response.ok) {
+      setError("Email or password is wrong.");
+      return;
+    }
     router.push("/integrations");
   }
 
@@ -39,9 +57,16 @@ export function LoginForm() {
           required
         />
       </label>
+      {error ? (
+        <p className="text-sm leading-5 text-error-text" role="alert">
+          {error}
+        </p>
+      ) : null}
       <div className="mt-2 flex flex-col gap-3">
-        <Button type="submit">Sign in</Button>
-        <Button type="submit" variant="outline">
+        <Button type="submit" disabled={pending} data-testid="sign-in">
+          Sign in
+        </Button>
+        <Button type="submit" variant="outline" disabled={pending}>
           Continue with SSO
         </Button>
       </div>

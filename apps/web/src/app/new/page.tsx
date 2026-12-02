@@ -1,5 +1,10 @@
-import { LaterSlice } from "@/components/later-slice";
+import { AppShell } from "@/components/app-shell";
+import { NewIntegrationForm } from "@/components/new-integration-form";
 
 export default function NewIntegrationPage() {
-  return <LaterSlice href="/new" title="New integration" />;
+  return (
+    <AppShell title="New integration" active="/new">
+      <NewIntegrationForm />
+    </AppShell>
+  );
 }

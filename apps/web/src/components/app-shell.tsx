@@ -34,7 +34,7 @@ export function AppShell({
 }) {
   return (
     <div className="flex min-h-screen bg-background">
-      <aside className="flex w-60 shrink-0 flex-col border-r border-border bg-white">
+      <aside className="hidden w-60 shrink-0 flex-col border-r border-border bg-white md:flex">
         <div className="flex h-20 items-center gap-2 border-b border-border px-6">
           <NestMark size={32} />
           <div className="flex min-w-0 flex-col">
@@ -82,12 +82,17 @@ export function AppShell({
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-white px-8">
-          <h1 className="text-lg leading-6 font-semibold text-foreground">
-            {title}
-          </h1>
+        <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-white px-4 md:px-8">
           <div className="flex items-center gap-3">
-            <span className="text-sm leading-5 font-medium text-muted-foreground">
+            <span className="md:hidden">
+              <NestMark size={32} />
+            </span>
+            <h1 className="text-lg leading-6 font-semibold text-foreground">
+              {title}
+            </h1>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="hidden text-sm leading-5 font-medium text-muted-foreground sm:inline">
               Acme Corp
             </span>
             <span className="flex size-8 items-center justify-center rounded-full bg-primary text-xs leading-4 font-semibold text-white">
@@ -95,7 +100,25 @@ export function AppShell({
             </span>
           </div>
         </header>
-        <div className="px-8 pt-8 pb-8">{children}</div>
+        <nav className="flex gap-2 overflow-x-auto border-b border-border bg-white px-4 py-2 md:hidden" aria-label="Primary mobile">
+          {nav.map((item) => {
+            const isActive = item.href === active;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={isActive ? "page" : undefined}
+                className={cn(
+                  "shrink-0 rounded-lg px-3 py-2 text-sm font-medium",
+                  isActive ? "bg-tint text-primary" : "text-muted-foreground",
+                )}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+        <div className="w-full px-4 pt-6 pb-10 md:px-8 md:pt-8">{children}</div>
       </div>
     </div>
   );

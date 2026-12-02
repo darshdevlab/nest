@@ -2,7 +2,8 @@ export type IntegrationStatus =
   | "Live"
   | "Building"
   | "Waiting approval"
-  | "Failing";
+  | "Failing"
+  | "Halted";
 
 export interface Integration {
   app: string;

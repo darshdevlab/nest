@@ -11,5 +11,8 @@ dist
 .env.*.local
 *.tsbuildinfo
 .DS_Store
+test-results
+playwright-report
+blob-report
 npm-debug.log*
 pnpm-debug.log*

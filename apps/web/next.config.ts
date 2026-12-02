@@ -2,7 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   devIndicators: false,
-  transpilePackages: ["@nest/agents"],
+  transpilePackages: ["@nest/agents", "@nest/api", "@nest/db", "@nest/gateway", "@nest/sandbox"],
+  serverExternalPackages: ["@neondatabase/serverless", "@electric-sql/pglite"],
   images: {
     dangerouslyAllowSVG: true,
     contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",

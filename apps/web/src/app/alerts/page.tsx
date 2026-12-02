@@ -1,5 +1,10 @@
-import { LaterSlice } from "@/components/later-slice";
+import { AppShell } from "@/components/app-shell";
+import { AlertsView } from "@/components/simple-views";
 
 export default function AlertsPage() {
-  return <LaterSlice href="/alerts" title="Alerts" />;
+  return (
+    <AppShell title="Alerts" active="/alerts">
+      <AlertsView />
+    </AppShell>
+  );
 }

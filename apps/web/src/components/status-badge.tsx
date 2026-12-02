@@ -6,6 +6,7 @@ const variantByStatus = {
   Building: "building",
   "Waiting approval": "waiting",
   Failing: "failing",
+  Halted: "failing",
 } as const;
 
 export function StatusBadge({ status }: { status: IntegrationStatus }) {

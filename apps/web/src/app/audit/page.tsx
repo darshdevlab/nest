@@ -1,5 +1,10 @@
-import { LaterSlice } from "@/components/later-slice";
+import { AppShell } from "@/components/app-shell";
+import { AuditView } from "@/components/audit-view";
 
 export default function AuditPage() {
-  return <LaterSlice href="/audit" title="Audit & spend" />;
+  return (
+    <AppShell title="Audit & spend" active="/audit">
+      <AuditView />
+    </AppShell>
+  );
 }
