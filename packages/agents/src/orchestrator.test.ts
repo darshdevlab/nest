@@ -69,6 +69,17 @@ describe("orchestrator", () => {
     expect(versions.filter((version) => version.active).map((version) => version.tag)).toEqual(["v1"]);
   });
 
+  it("stops a live run when no model key is set", async () => {
+    const store = resetMemoryStore();
+    await store.setSimulation(userId, false);
+    const run = await startRun(store, { userId, app: "API", docsUrl, owner: "Tester" });
+    const stopped = await advanceUntilGate(store, run.id, { docsBody });
+    expect(stopped.state).toBe("NEEDS_KEY");
+    expect(stopped.error).toBe("Add an OpenRouter key to run in live mode.");
+    expect(stopped.simulated).toBe(false);
+    expect(stopped.steps.map((step) => step.agent)).toEqual(["orchestrator"]);
+  });
+
   it("asks for a token before it calls the customer API", async () => {
     const store = resetMemoryStore();
     const run = await startRun(store, { userId, app: "API", docsUrl, owner: "Tester" });

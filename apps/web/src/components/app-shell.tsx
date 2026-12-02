@@ -9,6 +9,7 @@ import { cn } from "cn";
 import { NestMark } from "@/components/nest-mark";
 import { ProductTour } from "@/components/product-tour";
 import { ProfileMenu } from "@/components/profile-menu";
+import { SimulationProvider } from "@/components/simulation-context";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CloudEagleWordmark } from "@/components/wordmark";
 import { ApiError, api } from "@/lib/api";
@@ -68,6 +69,20 @@ export function AppShell({
       });
   }, []);
 
+  async function updateSimulation(enabled: boolean) {
+    const previous = simulation;
+    setSimulation(enabled);
+    try {
+      const body = await api<{ enabled: boolean }>("/api/account/simulation", {
+        method: "POST",
+        body: JSON.stringify({ enabled }),
+      });
+      setSimulation(body.enabled);
+    } catch {
+      setSimulation(previous);
+    }
+  }
+
   const initials = name
     .split(" ")
     .map((part) => part[0])
@@ -76,8 +91,9 @@ export function AppShell({
     .toUpperCase();
 
   return (
+    <SimulationProvider value={{ ready, simulation, llm, setSimulation: updateSimulation }}>
     <div className="flex min-h-screen">
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar pb-28 text-sidebar-foreground md:flex">
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar pb-52 text-sidebar-foreground md:flex">
         <div className="flex h-20 items-center gap-2 border-b border-border px-6">
           <NestMark size={32} />
           <div className="flex min-w-0 flex-col">
@@ -166,7 +182,7 @@ export function AppShell({
           })}
         </nav>
         <motion.div
-          className="w-full px-4 pt-6 pb-28 md:px-8 md:pt-8 md:pb-16"
+          className="w-full px-4 pt-6 pb-52 md:px-8 md:pt-8 md:pb-16"
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.28 }}
@@ -184,5 +200,6 @@ export function AppShell({
       </div>
       <ProductTour ready={ready} completed={tourCompleted} />
     </div>
+    </SimulationProvider>
   );
 }

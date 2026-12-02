@@ -127,7 +127,7 @@ export function ProductTour({ ready, completed }: { ready: boolean; completed: b
         />
       ) : null}
       <div
-        className="fixed right-4 bottom-28 z-50 flex w-80 flex-col gap-3 rounded-2xl border border-border bg-card p-4 text-foreground shadow-[0_18px_50px_rgba(17,27,49,0.16)]"
+        className="fixed right-4 bottom-52 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-2xl border border-border bg-card p-4 text-foreground shadow-[0_18px_50px_rgba(17,27,49,0.16)]"
         data-testid="tour"
         role="dialog"
         aria-label="Product tour"

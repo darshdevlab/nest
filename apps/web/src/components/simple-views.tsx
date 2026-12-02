@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bot, Radar, Shield, Wrench } from "lucide-react";
+import { AgentPortrait } from "@/components/agent-portrait";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/empty-state";
 import { api } from "@/lib/api";
@@ -74,9 +74,9 @@ export function ArmyView() {
         {roster.map((agent) => (
           <Card key={agent.id} className="rounded-2xl border border-border bg-card px-4 py-4 ring-0">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                {agent.name === "Monitor" ? <Radar className="size-4 text-primary" /> : agent.name === "Developer" ? <Wrench className="size-4 text-primary" /> : agent.name === "QA" ? <Shield className="size-4 text-primary" /> : <Bot className="size-4 text-primary" />}
-                <h2 className="text-base font-semibold text-foreground">{agent.name}</h2>
+              <div className="flex min-w-0 items-center gap-3">
+                <AgentPortrait agentId={agent.id} size="card" />
+                <h2 className="truncate text-base font-semibold text-foreground">{agent.name}</h2>
               </div>
               <span className="rounded-full bg-tint px-2 py-1 text-xs font-semibold text-primary">Ready</span>
             </div>

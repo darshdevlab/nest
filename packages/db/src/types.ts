@@ -12,6 +12,7 @@ export type RunState =
   | "MONITOR"
   | "NEEDS_HUMAN"
   | "NEEDS_TOKEN"
+  | "NEEDS_KEY"
   | "HALTED";
 
 export type Scenario = "happy" | "fix-loop" | "qa-reject" | "human-reject" | "demo-happy" | "demo-gate";
