@@ -76,6 +76,19 @@ describe("api", () => {
     expect(await health.json()).toMatchObject({ llm: "mock", database: "pglite" });
   });
 
+  it("signs out and ends the session", async () => {
+    const cookie = await signIn(`out-${Date.now()}@example.com`);
+    const response = await app.request("/api/auth/sign-out", {
+      method: "POST",
+      headers: { cookie, origin: "http://127.0.0.1:3210", "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true });
+    const session = await app.request("/api/session", { headers: { cookie } });
+    expect(session.status).toBe(401);
+  });
+
   it("rejects a wrong password", async () => {
     const email = `ada-${Date.now()}@example.com`;
     await signIn(email);

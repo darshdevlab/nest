@@ -7,10 +7,10 @@ import { Bell, Bot, CirclePlus, ClipboardList, KeyRound, Plug, Server } from "lu
 import { motion } from "motion/react";
 import { cn } from "cn";
 import { NestMark } from "@/components/nest-mark";
+import { ProfileMenu } from "@/components/profile-menu";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CloudEagleWordmark } from "@/components/wordmark";
 import { ApiError, api } from "@/lib/api";
-import { useRouter } from "next/navigation";
 
 const nav = [
   { href: "/integrations", label: "Integrations", icon: Plug },
@@ -33,7 +33,6 @@ export function AppShell({
   active: NavHref;
   children: ReactNode;
 }) {
-  const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [organization, setOrganization] = useState<string | null>(null);
@@ -56,9 +55,9 @@ export function AppShell({
         setLlm(session.llm);
       })
       .catch((reason: Error) => {
-        if (reason instanceof ApiError && reason.status === 401) router.replace("/");
+        if (reason instanceof ApiError && reason.status === 401) window.location.replace("/");
       });
-  }, [router]);
+  }, []);
 
   const initials = name
     .split(" ")
@@ -69,7 +68,7 @@ export function AppShell({
 
   return (
     <div className="flex min-h-screen">
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex">
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar pb-28 text-sidebar-foreground md:flex">
         <div className="flex h-20 items-center gap-2 border-b border-border px-6">
           <NestMark size={32} />
           <div className="flex min-w-0 flex-col">
@@ -100,15 +99,6 @@ export function AppShell({
             );
           })}
         </nav>
-        <div className="mt-auto border-t border-border px-6 py-4">
-          <p className="truncate text-sm leading-5 font-medium text-foreground">{name || "Signed in"}</p>
-          {organization ? (
-            <p className="truncate text-xs leading-4 text-muted-foreground" data-testid="workspace">
-              {organization} · {role}
-            </p>
-          ) : null}
-          <p className="truncate text-xs leading-4 text-muted-foreground">{email}</p>
-        </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -160,13 +150,21 @@ export function AppShell({
           })}
         </nav>
         <motion.div
-          className="w-full px-4 pt-6 pb-16 md:px-8 md:pt-8"
+          className="w-full px-4 pt-6 pb-28 md:px-8 md:pt-8 md:pb-16"
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.28 }}
         >
           {children}
         </motion.div>
+      </div>
+      <div className="fixed bottom-0 left-0 z-20 w-full border-t border-border bg-sidebar px-4 py-3 md:w-64 md:border-r md:border-sidebar-border">
+        {organization ? (
+          <p className="truncate px-2 pb-2 text-xs leading-4 text-muted-foreground" data-testid="workspace">
+            {organization} · {role}
+          </p>
+        ) : null}
+        <ProfileMenu name={name} email={email} />
       </div>
     </div>
   );

@@ -4,7 +4,7 @@ Unit tests start from an empty database, except the one that sets the seed env a
 
 ## Unit (vitest)
 
-70 tests across gateway, sandbox, orchestrator, Calendly, database, and API.
+71 tests across gateway, sandbox, orchestrator, Calendly, database, and API.
 
 - Gateway allowlist, canary, budget, docs URL rejection, redirect following, markdown and OpenAPI condensation, AES-GCM token round trip, missing encryption key
 - Pagination, 401/403, 429, GET-only proxy, unknown field dropped, concurrency cap
@@ -12,15 +12,16 @@ Unit tests start from an empty database, except the one that sets the seed env a
 - Orchestrator: manual spec and production gates, automatic promotion when review is off, a person is required for a non-GET spec, missing token, write plan sent back to the developer, QA reject twice, human reject, kill switch, rollback with and without an earlier version, injection flagged, malformed JSON, extra field, model fallback
 - Calendly client: GET /users/me and /organization_memberships, bearer token, pagination on the same host, 401, and a refusal to call any other host
 - Memory store starts empty. pglite applies the migration, blocks audit updates and deletes, and hides one account's rows from another
-- API: sign-up endpoint returns 400, seeded admin signs in as CloudEagle admin, wrong password, empty integration list, private docs URL, encrypted token not returned, kill switch, zero cost meter, cross-account 404
+- API: sign-up endpoint returns 400, seeded admin signs in as CloudEagle admin, sign-out deletes the session, wrong password, empty integration list, private docs URL, encrypted token not returned, kill switch, zero cost meter, cross-account 404
 
 ## Playwright
 
-3 tests against `next start` with `NEST_DB=pglite` and `NEST_WORKFLOW=inline`.
+4 tests against `next start` with `NEST_DB=pglite` and `NEST_WORKFLOW=inline`.
 
 - Seeded admin, no sign-up link, `/sign-up` is 404, sign-up API is 400, empty integrations, first-time admin steps, live fetch of `https://developer.calendly.com/api-docs`, automatic checks stop for a token, token save (hint only), continue, sandbox reports missing credentials, no invented rows
 - Sign-in, kill switch, simulated cost against the $5 cap, 375 / 1440 / 3840
 - The sign-in form has email and password only. There is no SSO button
+- Profile menu on the desktop sidebar and the mobile bar shows the name and email, posts to `/api/auth/sign-out`, and returns to login. `/integrations`, `/settings`, and `/runs/missing` redirect to login afterward
 
 ## Real on the preview
 
