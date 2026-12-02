@@ -104,7 +104,8 @@ export async function runVercelSandbox(input: {
       ],
     },
   };
-  if (!input.create && !process.env.VERCEL_OIDC_TOKEN && !process.env.VERCEL_TOKEN) {
+  const onVercel = process.env.VERCEL === "1";
+  if (!input.create && !onVercel && !process.env.VERCEL_OIDC_TOKEN && !process.env.VERCEL_TOKEN) {
     return {
       ok: false,
       reason: "Vercel Sandbox credentials are not available.",

@@ -8,7 +8,7 @@ Unit and Playwright tests run against an empty database. Nothing is seeded.
 
 - Gateway allowlist, canary, budget, docs URL rejection, redirect following, markdown and OpenAPI condensation, AES-GCM token round trip, missing encryption key
 - Pagination, 401/403, 429, GET-only proxy, unknown field dropped, concurrency cap
-- Vercel Sandbox policy is the customer host only, token stays in the network policy, write plans never create a sandbox, missing Vercel credentials fail closed with no rows
+- Vercel Sandbox policy is the customer host only, token stays in the network policy, write plans never create a sandbox. Off Vercel, missing credentials fail closed with no rows. On Vercel the SDK is called and uses the deployment OIDC token
 - Orchestrator: empty start, spec gate, missing token, write plan sent back to the developer, QA reject twice, human reject, kill switch, rollback with and without an earlier version, injection flagged, malformed JSON, extra field, model fallback
 - Memory store starts empty. pglite applies the migration, blocks audit updates and deletes, and hides one account's rows from another. The auth user table stays empty until someone signs up
 - API: sign-up, wrong password, empty integration list, private docs URL, encrypted token not returned, kill switch, zero cost meter, cross-account 404

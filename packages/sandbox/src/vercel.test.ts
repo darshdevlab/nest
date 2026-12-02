@@ -5,8 +5,10 @@ describe("vercel sandbox", () => {
   it("fails closed when Vercel credentials are missing", async () => {
     const previousOidc = process.env.VERCEL_OIDC_TOKEN;
     const previousToken = process.env.VERCEL_TOKEN;
+    const previousVercel = process.env.VERCEL;
     delete process.env.VERCEL_OIDC_TOKEN;
     delete process.env.VERCEL_TOKEN;
+    delete process.env.VERCEL;
     const result = await runVercelSandbox({
       host: "api.calendly.com",
       token: "pat-secret-value",
@@ -16,6 +18,7 @@ describe("vercel sandbox", () => {
     });
     if (previousOidc) process.env.VERCEL_OIDC_TOKEN = previousOidc;
     if (previousToken) process.env.VERCEL_TOKEN = previousToken;
+    if (previousVercel) process.env.VERCEL = previousVercel;
     expect(result.ok).toBe(false);
     expect(result.reason).toMatch(/credentials are not available/);
     expect(result.records).toEqual([]);
