@@ -33,7 +33,6 @@ pnpm --filter web dev
 ## What is still simulated
 
 - The LLM, until `OPENROUTER_API_KEY` is present
-- SSO. The button says it is not configured
 
 ## Tests
 

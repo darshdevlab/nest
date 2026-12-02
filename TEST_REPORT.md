@@ -20,7 +20,7 @@ Unit tests start from an empty database, except the one that sets the seed env a
 
 - Seeded admin, no sign-up link, `/sign-up` is 404, sign-up API is 400, empty integrations, first-time admin steps, live fetch of `https://developer.calendly.com/api-docs`, automatic checks stop for a token, token save (hint only), continue, sandbox reports missing credentials, no invented rows
 - Sign-in, kill switch, simulated cost against the $5 cap, 375 / 1440 / 3840
-- SSO stays on the sign-in page and says it is not configured
+- The sign-in form has email and password only. There is no SSO button
 
 ## Real on the preview
 
@@ -32,4 +32,4 @@ Model output, until `OPENROUTER_API_KEY` is set. The UI label is `AI: simulated 
 
 ## Not configured
 
-SSO. A Calendly personal access token is entered in Settings by the customer. It is not an environment variable.
+A Calendly personal access token is entered in Settings by the customer. It is not an environment variable.

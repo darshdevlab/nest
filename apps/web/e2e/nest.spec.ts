@@ -87,9 +87,10 @@ test("sign-in, kill switch, and layouts from 375 to 3840", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Integrations" })).toBeVisible();
 });
 
-test("SSO does not sign anyone in", async ({ page }) => {
+test("email and password is the only sign-in", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Continue with SSO" }).click();
-  await expect(page.getByText("SSO is not configured.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Continue with SSO" })).toHaveCount(0);
+  await expect(page.getByText("SSO is not configured.")).toHaveCount(0);
+  await expect(page.getByTestId("sign-in")).toBeVisible();
   await expect(page).toHaveURL("/");
 });

@@ -49,16 +49,9 @@ export function LoginForm() {
           {error}
         </p>
       ) : null}
-      <div className="mt-2 flex flex-col gap-3">
+      <div className="mt-2">
         <Button type="submit" disabled={pending} data-testid="sign-in">
           Sign in
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => setError("SSO is not configured.")}
-        >
-          Continue with SSO
         </Button>
       </div>
     </form>
