@@ -1,0 +1,189 @@
+import { randomUUID } from "node:crypto";
+import { GENESIS_HASH, auditHash } from "@nest/gateway";
+import type {
+  Alert,
+  Approval,
+  AuditEvent,
+  DataRecord,
+  Integration,
+  Run,
+  SecretHint,
+  Store,
+  Version,
+} from "./types";
+
+interface Memory {
+  integrations: Integration[];
+  runs: Run[];
+  versions: Version[];
+  audit: AuditEvent[];
+  alerts: Alert[];
+  approvals: Approval[];
+  records: DataRecord[];
+  halt: Map<string, boolean>;
+  review: Map<string, "auto" | "always">;
+  secrets: Map<string, { ciphertext: string; hint: string }>;
+}
+
+function empty(): Memory {
+  return {
+    integrations: [],
+    runs: [],
+    versions: [],
+    audit: [],
+    alerts: [],
+    approvals: [],
+    records: [],
+    halt: new Map(),
+    review: new Map(),
+    secrets: new Map(),
+  };
+}
+
+function secretKey(userId: string, host: string): string {
+  return `${userId}\n${host}`;
+}
+
+export function createMemoryStore(seed: Memory = empty()): Store {
+  const db = seed;
+  return {
+    async listIntegrations(userId) {
+      return db.integrations.filter((row) => row.userId === userId);
+    },
+    async getIntegration(userId, id) {
+      return db.integrations.find((row) => row.userId === userId && row.id === id) ?? null;
+    },
+    async saveIntegration(row) {
+      const index = db.integrations.findIndex((item) => item.id === row.id);
+      if (index === -1) db.integrations.push(row);
+      else db.integrations[index] = row;
+    },
+    async listRuns(userId, integrationId) {
+      return db.runs.filter(
+        (run) => run.userId === userId && (!integrationId || run.integrationId === integrationId),
+      );
+    },
+    async getRun(userId, id) {
+      return db.runs.find((run) => run.userId === userId && run.id === id) ?? null;
+    },
+    async loadRun(id) {
+      return db.runs.find((run) => run.id === id) ?? null;
+    },
+    async saveRun(run) {
+      const index = db.runs.findIndex((item) => item.id === run.id);
+      if (index === -1) db.runs.push(run);
+      else db.runs[index] = run;
+    },
+    async listVersions(userId, integrationId) {
+      const owned = db.integrations.find((row) => row.userId === userId && row.id === integrationId);
+      if (!owned) return [];
+      return db.versions.filter((version) => version.integrationId === integrationId);
+    },
+    async saveVersion(version) {
+      const index = db.versions.findIndex((item) => item.id === version.id);
+      if (index === -1) db.versions.push(version);
+      else db.versions[index] = version;
+    },
+    async activateVersion(userId, integrationId, versionId) {
+      const owned = db.integrations.find((row) => row.userId === userId && row.id === integrationId);
+      if (!owned) return;
+      for (const version of db.versions) {
+        if (version.integrationId === integrationId) version.active = version.id === versionId;
+      }
+      owned.activeVersionId = versionId;
+    },
+    async appendAudit(event) {
+      const prev = db.audit.at(-1)?.hash ?? GENESIS_HASH;
+      const body = {
+        userId: event.userId,
+        runId: event.runId,
+        agent: event.agent,
+        model: event.model,
+        tool: event.tool,
+        args: event.args,
+        decision: event.decision,
+        costUsd: event.costUsd,
+      };
+      const row: AuditEvent = {
+        ...event,
+        id: randomUUID(),
+        prevHash: prev,
+        hash: auditHash(prev, body),
+      };
+      db.audit.push(row);
+      return row;
+    },
+    async listAudit(userId, runId) {
+      return db.audit.filter((event) => event.userId === userId && (!runId || event.runId === runId));
+    },
+    async halt(userId) {
+      return db.halt.get(userId) ?? false;
+    },
+    async setHalt(userId, halt) {
+      db.halt.set(userId, halt);
+    },
+    async reviewPolicy(userId) {
+      return db.review.get(userId) ?? "auto";
+    },
+    async setReviewPolicy(userId, review) {
+      db.review.set(userId, review);
+    },
+    async listAlerts(userId) {
+      return db.alerts.filter((alert) => alert.userId === userId);
+    },
+    async addAlert(alert) {
+      db.alerts.push(alert);
+    },
+    async addApproval(approval) {
+      db.approvals.push(approval);
+    },
+    async listApprovals(runId) {
+      return db.approvals.filter((approval) => approval.runId === runId);
+    },
+    async replaceRecords(userId, integrationId, schema, rows) {
+      const owned = db.integrations.find((row) => row.userId === userId && row.id === integrationId);
+      if (!owned) return;
+      db.records = db.records.filter(
+        (row) => !(row.integrationId === integrationId && row.schema === schema),
+      );
+      db.records.push(...rows);
+    },
+    async listRecords(userId, integrationId, schema) {
+      const owned = db.integrations.find((row) => row.userId === userId && row.id === integrationId);
+      if (!owned) return [];
+      return db.records.filter((row) => row.integrationId === integrationId && row.schema === schema);
+    },
+    async listSecrets(userId) {
+      const hints: SecretHint[] = [];
+      for (const [key, value] of db.secrets) {
+        const [owner, host] = key.split("\n");
+        if (owner === userId) hints.push({ host, hint: value.hint });
+      }
+      return hints;
+    },
+    async saveSecret(userId, host, ciphertext, hint) {
+      db.secrets.set(secretKey(userId, host), { ciphertext, hint });
+    },
+    async readSecret(userId, host) {
+      return db.secrets.get(secretKey(userId, host))?.ciphertext ?? null;
+    },
+    async deleteSecret(userId, host) {
+      db.secrets.delete(secretKey(userId, host));
+    },
+    async membership() {
+      return null;
+    },
+  };
+}
+
+const globalStore = globalThis as typeof globalThis & { __nestStore?: Store };
+
+export function getMemoryStore(): Store {
+  globalStore.__nestStore ??= createMemoryStore();
+  return globalStore.__nestStore;
+}
+
+export function resetMemoryStore(): Store {
+  globalStore.__nestStore = createMemoryStore();
+  return globalStore.__nestStore;
+}

@@ -1,0 +1,173 @@
+"use client";
+
+import type { ReactNode } from "react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { Bell, Bot, CirclePlus, ClipboardList, KeyRound, Plug, Server } from "lucide-react";
+import { motion } from "motion/react";
+import { cn } from "cn";
+import { NestMark } from "@/components/nest-mark";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { CloudEagleWordmark } from "@/components/wordmark";
+import { ApiError, api } from "@/lib/api";
+import { useRouter } from "next/navigation";
+
+const nav = [
+  { href: "/integrations", label: "Integrations", icon: Plug },
+  { href: "/new", label: "New integration", icon: CirclePlus },
+  { href: "/infra", label: "Existing infra", icon: Server },
+  { href: "/alerts", label: "Alerts", icon: Bell },
+  { href: "/army", label: "Agent Army", icon: Bot },
+  { href: "/audit", label: "Audit & spend", icon: ClipboardList },
+  { href: "/settings", label: "Settings", icon: KeyRound },
+] as const;
+
+export type NavHref = (typeof nav)[number]["href"];
+
+export function AppShell({
+  title,
+  active,
+  children,
+}: {
+  title: string;
+  active: NavHref;
+  children: ReactNode;
+}) {
+  const router = useRouter();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [organization, setOrganization] = useState<string | null>(null);
+  const [role, setRole] = useState<string | null>(null);
+  const [llm, setLlm] = useState<"mock" | "openrouter" | null>(null);
+
+  useEffect(() => {
+    api<{
+      name: string;
+      email: string;
+      organization: string | null;
+      role: string | null;
+      llm: "mock" | "openrouter";
+    }>("/api/session")
+      .then((session) => {
+        setName(session.name);
+        setEmail(session.email);
+        setOrganization(session.organization);
+        setRole(session.role);
+        setLlm(session.llm);
+      })
+      .catch((reason: Error) => {
+        if (reason instanceof ApiError && reason.status === 401) router.replace("/");
+      });
+  }, [router]);
+
+  const initials = name
+    .split(" ")
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+
+  return (
+    <div className="flex min-h-screen">
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex">
+        <div className="flex h-20 items-center gap-2 border-b border-border px-6">
+          <NestMark size={32} />
+          <div className="flex min-w-0 flex-col">
+            <span className="text-base leading-6 font-semibold text-foreground">Nest</span>
+            <span className="flex items-center gap-2">
+              <span className="text-xs leading-4 text-muted-foreground">by</span>
+              <CloudEagleWordmark height={14} />
+            </span>
+          </div>
+        </div>
+        <nav className="flex flex-col gap-1 px-4 pt-4" aria-label="Primary">
+          {nav.map((item) => {
+            const Icon = item.icon;
+            const isActive = item.href === active;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={isActive ? "page" : undefined}
+                className={cn(
+                  "flex h-10 items-center gap-2 rounded-lg px-3 text-sm leading-5 font-medium",
+                  isActive ? "bg-tint text-primary" : "text-muted-foreground hover:bg-tint/70 hover:text-foreground",
+                )}
+              >
+                <Icon className="size-5 shrink-0" aria-hidden="true" />
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+        <div className="mt-auto border-t border-border px-6 py-4">
+          <p className="truncate text-sm leading-5 font-medium text-foreground">{name || "Signed in"}</p>
+          {organization ? (
+            <p className="truncate text-xs leading-4 text-muted-foreground" data-testid="workspace">
+              {organization} · {role}
+            </p>
+          ) : null}
+          <p className="truncate text-xs leading-4 text-muted-foreground">{email}</p>
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-card/80 px-4 backdrop-blur md:px-8">
+          <div className="flex items-center gap-3">
+            <span className="md:hidden">
+              <NestMark size={32} />
+            </span>
+            <h1 className="text-lg leading-6 font-semibold text-foreground">{title}</h1>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="hidden max-w-48 truncate text-sm leading-5 font-medium text-muted-foreground sm:inline">
+              {email}
+            </span>
+            <ThemeToggle />
+            <span className="flex size-8 items-center justify-center rounded-full bg-primary text-xs leading-4 font-semibold text-white">
+              {initials || "·"}
+            </span>
+          </div>
+        </header>
+        {llm === "mock" ? (
+          <p
+            className="border-b border-border bg-tint px-4 py-2 text-sm text-foreground md:px-8"
+            data-testid="ai-mode"
+          >
+            AI: simulated until key added
+          </p>
+        ) : llm === "openrouter" ? (
+          <p className="border-b border-border bg-tint px-4 py-2 text-sm text-foreground md:px-8" data-testid="ai-mode">
+            AI: OpenRouter
+          </p>
+        ) : null}
+        <nav className="flex gap-2 overflow-x-auto border-b border-border bg-card px-4 py-2 md:hidden" aria-label="Primary mobile">
+          {nav.map((item) => {
+            const isActive = item.href === active;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={isActive ? "page" : undefined}
+                className={cn(
+                  "shrink-0 rounded-lg px-3 py-2 text-sm font-medium",
+                  isActive ? "bg-tint text-primary" : "text-muted-foreground",
+                )}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+        <motion.div
+          className="w-full px-4 pt-6 pb-16 md:px-8 md:pt-8"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.28 }}
+        >
+          {children}
+        </motion.div>
+      </div>
+    </div>
+  );
+}

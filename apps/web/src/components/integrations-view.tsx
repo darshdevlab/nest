@@ -1,0 +1,134 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { BookOpen, KeyRound, SlidersHorizontal } from "lucide-react";
+import { EmptyState } from "@/components/empty-state";
+import { StatusBadge } from "@/components/status-badge";
+import { buttonVariants } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { api } from "@/lib/api";
+import type { IntegrationStatus } from "@/lib/integrations";
+import { cn } from "cn";
+
+interface IntegrationRow {
+  id: string;
+  app: string;
+  status: IntegrationStatus;
+  lastSync: string | null;
+  owner: string;
+}
+
+const filters = ["All", "Live", "Building", "Waiting approval", "Needs token", "Failing", "Halted"] as const;
+
+export function IntegrationsView() {
+  const [rows, setRows] = useState<IntegrationRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<(typeof filters)[number]>("All");
+
+  useEffect(() => {
+    api<IntegrationRow[]>("/api/integrations")
+      .then(setRows)
+      .catch((reason: Error) => setError(reason.message));
+  }, []);
+
+  const visible = (rows ?? []).filter((row) => filter === "All" || row.status === filter);
+
+  return (
+    <div className="flex w-full max-w-[1040px] flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm leading-5 text-muted-foreground">
+          {rows ? `${rows.length} ${rows.length === 1 ? "app" : "apps"}` : "Loading integrations"}
+        </p>
+        <Link href="/new" className={cn(buttonVariants())}>
+          New integration
+        </Link>
+      </div>
+      <div className="flex flex-wrap items-center gap-2" aria-label="Filter integrations">
+        {filters.map((item) => (
+          <button
+            key={item}
+            type="button"
+            aria-pressed={filter === item}
+            onClick={() => setFilter(item)}
+            className={cn(
+              "h-8 rounded-lg px-3 text-sm leading-5 font-medium",
+              filter === item ? "bg-tint text-primary" : "border border-border bg-card text-foreground",
+            )}
+          >
+            {item === "All" ? `All (${rows?.length ?? 0})` : item}
+          </button>
+        ))}
+      </div>
+      {error ? <p className="text-sm text-error-text">{error}</p> : null}
+      {rows && rows.length === 0 ? (
+        <>
+          <Card className="gap-4 rounded-2xl border border-border bg-card px-5 py-5 ring-0">
+            <p className="text-xs font-semibold tracking-wide text-primary uppercase">First-time admin</p>
+            <h2 className="text-lg font-semibold">Three steps, then Nest runs the checks.</h2>
+            <ol className="grid gap-3 md:grid-cols-3">
+              <li className="flex gap-3 rounded-xl bg-tint/70 p-3">
+                <BookOpen className="size-5 text-primary" aria-hidden="true" />
+                <span className="text-sm">Paste an API docs URL. Nest reads the public page and drafts a read-only client.</span>
+              </li>
+              <li className="flex gap-3 rounded-xl bg-tint/70 p-3">
+                <KeyRound className="size-5 text-primary" aria-hidden="true" />
+                <span className="text-sm">If the API needs a token, save it in Settings. Only the gateway can decrypt it.</span>
+              </li>
+              <li className="flex gap-3 rounded-xl bg-tint/70 p-3">
+                <SlidersHorizontal className="size-5 text-primary" aria-hidden="true" />
+                <span className="text-sm">Leave review on automatic, or require a person for every run.</span>
+              </li>
+            </ol>
+          </Card>
+          <EmptyState
+            title="No integrations yet"
+            body="Start one from an API docs URL. Nest does not ship sample apps."
+          />
+        </>
+      ) : null}
+      {rows && rows.length > 0 ? (
+        <Card className="gap-0 overflow-hidden rounded-[12px] border border-border py-0 shadow-[0_1px_2px_#14142B14] ring-0">
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow className="border-border bg-background hover:bg-background">
+                  <TableHead className="h-10 px-4 text-xs font-semibold text-muted-foreground">App</TableHead>
+                  <TableHead className="h-10 px-4 text-xs font-semibold text-muted-foreground">Status</TableHead>
+                  <TableHead className="h-10 px-4 text-xs font-semibold text-muted-foreground">Last sync</TableHead>
+                  <TableHead className="h-10 px-4 text-xs font-semibold text-muted-foreground">Owner</TableHead>
+                  <TableHead className="h-10 px-4 text-right">
+                    <span className="sr-only">Open</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visible.map((integration) => (
+                  <TableRow key={integration.id} className="border-border hover:bg-tint">
+                    <TableCell className="h-14 px-4 text-sm text-foreground">{integration.app}</TableCell>
+                    <TableCell className="h-14 px-4">
+                      <StatusBadge status={integration.status} />
+                    </TableCell>
+                    <TableCell className="h-14 px-4 text-sm text-foreground">
+                      {integration.lastSync ? new Date(integration.lastSync).toLocaleString() : "Not synced"}
+                    </TableCell>
+                    <TableCell className="h-14 px-4 text-sm text-foreground">{integration.owner}</TableCell>
+                    <TableCell className="h-14 px-4 text-right">
+                      <Link href={`/integrations/${integration.id}`} className="text-sm leading-5 font-semibold text-primary">
+                        Open
+                      </Link>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </Card>
+      ) : null}
+      {rows && rows.length > 0 && visible.length === 0 ? (
+        <EmptyState title="Nothing in this filter" body="Choose another status, or start a new integration." />
+      ) : null}
+    </div>
+  );
+}

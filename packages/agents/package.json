@@ -1,0 +1,17 @@
+{
+  "name": "@nest/agents",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@nest/calendly": "workspace:*",
+    "@nest/db": "workspace:*",
+    "@nest/gateway": "workspace:*",
+    "@nest/sandbox": "workspace:*",
+    "@openrouter/ai-sdk-provider": "^1.2.0",
+    "ai": "^5.0.52"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@nest/sandbox",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./vercel": "./src/vercel.ts"
+  },
+  "dependencies": {
+    "@nest/gateway": "workspace:*",
+    "@vercel/sandbox": "^5.1.0"
+  }
+}

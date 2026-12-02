@@ -1,0 +1,164 @@
+export type RunState =
+  | "INTAKE"
+  | "SPEC"
+  | "DESIGN"
+  | "G1"
+  | "BUILD"
+  | "TEST"
+  | "REVIEW"
+  | "G2"
+  | "MERGE"
+  | "ACTIVATE"
+  | "MONITOR"
+  | "NEEDS_HUMAN"
+  | "NEEDS_TOKEN"
+  | "HALTED";
+
+export type Scenario = "happy" | "fix-loop" | "qa-reject" | "human-reject";
+
+export type IntegrationStatus =
+  | "Live"
+  | "Building"
+  | "Waiting approval"
+  | "Needs token"
+  | "Failing"
+  | "Halted";
+
+export interface Integration {
+  id: string;
+  userId: string;
+  app: string;
+  docsUrl: string;
+  status: IntegrationStatus;
+  owner: string;
+  lastSync: string | null;
+  host: string;
+  activeVersionId: string | null;
+}
+
+export interface RunStep {
+  id: string;
+  agent: string;
+  state: RunState;
+  message: string;
+  model: string | null;
+}
+
+export interface Run {
+  id: string;
+  userId: string;
+  integrationId: string;
+  state: RunState;
+  scenario: Scenario;
+  mode: "auto" | "manual";
+  spec: unknown;
+  design: unknown;
+  plan: unknown;
+  sandbox: unknown;
+  records: unknown[];
+  costUsd: number;
+  tokensIn: number;
+  tokensOut: number;
+  testLoops: number;
+  qaLoops: number;
+  toolCalls: number;
+  g1: "approve" | "reject" | null;
+  g2: "approve" | "reject" | null;
+  error: string | null;
+  simulated: boolean;
+  steps: RunStep[];
+}
+
+export interface Version {
+  id: string;
+  integrationId: string;
+  tag: string;
+  active: boolean;
+  plan: unknown;
+}
+
+export interface AuditEvent {
+  id: string;
+  userId: string;
+  runId: string | null;
+  agent: string;
+  model: string | null;
+  tool: string | null;
+  args: unknown;
+  decision: string;
+  prevHash: string;
+  hash: string;
+  costUsd: number;
+}
+
+export interface Alert {
+  id: string;
+  userId: string;
+  integrationId: string | null;
+  message: string;
+  level: "info" | "warning" | "error";
+}
+
+export interface Approval {
+  id: string;
+  runId: string;
+  gate: "G1" | "G2";
+  decision: "approve" | "reject";
+  actor: string;
+}
+
+export interface DataRecord {
+  id: string;
+  integrationId: string;
+  schema: "staging" | "data";
+  app: string;
+  user: string;
+  licence: string;
+  lastActive: string;
+  usage: number;
+}
+
+export interface SecretHint {
+  host: string;
+  hint: string;
+}
+
+export interface Membership {
+  organization: string;
+  role: string;
+}
+
+export interface Store {
+  listIntegrations(userId: string): Promise<Integration[]>;
+  getIntegration(userId: string, id: string): Promise<Integration | null>;
+  saveIntegration(row: Integration): Promise<void>;
+  listRuns(userId: string, integrationId?: string): Promise<Run[]>;
+  getRun(userId: string, id: string): Promise<Run | null>;
+  loadRun(id: string): Promise<Run | null>;
+  saveRun(run: Run): Promise<void>;
+  listVersions(userId: string, integrationId: string): Promise<Version[]>;
+  saveVersion(version: Version): Promise<void>;
+  activateVersion(userId: string, integrationId: string, versionId: string): Promise<void>;
+  appendAudit(event: Omit<AuditEvent, "id" | "prevHash" | "hash">): Promise<AuditEvent>;
+  listAudit(userId: string, runId?: string): Promise<AuditEvent[]>;
+  halt(userId: string): Promise<boolean>;
+  setHalt(userId: string, halt: boolean): Promise<void>;
+  reviewPolicy(userId: string): Promise<"auto" | "always">;
+  setReviewPolicy(userId: string, review: "auto" | "always"): Promise<void>;
+  listAlerts(userId: string): Promise<Alert[]>;
+  addAlert(alert: Alert): Promise<void>;
+  addApproval(approval: Approval): Promise<void>;
+  listApprovals(runId: string): Promise<Approval[]>;
+  replaceRecords(
+    userId: string,
+    integrationId: string,
+    schema: "staging" | "data",
+    rows: DataRecord[],
+  ): Promise<void>;
+  listRecords(userId: string, integrationId: string, schema: "staging" | "data"): Promise<DataRecord[]>;
+  listSecrets(userId: string): Promise<SecretHint[]>;
+  saveSecret(userId: string, host: string, ciphertext: string, hint: string): Promise<void>;
+  readSecret(userId: string, host: string): Promise<string | null>;
+  deleteSecret(userId: string, host: string): Promise<void>;
+  membership(userId: string): Promise<Membership | null>;
+}

@@ -1,0 +1,233 @@
+import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { GENESIS_HASH, auditHash } from "@nest/gateway";
+import {
+  alerts,
+  apiTokens,
+  approvals,
+  auditEvents,
+  connectorVersions,
+  dataRecords,
+  integrations,
+  memberships,
+  organizations,
+  runs,
+  stagingRecords,
+  systemFlags,
+} from "./schema";
+import type { Alert, Approval, AuditEvent, DataRecord, Integration, Membership, Run, SecretHint, Store, Version } from "./types";
+
+type Db = {
+  select: () => {
+    from: (table: unknown) => {
+      where: (clause: unknown) => Promise<unknown[]>;
+    } & Promise<unknown[]>;
+  };
+  insert: (table: unknown) => {
+    values: (value: unknown) => {
+      onConflictDoUpdate: (config: unknown) => Promise<unknown>;
+      onConflictDoNothing: () => Promise<unknown>;
+    } & Promise<unknown>;
+  };
+  update: (table: unknown) => {
+    set: (value: unknown) => { where: (clause: unknown) => Promise<unknown> };
+  };
+  delete: (table: unknown) => {
+    where: (clause: unknown) => Promise<unknown>;
+  };
+};
+
+function as<T>(rows: unknown): T[] {
+  return rows as T[];
+}
+
+export function createDrizzleStore(db: Db): Store {
+  const recordTable = (schema: "staging" | "data") => (schema === "staging" ? stagingRecords : dataRecords);
+
+  return {
+    async listIntegrations(userId) {
+      const rows = as<Integration>(await db.select().from(integrations));
+      return rows.filter((row) => row.userId === userId);
+    },
+    async getIntegration(userId, id) {
+      const rows = as<Integration>(await db.select().from(integrations).where(eq(integrations.id, id)));
+      const row = rows[0];
+      return row && row.userId === userId ? row : null;
+    },
+    async saveIntegration(row) {
+      await db.insert(integrations).values(row).onConflictDoUpdate({ target: integrations.id, set: row });
+    },
+    async listRuns(userId, integrationId) {
+      const rows = as<{ payload: Run }>(await db.select().from(runs));
+      return rows
+        .map((row) => row.payload)
+        .filter((run) => run.userId === userId && (!integrationId || run.integrationId === integrationId));
+    },
+    async getRun(userId, id) {
+      const run = await this.loadRun(id);
+      return run && run.userId === userId ? run : null;
+    },
+    async loadRun(id) {
+      const rows = as<{ payload: Run }>(await db.select().from(runs).where(eq(runs.id, id)));
+      return rows[0]?.payload ?? null;
+    },
+    async saveRun(run) {
+      const value = {
+        id: run.id,
+        userId: run.userId,
+        integrationId: run.integrationId,
+        state: run.state,
+        scenario: run.scenario,
+        mode: run.mode,
+        payload: run,
+      };
+      await db.insert(runs).values(value).onConflictDoUpdate({ target: runs.id, set: value });
+    },
+    async listVersions(userId, integrationId) {
+      const owned = await this.getIntegration(userId, integrationId);
+      if (!owned) return [];
+      const rows = as<Version>(await db.select().from(connectorVersions));
+      return rows.filter((version) => version.integrationId === integrationId);
+    },
+    async saveVersion(version) {
+      await db
+        .insert(connectorVersions)
+        .values(version)
+        .onConflictDoUpdate({ target: connectorVersions.id, set: version });
+    },
+    async activateVersion(userId, integrationId, versionId) {
+      const owned = await this.getIntegration(userId, integrationId);
+      if (!owned) return;
+      const rows = as<Version>(await db.select().from(connectorVersions));
+      for (const version of rows) {
+        if (version.integrationId !== integrationId) continue;
+        await db
+          .update(connectorVersions)
+          .set({ active: version.id === versionId })
+          .where(eq(connectorVersions.id, version.id));
+      }
+      await db.update(integrations).set({ activeVersionId: versionId }).where(eq(integrations.id, integrationId));
+    },
+    async appendAudit(event) {
+      const existing = as<AuditEvent>(await db.select().from(auditEvents));
+      const prev = existing.at(-1)?.hash ?? GENESIS_HASH;
+      const body = {
+        userId: event.userId,
+        runId: event.runId,
+        agent: event.agent,
+        model: event.model,
+        tool: event.tool,
+        args: event.args,
+        decision: event.decision,
+        costUsd: event.costUsd,
+      };
+      const row: AuditEvent = {
+        ...event,
+        id: randomUUID(),
+        prevHash: prev,
+        hash: auditHash(prev, body),
+      };
+      await db.insert(auditEvents).values({
+        ...row,
+        costUsd: Math.round(row.costUsd * 1_000_000),
+      });
+      return row;
+    },
+    async listAudit(userId, runId) {
+      const rows = as<AuditEvent & { costUsd: number }>(await db.select().from(auditEvents));
+      return rows
+        .map((row) => ({ ...row, costUsd: row.costUsd / 1_000_000 }))
+        .filter((row) => row.userId === userId && (!runId || row.runId === runId));
+    },
+    async halt(userId) {
+      const rows = as<{ halt: boolean }>(
+        await db.select().from(systemFlags).where(eq(systemFlags.id, userId)),
+      );
+      return rows[0]?.halt ?? false;
+    },
+    async setHalt(userId, halt) {
+      await db
+        .insert(systemFlags)
+        .values({ id: userId, halt })
+        .onConflictDoUpdate({ target: systemFlags.id, set: { halt } });
+    },
+    async reviewPolicy(userId) {
+      const rows = as<{ review: string }>(
+        await db.select().from(systemFlags).where(eq(systemFlags.id, userId)),
+      );
+      return rows[0]?.review === "always" ? "always" : "auto";
+    },
+    async setReviewPolicy(userId, review) {
+      await db
+        .insert(systemFlags)
+        .values({ id: userId, review })
+        .onConflictDoUpdate({ target: systemFlags.id, set: { review } });
+    },
+    async listAlerts(userId) {
+      const rows = as<Alert>(await db.select().from(alerts));
+      return rows.filter((alert) => alert.userId === userId);
+    },
+    async addAlert(alert) {
+      await db.insert(alerts).values(alert);
+    },
+    async addApproval(approval) {
+      await db.insert(approvals).values(approval);
+    },
+    async listApprovals(runId) {
+      const rows = as<Approval>(await db.select().from(approvals));
+      return rows.filter((approval) => approval.runId === runId);
+    },
+    async replaceRecords(userId, integrationId, schema, rows) {
+      const owned = await this.getIntegration(userId, integrationId);
+      if (!owned) return;
+      const table = recordTable(schema);
+      const current = as<DataRecord>(await db.select().from(table));
+      for (const row of current) {
+        if (row.integrationId === integrationId) await db.delete(table).where(eq(table.id, row.id));
+      }
+      for (const row of rows) await db.insert(table).values(row);
+    },
+    async listRecords(userId, integrationId, schema) {
+      const owned = await this.getIntegration(userId, integrationId);
+      if (!owned) return [];
+      const table = recordTable(schema);
+      const rows = as<DataRecord>(await db.select().from(table));
+      return rows.filter((row) => row.integrationId === integrationId);
+    },
+    async listSecrets(userId) {
+      const rows = as<SecretHint & { userId: string }>(await db.select().from(apiTokens));
+      return rows.filter((row) => row.userId === userId).map((row) => ({ host: row.host, hint: row.hint }));
+    },
+    async saveSecret(userId, host, ciphertext, hint) {
+      const value = { id: randomUUID(), userId, host, ciphertext, hint };
+      const existing = as<{ id: string; userId: string; host: string }>(await db.select().from(apiTokens));
+      const prior = existing.find((row) => row.userId === userId && row.host === host);
+      if (prior) {
+        await db
+          .update(apiTokens)
+          .set({ ciphertext, hint })
+          .where(eq(apiTokens.id, prior.id));
+        return;
+      }
+      await db.insert(apiTokens).values(value);
+    },
+    async readSecret(userId, host) {
+      const rows = as<{ userId: string; host: string; ciphertext: string }>(await db.select().from(apiTokens));
+      return rows.find((row) => row.userId === userId && row.host === host)?.ciphertext ?? null;
+    },
+    async deleteSecret(userId, host) {
+      const rows = as<{ id: string; userId: string; host: string }>(await db.select().from(apiTokens));
+      const prior = rows.find((row) => row.userId === userId && row.host === host);
+      if (prior) await db.delete(apiTokens).where(eq(apiTokens.id, prior.id));
+    },
+    async membership(userId) {
+      const rows = as<{ userId: string; organizationId: string; role: string }>(await db.select().from(memberships));
+      const row = rows.find((item) => item.userId === userId);
+      if (!row) return null;
+      const orgs = as<{ id: string; name: string }>(await db.select().from(organizations));
+      const org = orgs.find((item) => item.id === row.organizationId);
+      if (!org) return null;
+      return { organization: org.name, role: row.role } satisfies Membership;
+    },
+  };
+}
