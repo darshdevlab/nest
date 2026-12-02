@@ -7,19 +7,20 @@ import { Bell, Bot, CirclePlus, ClipboardList, KeyRound, Plug, Server } from "lu
 import { motion } from "motion/react";
 import { cn } from "cn";
 import { NestMark } from "@/components/nest-mark";
+import { ProductTour } from "@/components/product-tour";
 import { ProfileMenu } from "@/components/profile-menu";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CloudEagleWordmark } from "@/components/wordmark";
 import { ApiError, api } from "@/lib/api";
 
 const nav = [
-  { href: "/integrations", label: "Integrations", icon: Plug },
-  { href: "/new", label: "New integration", icon: CirclePlus },
-  { href: "/infra", label: "Existing infra", icon: Server },
-  { href: "/alerts", label: "Alerts", icon: Bell },
-  { href: "/army", label: "Agent Army", icon: Bot },
-  { href: "/audit", label: "Audit & spend", icon: ClipboardList },
-  { href: "/settings", label: "Settings", icon: KeyRound },
+  { href: "/integrations", label: "Integrations", icon: Plug, tour: "integrations" },
+  { href: "/new", label: "New integration", icon: CirclePlus, tour: "new-nav" },
+  { href: "/infra", label: "Existing infra", icon: Server, tour: "" },
+  { href: "/alerts", label: "Alerts", icon: Bell, tour: "" },
+  { href: "/army", label: "Agent Army", icon: Bot, tour: "army-nav" },
+  { href: "/audit", label: "Audit & spend", icon: ClipboardList, tour: "audit-nav" },
+  { href: "/settings", label: "Settings", icon: KeyRound, tour: "settings-nav" },
 ] as const;
 
 export type NavHref = (typeof nav)[number]["href"];
@@ -38,6 +39,9 @@ export function AppShell({
   const [organization, setOrganization] = useState<string | null>(null);
   const [role, setRole] = useState<string | null>(null);
   const [llm, setLlm] = useState<"mock" | "openrouter" | null>(null);
+  const [ready, setReady] = useState(false);
+  const [tourCompleted, setTourCompleted] = useState(true);
+  const [simulation, setSimulation] = useState(false);
 
   useEffect(() => {
     api<{
@@ -46,6 +50,8 @@ export function AppShell({
       organization: string | null;
       role: string | null;
       llm: "mock" | "openrouter";
+      tourCompleted: boolean;
+      simulation: boolean;
     }>("/api/session")
       .then((session) => {
         setName(session.name);
@@ -53,6 +59,9 @@ export function AppShell({
         setOrganization(session.organization);
         setRole(session.role);
         setLlm(session.llm);
+        setTourCompleted(session.tourCompleted);
+        setSimulation(session.simulation);
+        setReady(true);
       })
       .catch((reason: Error) => {
         if (reason instanceof ApiError && reason.status === 401) window.location.replace("/");
@@ -84,9 +93,10 @@ export function AppShell({
             const Icon = item.icon;
             const isActive = item.href === active;
             return (
-              <Link
+                <Link
                 key={item.href}
                 href={item.href}
+                data-tour={item.tour || undefined}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
                   "flex h-10 items-center gap-2 rounded-lg px-3 text-sm leading-5 font-medium",
@@ -113,6 +123,11 @@ export function AppShell({
             <span className="hidden max-w-48 truncate text-sm leading-5 font-medium text-muted-foreground sm:inline">
               {email}
             </span>
+            {simulation ? (
+              <span className="rounded-full bg-tint px-2.5 py-1 text-xs leading-4 font-semibold text-primary" data-testid="simulation-badge">
+                Simulation
+              </span>
+            ) : null}
             <ThemeToggle />
             <span className="flex size-8 items-center justify-center rounded-full bg-primary text-xs leading-4 font-semibold text-white">
               {initials || "·"}
@@ -138,6 +153,7 @@ export function AppShell({
               <Link
                 key={item.href}
                 href={item.href}
+                data-tour={item.tour || undefined}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
                   "shrink-0 rounded-lg px-3 py-2 text-sm font-medium",
@@ -166,6 +182,7 @@ export function AppShell({
         ) : null}
         <ProfileMenu name={name} email={email} />
       </div>
+      <ProductTour ready={ready} completed={tourCompleted} />
     </div>
   );
 }

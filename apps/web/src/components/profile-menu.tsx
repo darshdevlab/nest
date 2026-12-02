@@ -81,6 +81,19 @@ export function ProfileMenu({ name, email }: { name: string; email: string }) {
           <button
             type="button"
             role="menuitem"
+            data-testid="take-tour"
+            onClick={() => {
+              sessionStorage.setItem("nest-tour", "active");
+              sessionStorage.setItem("nest-tour-step", "0");
+              window.location.assign("/integrations");
+            }}
+            className="flex h-10 w-full items-center rounded-lg px-2 text-sm leading-5 font-medium text-foreground hover:bg-tint"
+          >
+            Take the tour
+          </button>
+          <button
+            type="button"
+            role="menuitem"
             data-testid="sign-out"
             disabled={pending}
             onClick={() => void signOut()}

@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api";
+import { runLabel } from "@/lib/run-label";
 
 interface Step {
   id: string;
@@ -22,16 +23,31 @@ interface RecordRow {
   app?: string;
 }
 
+interface Gate {
+  id: string;
+  name: string;
+  status: "pass" | "fail";
+  why: string;
+  evidence: string;
+}
+
+interface SimFile {
+  name: string;
+  body: string;
+}
+
 interface Run {
   id: string;
   integrationId: string;
   state: string;
+  scenario?: string;
   costUsd: number;
   error: string | null;
   simulated: boolean;
   steps: Step[];
   spec: { app?: string; host?: string; endpoints?: Array<{ method: string; path: string }> } | null;
   design: { trd?: string; hld?: string; lld?: string } | null;
+  plan: { files?: SimFile[]; gates?: Gate[] } | null;
   sandbox: { ok?: boolean; logs?: string[]; reason?: string } | null;
   records: RecordRow[];
 }
@@ -49,13 +65,16 @@ export function RunView({ id }: { id: string }) {
   const [run, setRun] = useState<Run | null>(null);
   const [audit, setAudit] = useState<AuditRow[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [shown, setShown] = useState(1);
+  const revision = useRef(0);
 
   useEffect(() => {
     let stop = false;
     async function tick() {
+      const seen = revision.current;
       try {
         const body = await api<{ run: Run; audit: AuditRow[] }>(`/api/runs/${id}`);
-        if (stop) return;
+        if (stop || seen !== revision.current) return;
         setRun(body.run);
         setAudit(body.audit);
         if (!settled.has(body.run.state)) window.setTimeout(() => void tick(), 1500);
@@ -69,13 +88,27 @@ export function RunView({ id }: { id: string }) {
     };
   }, [id]);
 
+  const runId = run?.id ?? "";
+  const stepCount = run?.steps.length ?? 0;
+  useEffect(() => {
+    if (!runId) return;
+    setShown(1);
+    if (stepCount <= 1) return;
+    const timer = window.setInterval(() => {
+      setShown((count) => (count >= stepCount ? count : count + 1));
+    }, 380);
+    return () => window.clearInterval(timer);
+  }, [runId, stepCount]);
+
   async function decide(gate: "G1" | "G2", decision: "approve" | "reject") {
     setError(null);
+    revision.current += 1;
     try {
       const next = await api<Run>(`/api/runs/${id}/approve`, {
         method: "POST",
         body: JSON.stringify({ gate, decision }),
       });
+      revision.current += 1;
       setRun(next);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Approval failed.");
@@ -104,7 +137,7 @@ export function RunView({ id }: { id: string }) {
         <div>
           <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Run</p>
           <h2 className="text-2xl leading-8 font-semibold text-foreground" data-testid="run-state">
-            {run.state}
+            {runLabel(run.state)}
           </h2>
           {run.simulated ? (
             <p className="text-sm text-muted-foreground">AI: simulated until key added</p>
@@ -185,8 +218,8 @@ export function RunView({ id }: { id: string }) {
       <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
         <h3 className="text-base font-semibold">Timeline</h3>
         {run.steps.length === 0 ? <p className="text-sm text-muted-foreground">No steps yet.</p> : null}
-        <ol className="flex flex-col gap-2">
-          {run.steps.map((step, index) => (
+        <ol className="flex flex-col gap-2" data-testid="run-timeline">
+          {run.steps.slice(0, shown).map((step, index) => (
             <motion.li
               key={step.id}
               className="flex gap-3 text-sm text-foreground"
@@ -198,12 +231,44 @@ export function RunView({ id }: { id: string }) {
               <span>
                 <span className="font-medium">{step.agent}</span>
                 {step.model ? <span className="text-muted-foreground"> · {step.model}</span> : null}
-                <span className="text-muted-foreground"> — {step.message}</span>
+                <span className="text-muted-foreground">: {step.message}</span>
               </span>
             </motion.li>
           ))}
         </ol>
       </Card>
+
+      <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0" data-testid="guardrails">
+        <h3 className="text-base font-semibold">Guardrails</h3>
+        {(run.plan?.gates ?? []).length === 0 ? (
+          <p className="text-sm text-muted-foreground">Gates appear as the run checks them.</p>
+        ) : (
+          <ul className="flex flex-col gap-3">
+            {run.plan?.gates?.map((gate) => (
+              <li key={gate.id} data-testid={`guardrail-${gate.id}`} className="rounded-xl bg-tint/60 px-3 py-3">
+                <p className="text-sm font-semibold text-foreground">
+                  {gate.name}: {gate.status === "pass" ? "Passed" : "Needs a person"}
+                </p>
+                <p className="text-sm text-muted-foreground">{gate.why}</p>
+                <p className="text-xs text-muted-foreground">Evidence: {gate.evidence}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      {(run.plan?.files ?? []).length > 0 ? (
+        <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
+          <h3 className="text-base font-semibold">Generated client</h3>
+          <p className="text-sm text-muted-foreground">Simulated output. The shape matches a real run.</p>
+          {run.plan?.files?.map((file) => (
+            <div key={file.name}>
+              <p className="text-xs font-semibold text-primary">{file.name}</p>
+              <pre className="overflow-x-auto text-xs text-muted-foreground">{file.body}</pre>
+            </div>
+          ))}
+        </Card>
+      ) : null}
 
       <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
         <h3 className="text-base font-semibold">Sandbox</h3>

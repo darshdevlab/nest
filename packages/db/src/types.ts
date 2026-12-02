@@ -14,7 +14,7 @@ export type RunState =
   | "NEEDS_TOKEN"
   | "HALTED";
 
-export type Scenario = "happy" | "fix-loop" | "qa-reject" | "human-reject";
+export type Scenario = "happy" | "fix-loop" | "qa-reject" | "human-reject" | "demo-happy" | "demo-gate";
 
 export type IntegrationStatus =
   | "Live"
@@ -145,6 +145,10 @@ export interface Store {
   setHalt(userId: string, halt: boolean): Promise<void>;
   reviewPolicy(userId: string): Promise<"auto" | "always">;
   setReviewPolicy(userId: string, review: "auto" | "always"): Promise<void>;
+  tourCompleted(userId: string): Promise<boolean>;
+  setTourCompleted(userId: string, completed: boolean): Promise<void>;
+  simulationEnabled(userId: string): Promise<boolean>;
+  setSimulation(userId: string, enabled: boolean): Promise<void>;
   listAlerts(userId: string): Promise<Alert[]>;
   addAlert(alert: Alert): Promise<void>;
   addApproval(approval: Approval): Promise<void>;

@@ -89,6 +89,26 @@ describe("api", () => {
     expect(session.status).toBe(401);
   });
 
+  it("remembers the tour and the simulation toggle", async () => {
+    const cookie = await signIn(`tour-${Date.now()}@example.com`);
+    const before = await app.request("/api/session", { headers: { cookie } });
+    expect(await before.json()).toMatchObject({ tourCompleted: false, simulation: true });
+    const saved = await app.request("/api/account/tour", {
+      method: "POST",
+      headers: { cookie, origin: "http://127.0.0.1:3210", "content-type": "application/json" },
+      body: JSON.stringify({ completed: true }),
+    });
+    expect(saved.status).toBe(200);
+    const off = await app.request("/api/account/simulation", {
+      method: "POST",
+      headers: { cookie, origin: "http://127.0.0.1:3210", "content-type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(off.status).toBe(200);
+    const after = await app.request("/api/session", { headers: { cookie } });
+    expect(await after.json()).toMatchObject({ tourCompleted: true, simulation: false });
+  });
+
   it("rejects a wrong password", async () => {
     const email = `ada-${Date.now()}@example.com`;
     await signIn(email);

@@ -37,7 +37,7 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   const create = page.locator("form").filter({ has: page.getByTestId("start-run") });
   await create.getByLabel("API docs URL").fill("https://developer.calendly.com/api-docs");
   await create.getByTestId("start-run").click();
-  await expect(page.getByTestId("run-state")).toHaveText("NEEDS_TOKEN", { timeout: 40_000 });
+  await expect(page.getByTestId("run-state")).toHaveText("Needs an API token", { timeout: 40_000 });
   await expect(page.getByText("Docs URL redirected")).toHaveCount(0);
   await expect(page.getByText("AI: simulated until key added").first()).toBeVisible();
   await expect(page.getByText("ada@acme.com")).toHaveCount(0);
@@ -53,7 +53,7 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   await page.screenshot({ path: "/opt/cursor/artifacts/settings-dark.png" });
   await page.goBack();
   await page.getByTestId("continue-run").click();
-  await expect(page.getByTestId("run-state")).toHaveText("NEEDS_HUMAN", { timeout: 40_000 });
+  await expect(page.getByTestId("run-state")).toHaveText("Needs a person", { timeout: 40_000 });
   await expect(page.getByRole("alert").filter({ hasText: "credentials are not available" })).toBeVisible();
   await expect(page.getByTestId("record-user")).toHaveCount(0);
 });
@@ -132,6 +132,57 @@ test("sign out from the profile menu returns to login", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Sign in to Nest" })).toBeVisible();
   await page.goto("/runs/missing");
   await expect(page).toHaveURL("/");
+});
+
+test("the tour and a simulated gate failure", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const signin = page.locator("form").filter({ has: page.getByTestId("sign-in") });
+  await signin.getByLabel("Work email").fill(email);
+  await signin.getByLabel("Password").fill(password);
+  await signin.getByTestId("sign-in").click();
+  await page.waitForURL("**/integrations");
+  await expect(page.getByTestId("tour-title")).toHaveText("Integrations");
+  await expect(page.getByTestId("tour-progress")).toHaveText("Step 1 of 8");
+  await expect(page.getByTestId("tour-highlight")).toBeVisible();
+  await page.getByTestId("tour-next").click();
+  await expect(page.getByTestId("tour-title")).toHaveText("Paste the API docs");
+  await expect(page).toHaveURL(/\/new$/);
+  await page.getByTestId("tour-back").click();
+  await expect(page.getByTestId("tour-title")).toHaveText("Integrations");
+  await page.getByTestId("tour-skip").click();
+  await expect(page.getByTestId("tour")).toHaveCount(0);
+
+  await page.goto("/integrations");
+  await expect(page.getByTestId("tour")).toHaveCount(0);
+  await page.getByTestId("profile-menu").click();
+  await page.getByTestId("take-tour").click();
+  await expect(page.getByTestId("tour-title")).toHaveText("Integrations");
+  await page.getByTestId("tour-skip").click();
+
+  await page.goto("/army");
+  await expect(page.getByRole("heading", { name: "Doc Reader" })).toBeVisible();
+  await expect(page.getByText("Spend cap $1")).toBeVisible();
+
+  const halt = await page.request.get("/api/system/halt");
+  expect(halt.ok()).toBeTruthy();
+  if ((await halt.json()).halt) {
+    const cleared = await page.request.post("/api/system/halt", { data: { halt: false } });
+    expect(cleared.ok()).toBeTruthy();
+    expect((await cleared.json()).halt).toBe(false);
+  }
+
+  await page.goto("/new");
+  await page.getByTestId("demo-gate").click();
+  await page.waitForURL("**/runs/**");
+  await expect(page.locator("header:visible").getByTestId("simulation-badge")).toBeVisible();
+  await expect(page.getByTestId("run-state")).toHaveText("Waiting to promote");
+  await expect(page.getByTestId("guardrail-spend")).toContainText("Needs a person");
+  await expect(page.getByText("Simulated output")).toBeVisible();
+  await expect(page.getByTestId("run-timeline")).toContainText("orchestrator");
+  await page.getByTestId("approve-g2").click();
+  await expect(page.getByTestId("run-state")).toHaveText("Watching production");
+  await expect(page.getByTestId("guardrail-spend")).toContainText("Passed");
 });
 
 test("email and password is the only sign-in", async ({ page }) => {
