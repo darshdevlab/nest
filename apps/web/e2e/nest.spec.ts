@@ -29,26 +29,25 @@ test("a new account sees empty screens, then a real docs run stops for a token",
   const create = page.locator("form").filter({ has: page.getByTestId("start-run") });
   await create.getByLabel("API docs URL").fill("https://developer.calendly.com/api-docs");
   await create.getByTestId("start-run").click();
-  await expect(page.getByTestId("run-state")).toHaveText(/G1|NEEDS_HUMAN/, { timeout: 40_000 });
+  await expect(page.getByTestId("run-state")).toHaveText("NEEDS_TOKEN", { timeout: 40_000 });
   await expect(page.getByText("Docs URL redirected")).toHaveCount(0);
   await expect(page.getByText("AI: simulated until key added").first()).toBeVisible();
   await expect(page.getByText("ada@acme.com")).toHaveCount(0);
+  await expect(page.getByText("First-time admin")).toHaveCount(0);
   await page.screenshot({ path: "/opt/cursor/artifacts/run-g1.png" });
 
-  if ((await page.getByTestId("run-state").textContent()) === "G1") {
-    await page.getByTestId("approve-g1").click();
-    await expect(page.getByTestId("run-state")).toHaveText("NEEDS_TOKEN", { timeout: 40_000 });
-    await page.getByRole("link", { name: "Open settings" }).click();
-    await page.getByLabel("API host").fill("api.calendly.com");
-    await page.getByLabel("Personal access token").fill("pat-not-a-real-token");
-    await page.getByTestId("save-token").click();
-    await expect(page.getByText("••••oken")).toBeVisible();
-    await page.goBack();
-    await page.getByTestId("continue-run").click();
-    await expect(page.getByTestId("run-state")).toHaveText("NEEDS_HUMAN", { timeout: 40_000 });
-    await expect(page.getByRole("alert").filter({ hasText: "credentials are not available" })).toBeVisible();
-    await expect(page.getByTestId("record-user")).toHaveCount(0);
-  }
+  await page.getByRole("link", { name: "Open settings" }).click();
+  await page.getByLabel("API host").fill("api.calendly.com");
+  await page.getByLabel("Personal access token").fill("pat-not-a-real-token");
+  await page.getByTestId("save-token").click();
+  await expect(page.getByText("••••oken")).toBeVisible();
+  await page.locator("header:visible").getByTestId("theme-toggle").click();
+  await page.screenshot({ path: "/opt/cursor/artifacts/settings-dark.png" });
+  await page.goBack();
+  await page.getByTestId("continue-run").click();
+  await expect(page.getByTestId("run-state")).toHaveText("NEEDS_HUMAN", { timeout: 40_000 });
+  await expect(page.getByRole("alert").filter({ hasText: "credentials are not available" })).toBeVisible();
+  await expect(page.getByTestId("record-user")).toHaveCount(0);
 });
 
 test("sign-in, kill switch, and layouts from 375 to 3840", async ({ page }) => {

@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS "verification" (
 
 CREATE TABLE IF NOT EXISTS ctl.system_flags (
   id text PRIMARY KEY,
-  halt boolean NOT NULL DEFAULT false
+  halt boolean NOT NULL DEFAULT false,
+  review text NOT NULL DEFAULT 'auto'
 );
 CREATE TABLE IF NOT EXISTS ctl.integrations (
   id text PRIMARY KEY,
@@ -167,5 +168,6 @@ $$ LANGUAGE plpgsql`,
     `CREATE TRIGGER audit_no_update
   BEFORE UPDATE OR DELETE ON ctl.audit_events
   FOR EACH ROW EXECUTE FUNCTION ctl.audit_no_mutate()`,
+    `ALTER TABLE ctl.system_flags ADD COLUMN IF NOT EXISTS review text NOT NULL DEFAULT 'auto'`,
   ];
 }

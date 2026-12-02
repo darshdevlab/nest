@@ -4,8 +4,10 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Bell, Bot, CirclePlus, ClipboardList, KeyRound, Plug, Server } from "lucide-react";
+import { motion } from "motion/react";
 import { cn } from "cn";
 import { NestMark } from "@/components/nest-mark";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { CloudEagleWordmark } from "@/components/wordmark";
 import { ApiError, api } from "@/lib/api";
 import { useRouter } from "next/navigation";
@@ -56,8 +58,8 @@ export function AppShell({
     .toUpperCase();
 
   return (
-    <div className="flex min-h-screen bg-background">
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-border bg-white md:flex">
+    <div className="flex min-h-screen">
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex">
         <div className="flex h-20 items-center gap-2 border-b border-border px-6">
           <NestMark size={32} />
           <div className="flex min-w-0 flex-col">
@@ -79,7 +81,7 @@ export function AppShell({
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
                   "flex h-10 items-center gap-2 rounded-lg px-3 text-sm leading-5 font-medium",
-                  isActive ? "bg-tint text-primary" : "text-muted-foreground hover:bg-tint/60 hover:text-foreground",
+                  isActive ? "bg-tint text-primary" : "text-muted-foreground hover:bg-tint/70 hover:text-foreground",
                 )}
               >
                 <Icon className="size-5 shrink-0" aria-hidden="true" />
@@ -95,7 +97,7 @@ export function AppShell({
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-white px-4 md:px-8">
+        <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-card/80 px-4 backdrop-blur md:px-8">
           <div className="flex items-center gap-3">
             <span className="md:hidden">
               <NestMark size={32} />
@@ -106,6 +108,7 @@ export function AppShell({
             <span className="hidden max-w-48 truncate text-sm leading-5 font-medium text-muted-foreground sm:inline">
               {email}
             </span>
+            <ThemeToggle />
             <span className="flex size-8 items-center justify-center rounded-full bg-primary text-xs leading-4 font-semibold text-white">
               {initials || "·"}
             </span>
@@ -123,7 +126,7 @@ export function AppShell({
             AI: OpenRouter
           </p>
         ) : null}
-        <nav className="flex gap-2 overflow-x-auto border-b border-border bg-white px-4 py-2 md:hidden" aria-label="Primary mobile">
+        <nav className="flex gap-2 overflow-x-auto border-b border-border bg-card px-4 py-2 md:hidden" aria-label="Primary mobile">
           {nav.map((item) => {
             const isActive = item.href === active;
             return (
@@ -141,7 +144,14 @@ export function AppShell({
             );
           })}
         </nav>
-        <div className="w-full px-4 pt-6 pb-10 md:px-8 md:pt-8">{children}</div>
+        <motion.div
+          className="w-full px-4 pt-6 pb-16 md:px-8 md:pt-8"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.28 }}
+        >
+          {children}
+        </motion.div>
       </div>
     </div>
   );

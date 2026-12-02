@@ -53,6 +53,7 @@ export const authVerification = pgTable("verification", {
 export const systemFlags = ctl.table("system_flags", {
   id: text("id").primaryKey(),
   halt: boolean("halt").notNull().default(false),
+  review: text("review").notNull().default("auto"),
 });
 
 export const integrations = ctl.table("integrations", {

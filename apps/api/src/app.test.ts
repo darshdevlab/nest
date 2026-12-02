@@ -56,7 +56,7 @@ describe("api", () => {
     });
     expect(created.status).toBe(200);
     const run = (await created.json()) as { id: string; state: string; integrationId: string };
-    expect(run.state).toBe("G1");
+    expect(run.state).toBe("NEEDS_TOKEN");
     const hidden = await app.request(`/api/runs/${run.id}`, { headers: { cookie: second } });
     expect(hidden.status).toBe(404);
     const otherList = await app.request("/api/integrations", { headers: { cookie: second } });
@@ -101,6 +101,18 @@ describe("api", () => {
       body: JSON.stringify({ halt: true }),
     });
     expect(await on.json()).toEqual({ halt: true });
+  });
+
+  it("keeps review automatic until the account turns it on", async () => {
+    const cookie = await signUp(`review-${Date.now()}@example.com`);
+    const initial = await app.request("/api/system/halt", { headers: { cookie } });
+    expect(await initial.json()).toMatchObject({ halt: false, review: "auto" });
+    const always = await app.request("/api/system/review", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ review: "always" }),
+    });
+    expect(await always.json()).toEqual({ review: "always" });
   });
 
   it("reports a zero cost meter", async () => {

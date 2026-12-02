@@ -1,6 +1,6 @@
 # Nest by CloudEagle
 
-Nest reads an API docs URL, drafts a read-only connector, runs it in a Vercel Sandbox, and waits for a person before anything is promoted.
+Nest reads an API docs URL, drafts a read-only connector, and runs it in a Vercel Sandbox. Automatic checks promote a passing run. A person is asked when a gate fails, the spec is not read-only, spend crosses $1, or the account turns review on.
 
 Sign-up and sign-in use Better Auth. Accounts, runs, audit events, and encrypted customer tokens live in Neon. There is no seeded account and no sample integration.
 

@@ -24,6 +24,7 @@ import {
   type DocsFetch,
   type Spec,
 } from "@nest/gateway";
+import { CALENDLY_CLIENT_SOURCE, CALENDLY_HOST, CALENDLY_READS } from "@nest/calendly";
 import { mapApiPayload, runSandbox, type FetchLike } from "@nest/sandbox";
 import { runVercelSandbox } from "@nest/sandbox/vercel";
 import { complete } from "./llm";
@@ -106,6 +107,24 @@ async function bill(store: Store, run: Run, costUsd: number, tokensIn: number, t
   }
 }
 
+const RISK_USD = 1;
+
+function humanSpec(run: Run): string | null {
+  if (run.mode === "manual") return "This account reviews every run.";
+  const endpoints = (run.spec as { endpoints?: Array<{ method?: string }> } | null)?.endpoints ?? [];
+  const write = endpoints.find((endpoint) => endpoint.method && endpoint.method !== "GET" && endpoint.method !== "HEAD");
+  if (write) return `Spec includes ${write.method}, so a person has to approve it.`;
+  if (run.steps.some((step) => step.message.includes("Injection"))) return "Injection-like text was flagged.";
+  if (run.costUsd >= RISK_USD) return "Spend crossed the $1 review threshold.";
+  return null;
+}
+
+function humanPromote(run: Run): string | null {
+  if (run.mode === "manual") return "This account reviews every run.";
+  if (run.costUsd >= RISK_USD) return "Spend crossed the $1 review threshold.";
+  return null;
+}
+
 async function mark(store: Store, run: Run, status: IntegrationStatus) {
   const integration = await store.getIntegration(run.userId, run.integrationId);
   if (!integration) return;
@@ -138,7 +157,7 @@ export async function startRun(
     host: docs.hostname,
     activeVersionId: null,
   });
-  const run = emptyRun(input.userId, integrationId, input.scenario ?? "happy", input.mode ?? "manual");
+  const run = emptyRun(input.userId, integrationId, input.scenario ?? "happy", input.mode ?? "auto");
   await store.saveRun(run);
   return run;
 }
@@ -192,10 +211,11 @@ export async function advance(store: Store, runId: string, options: AdvanceOptio
         const design = parseAgentJson(designSchema, completion.output);
         run.design = design;
         await bill(store, run, completion.usage.costUsd, completion.usage.inputTokens, completion.usage.outputTokens);
-        run.state = run.mode === "manual" ? "G1" : "BUILD";
-        step(run, "architect", "TRD, HLD and LLD are ready.", completion.model);
+        const reviewReason = humanSpec(run);
+        run.state = reviewReason ? "G1" : "BUILD";
+        step(run, "architect", reviewReason ?? "TRD, HLD and LLD are ready.", completion.model);
         await useTool(store, run, "architect", "write_design");
-        await audit(store, run, "architect", run.state, { model: completion.model });
+        await audit(store, run, "architect", run.state, { model: completion.model, args: { reviewReason } });
         if (run.state === "G1") await mark(store, run, "Waiting approval");
         break;
       }
@@ -219,6 +239,10 @@ export async function advance(store: Store, runId: string, options: AdvanceOptio
           await audit(store, run, "developer", run.state, { model: completion.model, args: { error: run.error } });
           if (run.state === "NEEDS_HUMAN") await mark(store, run, "Failing");
           break;
+        }
+        if ((run.spec as { host?: string } | null)?.host === CALENDLY_HOST) {
+          plan.calls = CALENDLY_READS.map((call) => ({ method: call.method, path: call.path }));
+          plan.files = [...plan.files, { path: "src/calendly-client.ts", source: CALENDLY_CLIENT_SOURCE }];
         }
         run.plan = plan;
         run.state = "TEST";
@@ -293,11 +317,19 @@ export async function advance(store: Store, runId: string, options: AdvanceOptio
           break;
         }
         run.error = null;
-        run.state = "G2";
+        const promoteReason = humanPromote(run);
         step(run, "qa", review.notes, completion.model);
         await useTool(store, run, "qa", "write_review");
-        await audit(store, run, "qa", "waiting-g2", { model: completion.model });
-        await mark(store, run, "Waiting approval");
+        if (promoteReason) {
+          run.state = "G2";
+          await audit(store, run, "qa", "waiting-g2", { model: completion.model, args: { promoteReason } });
+          await mark(store, run, "Waiting approval");
+          break;
+        }
+        run.g2 = "approve";
+        run.state = "MERGE";
+        await store.addApproval({ id: randomUUID(), runId: run.id, gate: "G2", decision: "approve", actor: "automatic" });
+        await audit(store, run, "qa", "auto-promote", { model: completion.model });
         break;
       }
       case "MERGE": {

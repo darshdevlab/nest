@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { BookOpen, KeyRound, SlidersHorizontal } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { StatusBadge } from "@/components/status-badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -53,7 +54,7 @@ export function IntegrationsView() {
             onClick={() => setFilter(item)}
             className={cn(
               "h-8 rounded-lg px-3 text-sm leading-5 font-medium",
-              filter === item ? "bg-tint text-primary" : "border border-border bg-white text-foreground",
+              filter === item ? "bg-tint text-primary" : "border border-border bg-card text-foreground",
             )}
           >
             {item === "All" ? `All (${rows?.length ?? 0})` : item}
@@ -62,10 +63,30 @@ export function IntegrationsView() {
       </div>
       {error ? <p className="text-sm text-error-text">{error}</p> : null}
       {rows && rows.length === 0 ? (
-        <EmptyState
-          title="No integrations yet"
-          body="Start one from an API docs URL. Nest does not ship sample apps."
-        />
+        <>
+          <Card className="gap-4 rounded-2xl border border-border bg-card px-5 py-5 ring-0">
+            <p className="text-xs font-semibold tracking-wide text-primary uppercase">First-time admin</p>
+            <h2 className="text-lg font-semibold">Three steps, then Nest runs the checks.</h2>
+            <ol className="grid gap-3 md:grid-cols-3">
+              <li className="flex gap-3 rounded-xl bg-tint/70 p-3">
+                <BookOpen className="size-5 text-primary" aria-hidden="true" />
+                <span className="text-sm">Paste an API docs URL. Nest reads the public page and drafts a read-only client.</span>
+              </li>
+              <li className="flex gap-3 rounded-xl bg-tint/70 p-3">
+                <KeyRound className="size-5 text-primary" aria-hidden="true" />
+                <span className="text-sm">If the API needs a token, save it in Settings. Only the gateway can decrypt it.</span>
+              </li>
+              <li className="flex gap-3 rounded-xl bg-tint/70 p-3">
+                <SlidersHorizontal className="size-5 text-primary" aria-hidden="true" />
+                <span className="text-sm">Leave review on automatic, or require a person for every run.</span>
+              </li>
+            </ol>
+          </Card>
+          <EmptyState
+            title="No integrations yet"
+            body="Start one from an API docs URL. Nest does not ship sample apps."
+          />
+        </>
       ) : null}
       {rows && rows.length > 0 ? (
         <Card className="gap-0 overflow-hidden rounded-[12px] border border-border py-0 shadow-[0_1px_2px_#14142B14] ring-0">

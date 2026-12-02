@@ -71,7 +71,7 @@ export function AuditView() {
       ) : (
         <ul className="flex flex-col gap-2">
           {events.map((event) => (
-            <li key={event.id} className="rounded-[12px] border border-border bg-white px-4 py-3 text-sm">
+            <li key={event.id} className="rounded-[12px] border border-border bg-card px-4 py-3 text-sm">
               <span className="font-medium">{event.agent}</span> · {event.decision}
               <span className="mt-1 block text-xs text-muted-foreground">{event.hash}</span>
             </li>

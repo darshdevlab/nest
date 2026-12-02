@@ -149,6 +149,18 @@ export function createDrizzleStore(db: Db): Store {
         .values({ id: userId, halt })
         .onConflictDoUpdate({ target: systemFlags.id, set: { halt } });
     },
+    async reviewPolicy(userId) {
+      const rows = as<{ review: string }>(
+        await db.select().from(systemFlags).where(eq(systemFlags.id, userId)),
+      );
+      return rows[0]?.review === "always" ? "always" : "auto";
+    },
+    async setReviewPolicy(userId, review) {
+      await db
+        .insert(systemFlags)
+        .values({ id: userId, review })
+        .onConflictDoUpdate({ target: systemFlags.id, set: { review } });
+    },
     async listAlerts(userId) {
       const rows = as<Alert>(await db.select().from(alerts));
       return rows.filter((alert) => alert.userId === userId);

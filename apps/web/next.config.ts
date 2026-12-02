@@ -3,7 +3,7 @@ import { withWorkflow } from "workflow/next";
 
 const nextConfig: NextConfig = {
   devIndicators: false,
-  transpilePackages: ["@nest/agents", "@nest/api", "@nest/db", "@nest/gateway", "@nest/sandbox"],
+  transpilePackages: ["@nest/agents", "@nest/api", "@nest/calendly", "@nest/db", "@nest/gateway", "@nest/sandbox"],
   serverExternalPackages: ["@neondatabase/serverless", "@electric-sql/pglite"],
   images: {
     dangerouslyAllowSVG: true,

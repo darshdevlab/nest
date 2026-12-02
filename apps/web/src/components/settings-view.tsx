@@ -15,21 +15,24 @@ interface Secret {
 export function SettingsView() {
   const [secrets, setSecrets] = useState<Secret[]>([]);
   const [halt, setHalt] = useState(false);
+  const [review, setReview] = useState<"auto" | "always">("auto");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([api<Secret[]>("/api/secrets"), api<{ halt: boolean }>("/api/system/halt")])
+    Promise.all([api<Secret[]>("/api/secrets"), api<{ halt: boolean; review: "auto" | "always" }>("/api/system/halt")])
       .then(([rows, flags]) => {
         setSecrets(rows);
         setHalt(flags.halt);
+        setReview(flags.review);
       })
       .catch((reason: Error) => setError(reason.message));
   }, []);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const data = new FormData(form);
     setError(null);
     setSaved(null);
     try {
@@ -39,7 +42,7 @@ export function SettingsView() {
       });
       setSecrets(rows);
       setSaved("Token stored. Only the gateway can read it.");
-      event.currentTarget.reset();
+      form.reset();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not store the token.");
     }
@@ -86,7 +89,7 @@ export function SettingsView() {
       ) : (
         <ul className="flex flex-col gap-2">
           {secrets.map((secret) => (
-            <li key={secret.host} className="flex items-center justify-between rounded-[12px] border border-border bg-white px-4 py-3">
+            <li key={secret.host} className="flex items-center justify-between rounded-[12px] border border-border bg-card px-4 py-3">
               <span className="text-sm">
                 {secret.host} · {secret.hint}
               </span>
@@ -97,6 +100,26 @@ export function SettingsView() {
           ))}
         </ul>
       )}
+      <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
+        <h2 className="text-base font-semibold">Review policy</h2>
+        <p className="text-sm text-muted-foreground">
+          Automatic checks decide the next run. A person is pulled in when a gate fails, the spec is not read-only, spend crosses $1, or you require review.
+        </p>
+        <Button
+          type="button"
+          variant={review === "always" ? "default" : "outline"}
+          data-testid="review-policy"
+          onClick={() => {
+            const next = review === "always" ? "auto" : "always";
+            void api<{ review: "auto" | "always" }>("/api/system/review", {
+              method: "POST",
+              body: JSON.stringify({ review: next }),
+            }).then((body) => setReview(body.review));
+          }}
+        >
+          {review === "always" ? "Person reviews every run" : "Automatic checks"}
+        </Button>
+      </Card>
       <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
         <h2 className="text-base font-semibold">Kill switch</h2>
         <p className="text-sm text-muted-foreground">Stops new tool calls and model calls for your account.</p>

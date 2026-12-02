@@ -10,17 +10,20 @@ const docsBody = `Calendly API
 GET https://api.calendly.com/organization_memberships
 `;
 
-const fetchImpl: FetchLike = async () => ({
+const fetchImpl: FetchLike = async (url) => ({
   status: 200,
   headers: { get: () => null },
-  json: async () => ({
-    collection: [
-      {
-        role: "user",
-        user: { email: "member@example.com", updated_at: "2026-12-01T00:00:00Z" },
-      },
-    ],
-  }),
+  json: async () =>
+    url.includes("/users/me")
+      ? { resource: { email: "owner@example.com", updated_at: "2026-12-01T00:00:00Z" } }
+      : {
+          collection: [
+            {
+              role: "user",
+              user: { email: "member@example.com", updated_at: "2026-12-01T00:00:00Z" },
+            },
+          ],
+        },
 });
 
 async function begin(
@@ -59,7 +62,7 @@ describe("orchestrator", () => {
     const live = await decide(store, run.id, "G2", "approve", "Tester", options);
     expect(live.state).toBe("MONITOR");
     const records = await store.listRecords(userId, run.integrationId, "data");
-    expect(records.map((record) => record.user)).toEqual(["member@example.com"]);
+    expect(records.map((record) => record.user).sort()).toEqual(["member@example.com", "owner@example.com"]);
     const integration = await store.getIntegration(userId, run.integrationId);
     expect(integration?.status).toBe("Live");
     const versions = await store.listVersions(userId, run.integrationId);
@@ -69,11 +72,34 @@ describe("orchestrator", () => {
   it("asks for a token before it calls the customer API", async () => {
     const store = resetMemoryStore();
     const run = await startRun(store, { userId, app: "API", docsUrl, owner: "Tester" });
-    const spec = await advanceUntilGate(store, run.id, { docsBody });
-    expect(spec.state).toBe("G1");
-    const waiting = await decide(store, run.id, "G1", "approve", "Tester", { docsBody, fetchImpl });
+    const waiting = await advanceUntilGate(store, run.id, { docsBody });
+    expect(waiting.mode).toBe("auto");
     expect(waiting.state).toBe("NEEDS_TOKEN");
     expect(await store.listRecords(userId, run.integrationId, "data")).toEqual([]);
+  });
+
+  it("publishes automatically when checks pass and review is off", async () => {
+    const { store, run, options } = await begin("happy", "auto");
+    const live = await advanceUntilGate(store, run.id, options);
+    expect(live.state).toBe("MONITOR");
+    expect(live.g2).toBe("approve");
+    const approvals = await store.listApprovals(run.id);
+    expect(approvals.map((approval) => approval.actor)).toEqual(["automatic"]);
+  });
+
+  it("stops for a person when the spec is not read-only", async () => {
+    const store = resetMemoryStore();
+    const run = await startRun(store, { userId, app: "API", docsUrl, owner: "Tester", mode: "auto" });
+    await advance(store, run.id, { docsBody });
+    const loaded = await store.loadRun(run.id);
+    if (!loaded) throw new Error("missing run");
+    const spec = loaded.spec as { endpoints: Array<{ method: string; path: string }> };
+    spec.endpoints.push({ method: "POST", path: "/users" });
+    loaded.state = "DESIGN";
+    await store.saveRun(loaded);
+    const gated = await advance(store, run.id, { docsBody });
+    expect(gated.state).toBe("G1");
+    expect(gated.steps.at(-1)?.message).toMatch(/POST/);
   });
 
   it("sends a write plan back to the developer, then passes the sandbox", async () => {

@@ -43,6 +43,10 @@ describe("memory store", () => {
     await store.setHalt(userId, true);
     expect(await store.halt(userId)).toBe(true);
     expect(await store.halt("someone-else")).toBe(false);
+    expect(await store.reviewPolicy(userId)).toBe("auto");
+    await store.setReviewPolicy(userId, "always");
+    expect(await store.reviewPolicy(userId)).toBe("always");
+    expect(await store.reviewPolicy("someone-else")).toBe("auto");
   });
 });
 
@@ -57,6 +61,10 @@ describe("pglite schemas", () => {
     await store.setHalt(userId, false);
     expect(await store.halt(userId)).toBe(false);
     await store.setHalt(userId, true);
+    expect(await store.halt(userId)).toBe(true);
+    expect(await store.reviewPolicy(userId)).toBe("auto");
+    await store.setReviewPolicy(userId, "always");
+    expect(await store.reviewPolicy(userId)).toBe("always");
     expect(await store.halt(userId)).toBe(true);
 
     const event = await store.appendAudit({

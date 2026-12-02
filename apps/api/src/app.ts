@@ -105,11 +105,13 @@ export function createApp(hooks?: AppHooks) {
       throw new GatewayError(`Docs are over ${DOCS_MAX_CHARS} chars.`, "docs-size");
     }
     const store = c.get("store");
+    const review = await store.reviewPolicy(c.get("userId"));
     const run = await startRun(store, {
       userId: c.get("userId"),
       app: String(body.app ?? "API"),
       docsUrl,
       owner: c.get("name"),
+      mode: review === "always" ? "manual" : "auto",
     });
     if (durable(hooks)) {
       try {
@@ -245,7 +247,17 @@ export function createApp(hooks?: AppHooks) {
     return c.json(await c.get("store").listSecrets(c.get("userId")));
   });
 
-  app.get("/system/halt", async (c) => c.json({ halt: await c.get("store").halt(c.get("userId")) }));
+  app.get("/system/halt", async (c) => {
+    const store = c.get("store");
+    return c.json({ halt: await store.halt(c.get("userId")), review: await store.reviewPolicy(c.get("userId")) });
+  });
+
+  app.post("/system/review", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const review = body.review === "always" ? "always" : "auto";
+    await c.get("store").setReviewPolicy(c.get("userId"), review);
+    return c.json({ review });
+  });
 
   app.post("/system/halt", async (c) => {
     const body = await c.req.json().catch(() => ({}));

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { motion } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api";
@@ -42,7 +43,7 @@ interface AuditRow {
   hash: string;
 }
 
-const paused = new Set(["G1", "G2", "HALTED", "MONITOR", "NEEDS_HUMAN", "NEEDS_TOKEN"]);
+const settled = new Set(["MONITOR", "HALTED", "NEEDS_HUMAN"]);
 
 export function RunView({ id }: { id: string }) {
   const [run, setRun] = useState<Run | null>(null);
@@ -57,7 +58,7 @@ export function RunView({ id }: { id: string }) {
         if (stop) return;
         setRun(body.run);
         setAudit(body.audit);
-        if (!paused.has(body.run.state)) window.setTimeout(() => void tick(), 1200);
+        if (!settled.has(body.run.state)) window.setTimeout(() => void tick(), 1500);
       } catch (reason) {
         if (!stop) setError(reason instanceof Error ? reason.message : "Run failed.");
       }
@@ -185,12 +186,21 @@ export function RunView({ id }: { id: string }) {
         <h3 className="text-base font-semibold">Timeline</h3>
         {run.steps.length === 0 ? <p className="text-sm text-muted-foreground">No steps yet.</p> : null}
         <ol className="flex flex-col gap-2">
-          {run.steps.map((step) => (
-            <li key={step.id} className="text-sm text-foreground">
-              <span className="font-medium">{step.agent}</span>
-              {step.model ? <span className="text-muted-foreground"> · {step.model}</span> : null}
-              <span className="text-muted-foreground"> — {step.message}</span>
-            </li>
+          {run.steps.map((step, index) => (
+            <motion.li
+              key={step.id}
+              className="flex gap-3 text-sm text-foreground"
+              initial={{ opacity: 0, x: -8 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ delay: Math.min(index * 0.04, 0.4) }}
+            >
+              <span className="mt-1 size-2 shrink-0 rounded-full bg-primary" />
+              <span>
+                <span className="font-medium">{step.agent}</span>
+                {step.model ? <span className="text-muted-foreground"> · {step.model}</span> : null}
+                <span className="text-muted-foreground"> — {step.message}</span>
+              </span>
+            </motion.li>
           ))}
         </ol>
       </Card>

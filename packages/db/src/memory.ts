@@ -21,6 +21,7 @@ interface Memory {
   approvals: Approval[];
   records: DataRecord[];
   halt: Map<string, boolean>;
+  review: Map<string, "auto" | "always">;
   secrets: Map<string, { ciphertext: string; hint: string }>;
 }
 
@@ -34,6 +35,7 @@ function empty(): Memory {
     approvals: [],
     records: [],
     halt: new Map(),
+    review: new Map(),
     secrets: new Map(),
   };
 }
@@ -119,6 +121,12 @@ export function createMemoryStore(seed: Memory = empty()): Store {
     },
     async setHalt(userId, halt) {
       db.halt.set(userId, halt);
+    },
+    async reviewPolicy(userId) {
+      return db.review.get(userId) ?? "auto";
+    },
+    async setReviewPolicy(userId, review) {
+      db.review.set(userId, review);
     },
     async listAlerts(userId) {
       return db.alerts.filter((alert) => alert.userId === userId);

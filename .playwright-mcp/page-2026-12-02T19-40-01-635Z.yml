@@ -1,0 +1,27 @@
+- generic [active] [ref=f7e1]:
+  - main [ref=f7e2]:
+    - generic [ref=f7e3]:
+      - heading "Nest" [level=1] [ref=f7e4]
+      - paragraph [ref=f7e5]:
+        - generic [ref=f7e6]: by
+        - img "cloudeagle.ai" [ref=f7e7]
+      - generic [ref=f7e8]:
+        - generic [ref=f7e9]:
+          - heading "Create your account" [level=2] [ref=f7e10]
+          - paragraph [ref=f7e11]: Use your work email. Nothing is seeded.
+        - generic [ref=f7e12]:
+          - generic [ref=f7e13]:
+            - generic [ref=f7e14]: Name
+            - textbox "Name" [ref=f7e15]
+          - generic [ref=f7e16]:
+            - generic [ref=f7e17]: Work email
+            - textbox "Work email" [ref=f7e18]
+          - generic [ref=f7e19]:
+            - generic [ref=f7e20]: Password
+            - textbox "Password" [ref=f7e21]
+          - button "Create account" [ref=f7e22] [cursor=pointer]
+        - paragraph [ref=f7e23]:
+          - text: Already have an account?
+          - link "Sign in" [ref=f7e24] [cursor=pointer]:
+            - /url: /
+  - alert [ref=f7e25]

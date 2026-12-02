@@ -138,6 +138,8 @@ export interface Store {
   listAudit(userId: string, runId?: string): Promise<AuditEvent[]>;
   halt(userId: string): Promise<boolean>;
   setHalt(userId: string, halt: boolean): Promise<void>;
+  reviewPolicy(userId: string): Promise<"auto" | "always">;
+  setReviewPolicy(userId: string, review: "auto" | "always"): Promise<void>;
   listAlerts(userId: string): Promise<Alert[]>;
   addAlert(alert: Alert): Promise<void>;
   addApproval(approval: Approval): Promise<void>;
