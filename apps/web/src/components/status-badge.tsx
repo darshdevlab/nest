@@ -1,0 +1,13 @@
+import { Badge } from "@/components/ui/badge";
+import type { IntegrationStatus } from "@/lib/integrations";
+
+const variantByStatus = {
+  Live: "live",
+  Building: "building",
+  "Waiting approval": "waiting",
+  Failing: "failing",
+} as const;
+
+export function StatusBadge({ status }: { status: IntegrationStatus }) {
+  return <Badge variant={variantByStatus[status]}>{status}</Badge>;
+}

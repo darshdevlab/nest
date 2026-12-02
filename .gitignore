@@ -1,0 +1,15 @@
+node_modules
+.pnpm-store
+.next
+out
+dist
+.turbo
+.vercel
+.netlify
+.env
+.env.local
+.env.*.local
+*.tsbuildinfo
+.DS_Store
+npm-debug.log*
+pnpm-debug.log*
