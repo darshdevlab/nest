@@ -2,121 +2,196 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { EmptyState } from "@/components/empty-state";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { DataTable, type FlowProduct } from "@/components/run-panels";
+import { runLabel } from "@/lib/run-label";
 import { api } from "@/lib/api";
 import type { IntegrationStatus } from "@/lib/integrations";
 
 interface Detail {
-  integration: {
-    id: string;
-    app: string;
-    status: IntegrationStatus;
-    docsUrl: string;
-    host: string;
-    owner: string;
-    lastSync: string | null;
-  };
+  integration: { id: string; app: string; status: IntegrationStatus; lastSync: string | null };
   versions: Array<{ id: string; tag: string; active: boolean }>;
-  records: Array<{ id: string; user: string; licence: string; usage: number; lastActive: string }>;
-  runs: Array<{ id: string; state: string }>;
+  records: Array<{ id: string; user: string; licence: string; lastActive: string; usage: number }>;
+  runs: Array<{ id: string; state: string; scenario: string | null }>;
+  product: FlowProduct | null;
+  code: { files?: Array<{ name: string; body: string }> } | null;
+  chats: Array<{ id: string; role: string; agent: string | null; body: string }>;
 }
+
+const tabs = ["Overview", "Docs", "Code", "Data", "Monitoring", "Runs", "Chat history"] as const;
 
 export function IntegrationDetail({ id }: { id: string }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<(typeof tabs)[number]>("Overview");
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
+    let live = true;
+    setDetail(null);
+    setError(null);
     api<Detail>(`/api/integrations/${id}`)
-      .then((body) => {
-        if (!cancelled) setDetail(body);
+      .then((next) => {
+        if (live) setDetail(next);
       })
       .catch((reason: Error) => {
-        if (!cancelled) setError(reason.message);
+        if (live) setError(reason.message);
       });
     return () => {
-      cancelled = true;
+      live = false;
     };
-  }, [id]);
+  }, [id, tick]);
 
   async function rollback() {
-    setError(null);
-    try {
-      await api(`/api/integrations/${id}/rollback`, { method: "POST", body: "{}" });
-      setDetail(await api<Detail>(`/api/integrations/${id}`));
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Rollback failed.");
-    }
+    await api(`/api/integrations/${id}/rollback`, { method: "POST" });
+    setTick((value) => value + 1);
   }
 
-  if (!detail) return <p className="text-sm text-muted-foreground">{error ?? "Loading."}</p>;
+  if (error) {
+    return (
+      <div className="flex flex-col gap-3">
+        <p className="text-sm text-error-text" data-testid="integration-error">{error}</p>
+        <Button type="button" variant="outline" onClick={() => setTick((value) => value + 1)}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+  if (!detail) return <p className="text-sm text-muted-foreground" data-testid="integration-loading">Loading the integration.</p>;
+
+  const product = detail.product;
+  const files = detail.code?.files ?? [];
 
   return (
-    <div className="flex w-full max-w-[1040px] flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-2xl font-semibold text-foreground">{detail.integration.app}</h2>
-          <p className="text-sm text-muted-foreground">{detail.integration.host}</p>
+    <div className="flex w-full max-w-[1040px] min-w-0 flex-col gap-4" data-testid="integration-detail">
+      <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-xl font-semibold break-words">{detail.integration.app}</h2>
+          <StatusBadge status={detail.integration.status} />
         </div>
-        <StatusBadge status={detail.integration.status} />
-      </div>
-      <p className="text-sm text-muted-foreground">
-        {detail.integration.docsUrl} · {detail.integration.owner} ·{" "}
-        {detail.integration.lastSync ? new Date(detail.integration.lastSync).toLocaleString() : "Not synced"}
-      </p>
-      {error ? <p className="text-sm text-error-text">{error}</p> : null}
-
-      <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
-        <div className="flex items-center justify-between">
-          <h3 className="text-base font-semibold">Versions</h3>
-          <Button type="button" variant="outline" data-testid="rollback" onClick={() => void rollback()}>
-            Roll back
-          </Button>
-        </div>
-        {detail.versions.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No versions yet. A version is created when you promote a run.</p>
-        ) : (
-          <ul className="text-sm">
-            {detail.versions.map((version) => (
-              <li key={version.id}>
-                {version.tag} {version.active ? "· active" : ""}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-
-      <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
-        <h3 className="text-base font-semibold">Connected app data</h3>
-        {detail.records.length === 0 ? (
-          <EmptyState title="No production rows" body="Approve a sandbox run to publish users, licences, and usage." />
-        ) : (
-          <ul className="text-sm">
-            {detail.records.map((record) => (
-              <li key={record.id} data-testid="prod-user">
-                {record.user} · {record.licence} · usage {record.usage} · {record.lastActive}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-
-      <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
-        <h3 className="text-base font-semibold">Runs</h3>
-        {detail.runs.length === 0 ? <p className="text-sm text-muted-foreground">No runs.</p> : null}
-        <ul className="flex flex-col gap-1 text-sm">
-          {detail.runs.map((run) => (
-            <li key={run.id}>
-              <Link href={`/runs/${run.id}`} className="font-semibold text-primary">
-                {run.state}
-              </Link>
-            </li>
+        <p className="text-sm text-muted-foreground">Last sync: {detail.integration.lastSync ?? "Not yet"}</p>
+        <div className="flex gap-2 overflow-x-auto" role="tablist" aria-label="Integration">
+          {tabs.map((name) => (
+            <button
+              key={name}
+              type="button"
+              role="tab"
+              aria-selected={tab === name}
+              data-testid={`tab-${name.toLowerCase().replace(" ", "-")}`}
+              onClick={() => setTab(name)}
+              className={`shrink-0 rounded-lg px-3 py-1 text-sm font-semibold ${tab === name ? "bg-tint text-primary" : "text-muted-foreground"}`}
+            >
+              {name}
+            </button>
           ))}
-        </ul>
+        </div>
       </Card>
+
+      {tab === "Overview" ? (
+        <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
+          {detail.versions.length === 0 ? <p className="text-sm text-muted-foreground">No versions yet.</p> : null}
+          {detail.versions.map((version) => (
+            <p key={version.id} className="text-sm text-foreground">
+              {version.tag} · {version.active ? "Active" : "Inactive"}
+            </p>
+          ))}
+          {detail.versions.length > 1 ? (
+            <Button type="button" variant="outline" onClick={() => void rollback()}>
+              Roll back to the previous version
+            </Button>
+          ) : null}
+        </Card>
+      ) : null}
+
+      {tab === "Docs" ? (
+        <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0" data-testid="docs-tab">
+          {product ? (
+            <>
+              <p className="text-sm font-semibold break-words">Source · {product.source.label}</p>
+              <pre className="overflow-x-auto text-sm break-words whitespace-pre-wrap text-muted-foreground">{product.source.text}</pre>
+              <p className="text-sm font-semibold">TRD</p>
+              <pre className="overflow-x-auto text-sm break-words whitespace-pre-wrap text-muted-foreground">{product.trd}</pre>
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">No documentation is stored for this integration.</p>
+          )}
+        </Card>
+      ) : null}
+
+      {tab === "Code" ? (
+        <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
+          {files.length === 0 ? <p className="text-sm text-muted-foreground">No generated files yet.</p> : null}
+          {files.map((file) => (
+            <div key={file.name}>
+              <p className="text-xs font-semibold text-primary">{file.name}</p>
+              <pre className="overflow-x-auto text-xs text-muted-foreground">{file.body}</pre>
+            </div>
+          ))}
+        </Card>
+      ) : null}
+
+      {tab === "Data" ? (
+        <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
+          {product && product.rows.length > 0 ? (
+            <DataTable rows={product.rows} />
+          ) : detail.records.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No synced rows yet.</p>
+          ) : (
+            detail.records.map((row) => (
+              <p key={row.id} className="text-sm" data-testid="record-user">
+                {row.user} · {row.licence} · {row.lastActive} · {row.usage} logins
+              </p>
+            ))
+          )}
+        </Card>
+      ) : null}
+
+      {tab === "Monitoring" ? (
+        <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0" data-testid="monitoring">
+          {product && product.gate === "done" ? (
+            <>
+              <dl className="grid grid-cols-2 gap-3 text-sm">
+                <div><dt className="text-muted-foreground">Success rate</dt><dd>{Math.round(product.monitor.successRate * 100)}%</dd></div>
+                <div><dt className="text-muted-foreground">Latency p95</dt><dd>{product.monitor.latencyP95} ms</dd></div>
+                <div><dt className="text-muted-foreground">Records synced</dt><dd>{product.monitor.recordsSynced}</dd></div>
+                <div><dt className="text-muted-foreground">Error rate</dt><dd>{Math.round(product.monitor.errorRate * 100)}%</dd></div>
+                <div><dt className="text-muted-foreground">Next sync</dt><dd>{product.monitor.nextSync}</dd></div>
+              </dl>
+              <ul className="text-sm text-muted-foreground">
+                {product.monitor.history.map((item) => (
+                  <li key={item.at}>{item.at.slice(0, 16).replace("T", " ")} · {item.status === "ok" ? "Succeeded" : "Failed"}</li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">Monitoring starts after the first promotion.</p>
+          )}
+        </Card>
+      ) : null}
+
+      {tab === "Runs" ? (
+        <Card className="gap-2 rounded-[12px] border border-border px-4 py-4 ring-0">
+          {detail.runs.length === 0 ? <p className="text-sm text-muted-foreground">No runs yet.</p> : null}
+          {detail.runs.map((run) => (
+            <Link key={run.id} href={`/runs/${run.id}`} className="block text-sm font-semibold text-primary">
+              {runLabel(run.state)}
+            </Link>
+          ))}
+        </Card>
+      ) : null}
+
+      {tab === "Chat history" ? (
+        <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0" data-testid="chat-history">
+          {detail.chats.length === 0 ? <p className="text-sm text-muted-foreground">No chat messages yet.</p> : null}
+          {detail.chats.map((message) => (
+            <p key={message.id} className="text-sm break-words text-foreground">
+              <span className="font-semibold">{message.role === "user" ? "You" : message.agent ?? "Nest"}.</span> {message.body}
+            </p>
+          ))}
+        </Card>
+      ) : null}
     </div>
   );
 }

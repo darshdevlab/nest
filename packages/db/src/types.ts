@@ -15,7 +15,7 @@ export type RunState =
   | "NEEDS_KEY"
   | "HALTED";
 
-export type Scenario = "happy" | "fix-loop" | "qa-reject" | "human-reject" | "demo-happy" | "demo-gate";
+export type Scenario = "happy" | "fix-loop" | "qa-reject" | "human-reject" | "demo-happy" | "demo-gate" | "product";
 
 export type IntegrationStatus =
   | "Live"
@@ -68,6 +68,7 @@ export interface Run {
   error: string | null;
   simulated: boolean;
   steps: RunStep[];
+  product: RunProduct | null;
 }
 
 export interface Version {
@@ -98,6 +99,59 @@ export interface Alert {
   integrationId: string | null;
   message: string;
   level: "info" | "warning" | "error";
+  kind: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface ProductSource {
+  kind: "url" | "text" | "file";
+  label: string;
+  text: string;
+}
+
+export interface ProductRow {
+  id: string;
+  user: string;
+  licence: string;
+  role: string;
+  lastActive: string;
+  logins: number;
+  events: number;
+}
+
+export interface RunProduct {
+  approval: "auto" | "ask";
+  gate: "plan" | "merge" | "promote" | "done";
+  source: ProductSource;
+  trd: string;
+  planSteps: Array<{ agent: string; title: string; detail: string }>;
+  endpoints: Array<{ method: string; path: string }>;
+  auth: string;
+  pagination: string;
+  fields: string[];
+  risk: string;
+  pr: {
+    title: string;
+    number: number;
+    branch: string;
+    status: "open" | "merged";
+    checks: Array<{ name: string; status: "pass" | "fail" }>;
+    files: Array<{ name: string; patch: string }>;
+  };
+  monitor: {
+    lastSync: string | null;
+    successRate: number;
+    latencyP95: number;
+    recordsSynced: number;
+    errorRate: number;
+    nextSync: string;
+    history: Array<{ at: string; status: "ok" | "failed"; latencyMs: number; records: number }>;
+    series: number[];
+  };
+  rows: ProductRow[];
+  samples: Array<{ name: string; body: string }>;
+  sandboxLogs: string[];
 }
 
 export interface Approval {
@@ -163,6 +217,8 @@ export interface Store {
   setSimulation(userId: string, enabled: boolean): Promise<void>;
   listAlerts(userId: string): Promise<Alert[]>;
   addAlert(alert: Alert): Promise<void>;
+  markAlertRead(userId: string, id: string): Promise<void>;
+  markAlertsRead(userId: string): Promise<void>;
   addApproval(approval: Approval): Promise<void>;
   listApprovals(runId: string): Promise<Approval[]>;
   replaceRecords(

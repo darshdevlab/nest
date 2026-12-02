@@ -135,6 +135,9 @@ export const alerts = ctl.table("alerts", {
   integrationId: text("integration_id"),
   message: text("message").notNull(),
   level: text("level").notNull(),
+  kind: text("kind").notNull().default("info"),
+  read: boolean("read").notNull().default(false),
+  createdAt: text("created_at").notNull().default(""),
 });
 
 export const approvals = ctl.table("approvals", {

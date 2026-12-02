@@ -222,6 +222,7 @@ export async function startSimulation(
     error: halted ? "Kill switch is on." : kind === "demo-gate" ? "Spend crossed $1. A person has to approve promotion." : null,
     simulated: true,
     steps,
+    product: null,
   };
   await store.saveIntegration({
     id: integrationId,

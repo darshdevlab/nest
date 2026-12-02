@@ -1,44 +1,30 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { BookOpen, KeyRound, SlidersHorizontal } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { StatusBadge } from "@/components/status-badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { api } from "@/lib/api";
-import type { IntegrationStatus } from "@/lib/integrations";
+import { useIntegrationList, type IntegrationListItem } from "@/components/use-integrations";
 import { cn } from "cn";
 
-interface IntegrationRow {
-  id: string;
-  app: string;
-  status: IntegrationStatus;
-  lastSync: string | null;
-  owner: string;
-}
+type IntegrationRow = IntegrationListItem;
 
 const filters = ["All", "Live", "Building", "Waiting approval", "Needs token", "Failing", "Halted"] as const;
 
 export function IntegrationsView() {
-  const [rows, setRows] = useState<IntegrationRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { rows, error } = useIntegrationList();
   const [filter, setFilter] = useState<(typeof filters)[number]>("All");
-
-  useEffect(() => {
-    api<IntegrationRow[]>("/api/integrations")
-      .then(setRows)
-      .catch((reason: Error) => setError(reason.message));
-  }, []);
 
   const visible = (rows ?? []).filter((row) => filter === "All" || row.status === filter);
 
   return (
     <div className="flex w-full max-w-[1040px] flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm leading-5 text-muted-foreground">
+        <p className="text-sm leading-5 text-muted-foreground" data-testid="integration-count">
           {rows ? `${rows.length} ${rows.length === 1 ? "app" : "apps"}` : "Loading integrations"}
         </p>
         <Link href="/new" className={cn(buttonVariants())}>

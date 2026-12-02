@@ -43,6 +43,7 @@ export function AppShell({
   const [ready, setReady] = useState(false);
   const [tourCompleted, setTourCompleted] = useState(true);
   const [simulation, setSimulation] = useState(false);
+  const [unread, setUnread] = useState(0);
 
   useEffect(() => {
     api<{
@@ -63,6 +64,9 @@ export function AppShell({
         setTourCompleted(session.tourCompleted);
         setSimulation(session.simulation);
         setReady(true);
+        api<Array<{ read?: boolean }>>("/api/alerts")
+          .then((rows) => setUnread(rows.filter((row) => row.read === false).length))
+          .catch(() => setUnread(0));
       })
       .catch((reason: Error) => {
         if (reason instanceof ApiError && reason.status === 401) window.location.replace("/");
@@ -144,6 +148,19 @@ export function AppShell({
                 Simulation
               </span>
             ) : null}
+            <Link
+              href="/alerts"
+              data-testid="notification-bell"
+              aria-label={unread > 0 ? `${unread} unread alerts` : "Alerts"}
+              className="relative flex size-8 items-center justify-center rounded-full text-muted-foreground hover:bg-tint hover:text-foreground"
+            >
+              <Bell className="size-5" aria-hidden="true" />
+              {unread > 0 ? (
+                <span data-testid="notification-count" className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-white">
+                  {unread}
+                </span>
+              ) : null}
+            </Link>
             <ThemeToggle />
             <span className="flex size-8 items-center justify-center rounded-full bg-primary text-xs leading-4 font-semibold text-white">
               {initials || "·"}
@@ -182,7 +199,7 @@ export function AppShell({
           })}
         </nav>
         <motion.div
-          className="w-full px-4 pt-6 pb-52 md:px-8 md:pt-8 md:pb-16"
+          className="w-full min-w-0 overflow-x-hidden px-4 pt-6 pb-52 md:px-8 md:pt-8 md:pb-16"
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.28 }}

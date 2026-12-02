@@ -15,23 +15,33 @@ export function LoginForm() {
     const data = new FormData(event.currentTarget);
     setPending(true);
     setError(null);
-    const response = await fetch("/api/auth/sign-in/email", {
-      method: "POST",
-      credentials: "include",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        email: data.get("email"),
-        password: data.get("password"),
-      }),
-    });
-    setPending(false);
-    if (!response.ok) {
-      const body = (await response.json().catch(() => ({}))) as { message?: string };
-      setError(body.message ?? "Email or password is wrong.");
-      return;
+    try {
+      const response = await fetch("/api/auth/sign-in/email", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email: data.get("email"),
+          password: data.get("password"),
+        }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { message?: string };
+        setError(body.message ?? "Email or password is wrong.");
+        return;
+      }
+      const session = await fetch("/api/session", { credentials: "include" });
+      if (!session.ok) {
+        setError("Sign-in did not complete. Try again.");
+        return;
+      }
+      router.push("/integrations");
+      router.refresh();
+    } catch {
+      setError("Sign-in could not reach Nest. Try again.");
+    } finally {
+      setPending(false);
     }
-    router.push("/integrations");
-    router.refresh();
   }
 
   return (
@@ -45,13 +55,13 @@ export function LoginForm() {
         <Input type="password" name="password" autoComplete="current-password" minLength={8} required />
       </label>
       {error ? (
-        <p className="text-sm leading-5 text-error-text" role="alert">
+        <p className="text-sm leading-5 text-error-text" role="alert" data-testid="sign-in-error">
           {error}
         </p>
       ) : null}
       <div className="mt-2 flex flex-col">
-        <Button type="submit" disabled={pending} data-testid="sign-in">
-          Sign in
+        <Button type="submit" disabled={pending} aria-busy={pending} data-testid="sign-in">
+          {pending ? "Signing in" : "Sign in"}
         </Button>
       </div>
     </form>

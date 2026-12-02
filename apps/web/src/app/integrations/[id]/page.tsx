@@ -4,15 +4,17 @@ import { IntegrationDetail } from "@/components/integration-detail";
 
 export default function IntegrationPage({ params }: { params: Promise<{ id: string }> }) {
   return (
-    <AppShell title="Integration" active="/integrations">
-      <Suspense fallback={<p className="text-sm text-muted-foreground">Loading</p>}>
-        <Resolved id={params} />
-      </Suspense>
-    </AppShell>
+    <Suspense fallback={<p className="px-4 py-8 text-sm text-muted-foreground">Loading the integration.</p>}>
+      <Resolved id={params} />
+    </Suspense>
   );
 }
 
 async function Resolved({ id }: { id: Promise<{ id: string }> }) {
   const { id: integrationId } = await id;
-  return <IntegrationDetail id={integrationId} />;
+  return (
+    <AppShell title="Integration" active="/integrations">
+      <IntegrationDetail id={integrationId} />
+    </AppShell>
+  );
 }

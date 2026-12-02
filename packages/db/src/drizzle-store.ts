@@ -195,6 +195,18 @@ export function createDrizzleStore(db: Db): Store {
     async addAlert(alert) {
       await db.insert(alerts).values(alert);
     },
+    async markAlertRead(userId, id) {
+      const rows = as<Alert>(await db.select().from(alerts));
+      const owned = rows.find((alert) => alert.id === id && alert.userId === userId);
+      if (!owned) return;
+      await db.update(alerts).set({ read: true }).where(eq(alerts.id, id));
+    },
+    async markAlertsRead(userId) {
+      const rows = as<Alert>(await db.select().from(alerts));
+      for (const alert of rows) {
+        if (alert.userId === userId) await db.update(alerts).set({ read: true }).where(eq(alerts.id, alert.id));
+      }
+    },
     async addApproval(approval) {
       await db.insert(approvals).values(approval);
     },

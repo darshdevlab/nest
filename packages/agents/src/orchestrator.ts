@@ -61,6 +61,7 @@ function emptyRun(userId: string, integrationId: string, scenario: Scenario, mod
     error: null,
     simulated: !usingOpenRouter(),
     steps: [],
+    product: null,
   };
 }
 
@@ -102,6 +103,9 @@ async function bill(store: Store, run: Run, costUsd: number, tokensIn: number, t
       userId: run.userId,
       integrationId: run.integrationId,
       level: "warning",
+      kind: "spend",
+      read: false,
+      createdAt: new Date().toISOString(),
       message: `Run ${run.id} is past 80% of the $5 cap ($${run.costUsd.toFixed(2)}).`,
     });
   }
@@ -455,6 +459,9 @@ export async function rollback(store: Store, userId: string, integrationId: stri
     userId,
     integrationId,
     level: "warning",
+    kind: "rollback",
+    read: false,
+    createdAt: new Date().toISOString(),
     message: `${actor} rolled the active pointer back to ${previous.tag}.`,
   });
   await store.appendAudit({
