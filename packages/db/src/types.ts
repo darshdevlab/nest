@@ -123,6 +123,11 @@ export interface SecretHint {
   hint: string;
 }
 
+export interface Membership {
+  organization: string;
+  role: string;
+}
+
 export interface Store {
   listIntegrations(userId: string): Promise<Integration[]>;
   getIntegration(userId: string, id: string): Promise<Integration | null>;
@@ -155,4 +160,5 @@ export interface Store {
   saveSecret(userId: string, host: string, ciphertext: string, hint: string): Promise<void>;
   readSecret(userId: string, host: string): Promise<string | null>;
   deleteSecret(userId: string, host: string): Promise<void>;
+  membership(userId: string): Promise<Membership | null>;
 }

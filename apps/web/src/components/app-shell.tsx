@@ -36,13 +36,23 @@ export function AppShell({
   const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [organization, setOrganization] = useState<string | null>(null);
+  const [role, setRole] = useState<string | null>(null);
   const [llm, setLlm] = useState<"mock" | "openrouter" | null>(null);
 
   useEffect(() => {
-    api<{ name: string; email: string; llm: "mock" | "openrouter" }>("/api/session")
+    api<{
+      name: string;
+      email: string;
+      organization: string | null;
+      role: string | null;
+      llm: "mock" | "openrouter";
+    }>("/api/session")
       .then((session) => {
         setName(session.name);
         setEmail(session.email);
+        setOrganization(session.organization);
+        setRole(session.role);
         setLlm(session.llm);
       })
       .catch((reason: Error) => {
@@ -92,6 +102,11 @@ export function AppShell({
         </nav>
         <div className="mt-auto border-t border-border px-6 py-4">
           <p className="truncate text-sm leading-5 font-medium text-foreground">{name || "Signed in"}</p>
+          {organization ? (
+            <p className="truncate text-xs leading-4 text-muted-foreground" data-testid="workspace">
+              {organization} · {role}
+            </p>
+          ) : null}
           <p className="truncate text-xs leading-4 text-muted-foreground">{email}</p>
         </div>
       </aside>

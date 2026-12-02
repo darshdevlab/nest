@@ -42,7 +42,7 @@ async function create(): Promise<Auth> {
     secret,
     baseURL,
     basePath: "/api/auth",
-    emailAndPassword: { enabled: true, minPasswordLength: 8 },
+    emailAndPassword: { enabled: true, disableSignUp: true, minPasswordLength: 8 },
     trustedOrigins: [
       baseURL,
       "http://127.0.0.1:3210",

@@ -52,6 +52,16 @@ CREATE TABLE IF NOT EXISTS "verification" (
   updated_at timestamptz
 );
 
+CREATE TABLE IF NOT EXISTS ctl.organizations (
+  id text PRIMARY KEY,
+  name text NOT NULL,
+  domain text NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS ctl.memberships (
+  user_id text PRIMARY KEY,
+  organization_id text NOT NULL REFERENCES ctl.organizations(id),
+  role text NOT NULL
+);
 CREATE TABLE IF NOT EXISTS ctl.system_flags (
   id text PRIMARY KEY,
   halt boolean NOT NULL DEFAULT false,

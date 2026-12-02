@@ -89,9 +89,16 @@ export function createApp(hooks?: AppHooks) {
     return next();
   });
 
-  app.get("/session", (c) =>
-    c.json({ email: c.get("email"), name: c.get("name"), llm: usingOpenRouter() ? "openrouter" : "mock" }),
-  );
+  app.get("/session", async (c) => {
+    const membership = await c.get("store").membership(c.get("userId"));
+    return c.json({
+      email: c.get("email"),
+      name: c.get("name"),
+      organization: membership?.organization ?? null,
+      role: membership?.role ?? null,
+      llm: usingOpenRouter() ? "openrouter" : "mock",
+    });
+  });
 
   app.get("/integrations", async (c) => {
     return c.json(await c.get("store").listIntegrations(c.get("userId")));

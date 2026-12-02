@@ -1,23 +1,31 @@
 import { expect, test } from "@playwright/test";
 
-const password = "correct-horse";
+const email = process.env.SEED_ADMIN_EMAIL ?? "";
+const password = process.env.SEED_ADMIN_PASSWORD ?? "";
 
-test("a new account sees empty screens, then a real docs run stops for a token", async ({ page }) => {
+test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   test.setTimeout(120_000);
-  const email = `nest-${Date.now()}@example.com`;
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Sign in to Nest" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Create one" })).toHaveCount(0);
   await expect(page.getByLabel("Work email")).toHaveValue("");
   await page.screenshot({ path: "/opt/cursor/artifacts/login-1440.png" });
+  const missing = await page.request.get("/sign-up");
+  expect(missing.status()).toBe(404);
+  const blocked = await page.request.post("/api/auth/sign-up/email", {
+    data: { email: "other@example.com", password: "correct-horse", name: "Other" },
+  });
+  expect(blocked.status()).toBe(400);
 
-  await page.getByRole("link", { name: "Create one" }).click();
-  const signup = page.locator("form").filter({ has: page.getByTestId("sign-up") });
-  await signup.getByLabel("Name").fill("Ada Tester");
-  await signup.getByLabel("Work email").fill(email);
-  await signup.getByLabel("Password").fill(password);
-  await signup.getByTestId("sign-up").click();
+  const signin = page.locator("form").filter({ has: page.getByTestId("sign-in") });
+  await signin.getByLabel("Work email").fill(email);
+  await signin.getByLabel("Password").fill(password);
+  await signin.getByTestId("sign-in").click();
   await page.waitForURL("**/integrations");
+  await expect(page.getByText("Darsh Dave")).toBeVisible();
+  await expect(page.getByTestId("workspace")).toHaveText("CloudEagle · admin");
+  await page.screenshot({ path: "/opt/cursor/artifacts/dashboard-1440.png" });
   await expect(page.getByTestId("ai-mode")).toHaveText("AI: simulated until key added");
   await expect(page.getByText("No integrations yet")).toBeVisible();
   await page.screenshot({ path: "/opt/cursor/artifacts/integrations-1440.png" });
@@ -51,29 +59,27 @@ test("a new account sees empty screens, then a real docs run stops for a token",
 });
 
 test("sign-in, kill switch, and layouts from 375 to 3840", async ({ page }) => {
-  const email = `layout-${Date.now()}@example.com`;
-  await page.goto("/sign-up");
-  const signup = page.locator("form").filter({ has: page.getByTestId("sign-up") });
-  await signup.getByLabel("Name").fill("Layout Tester");
-  await signup.getByLabel("Work email").fill(email);
-  await signup.getByLabel("Password").fill(password);
-  await signup.getByTestId("sign-up").click();
-  await page.waitForURL("**/integrations");
-  await page.getByRole("link", { name: "Audit & spend" }).first().click();
-  await page.getByTestId("kill-switch").click();
-  await expect(page.getByTestId("kill-switch")).toHaveText("Kill switch on");
-  await expect(page.getByTestId("cost-meter")).toContainText("$0.0000");
-  await page.screenshot({ path: "/opt/cursor/artifacts/kill-switch.png" });
-
-  await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/");
-  await page.screenshot({ path: "/opt/cursor/artifacts/login-375.png" });
   const signin = page.locator("form").filter({ has: page.getByTestId("sign-in") });
   await signin.getByLabel("Work email").fill(email);
   await signin.getByLabel("Password").fill(password);
   await signin.getByTestId("sign-in").click();
   await page.waitForURL("**/integrations");
-  await expect(page.getByText("No integrations yet")).toBeVisible();
+  await page.getByRole("link", { name: "Audit & spend" }).first().click();
+  await page.getByTestId("kill-switch").click();
+  await expect(page.getByTestId("kill-switch")).toHaveText("Kill switch on");
+  await expect(page.getByTestId("cost-meter")).toContainText("of $5.00");
+  await page.screenshot({ path: "/opt/cursor/artifacts/kill-switch.png" });
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/");
+  await page.screenshot({ path: "/opt/cursor/artifacts/login-375.png" });
+  const again = page.locator("form").filter({ has: page.getByTestId("sign-in") });
+  await again.getByLabel("Work email").fill(email);
+  await again.getByLabel("Password").fill(password);
+  await again.getByTestId("sign-in").click();
+  await page.waitForURL("**/integrations");
+  await expect(page.getByRole("heading", { name: "Integrations" })).toBeVisible();
   await page.screenshot({ path: "/opt/cursor/artifacts/integrations-375.png" });
 
   await page.setViewportSize({ width: 3840, height: 2160 });

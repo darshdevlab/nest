@@ -170,6 +170,9 @@ export function createMemoryStore(seed: Memory = empty()): Store {
     async deleteSecret(userId, host) {
       db.secrets.delete(secretKey(userId, host));
     },
+    async membership() {
+      return null;
+    },
   };
 }
 

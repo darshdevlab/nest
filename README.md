@@ -2,7 +2,7 @@
 
 Nest reads an API docs URL, drafts a read-only connector, and runs it in a Vercel Sandbox. Automatic checks promote a passing run. A person is asked when a gate fails, the spec is not read-only, spend crosses $1, or the account turns review on.
 
-Sign-up and sign-in use Better Auth. Accounts, runs, audit events, and encrypted customer tokens live in Neon. There is no seeded account and no sample integration.
+Sign-in uses Better Auth. Public sign-up is disabled. When `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, and `SEED_ADMIN_NAME` are set, the server creates that employee in the CloudEagle workspace as an admin. The password stays in the environment, not in the client. There is no sample integration.
 
 The model call is the only simulated piece. Until `OPENROUTER_API_KEY` is set, the product says **AI: simulated until key added**. Setting that variable switches the same agents to OpenRouter. No code change.
 

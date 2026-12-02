@@ -21,7 +21,7 @@ export default function LoginPage() {
           <div>
             <p className="text-xl font-semibold">Nest</p>
             <p className="flex items-center gap-2 text-sm text-white/80">
-              by <CloudEagleWordmark height={16} />
+              by <CloudEagleWordmark height={16} tone="on-dark" />
             </p>
           </div>
         </div>

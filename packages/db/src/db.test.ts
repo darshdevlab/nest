@@ -47,6 +47,7 @@ describe("memory store", () => {
     await store.setReviewPolicy(userId, "always");
     expect(await store.reviewPolicy(userId)).toBe("always");
     expect(await store.reviewPolicy("someone-else")).toBe("auto");
+    expect(await store.membership(userId)).toBeNull();
   });
 });
 

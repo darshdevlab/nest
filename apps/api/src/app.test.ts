@@ -2,18 +2,21 @@ import { encryptToken } from "@nest/gateway";
 import { beforeEach, describe, expect, it } from "vitest";
 import { app } from "./app";
 import { resetAuth } from "./auth";
-import { resetBackend } from "./store";
+import { provisionCredential } from "./seed";
+import { getBackend, resetBackend } from "./store";
 
 beforeEach(() => {
   resetBackend();
   resetAuth();
 });
 
-async function signUp(email: string): Promise<string> {
-  const response = await app.request("/api/auth/sign-up/email", {
+async function signIn(email: string): Promise<string> {
+  const { db } = await getBackend();
+  await provisionCredential(db, { email, password: "correct-horse", name: "Ada Tester" });
+  const response = await app.request("/api/auth/sign-in/email", {
     method: "POST",
     headers: { "content-type": "application/json", origin: "http://127.0.0.1:3210" },
-    body: JSON.stringify({ email, password: "correct-horse", name: "Ada Tester" }),
+    body: JSON.stringify({ email, password: "correct-horse" }),
   });
   expect(response.status).toBe(200);
   const setCookie = response.headers.getSetCookie?.() ?? [];
@@ -21,10 +24,51 @@ async function signUp(email: string): Promise<string> {
 }
 
 describe("api", () => {
+  it("refuses public sign-up", async () => {
+    const response = await app.request("/api/auth/sign-up/email", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://127.0.0.1:3210" },
+      body: JSON.stringify({ email: "new@example.com", password: "correct-horse", name: "New" }),
+    });
+    expect(response.status).toBe(400);
+  });
+
+  it("signs in the seeded CloudEagle admin", async () => {
+    process.env.SEED_ADMIN_EMAIL = "darsh.dave@cloudeagle.ai";
+    process.env.SEED_ADMIN_PASSWORD = "darsh2210";
+    process.env.SEED_ADMIN_NAME = "Darsh Dave";
+    process.env.SEED_ADMIN_ORG = "CloudEagle";
+    resetBackend();
+    resetAuth();
+    try {
+      const health = await app.request("/api/health");
+      expect(health.status).toBe(200);
+      const response = await app.request("/api/auth/sign-in/email", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "http://127.0.0.1:3210" },
+        body: JSON.stringify({ email: "darsh.dave@cloudeagle.ai", password: "darsh2210" }),
+      });
+      expect(response.status).toBe(200);
+      const cookie = (response.headers.getSetCookie?.() ?? []).map((item) => item.split(";")[0]).join("; ");
+      const session = await app.request("/api/session", { headers: { cookie } });
+      expect(await session.json()).toMatchObject({
+        email: "darsh.dave@cloudeagle.ai",
+        name: "Darsh Dave",
+        organization: "CloudEagle",
+        role: "admin",
+      });
+    } finally {
+      delete process.env.SEED_ADMIN_EMAIL;
+      delete process.env.SEED_ADMIN_PASSWORD;
+      delete process.env.SEED_ADMIN_NAME;
+      delete process.env.SEED_ADMIN_ORG;
+    }
+  });
+
   it("requires a session and starts with an empty account", async () => {
     const anon = await app.request("/api/integrations");
     expect(anon.status).toBe(401);
-    const cookie = await signUp(`ada-${Date.now()}@example.com`);
+    const cookie = await signIn(`ada-${Date.now()}@example.com`);
     const list = await app.request("/api/integrations", { headers: { cookie } });
     expect(list.status).toBe(200);
     expect(await list.json()).toEqual([]);
@@ -34,7 +78,7 @@ describe("api", () => {
 
   it("rejects a wrong password", async () => {
     const email = `ada-${Date.now()}@example.com`;
-    await signUp(email);
+    await signIn(email);
     const response = await app.request("/api/auth/sign-in/email", {
       method: "POST",
       headers: { "content-type": "application/json", origin: "http://127.0.0.1:3210" },
@@ -44,8 +88,8 @@ describe("api", () => {
   });
 
   it("keeps one account from reading another", async () => {
-    const first = await signUp(`one-${Date.now()}@example.com`);
-    const second = await signUp(`two-${Date.now()}@example.com`);
+    const first = await signIn(`one-${Date.now()}@example.com`);
+    const second = await signIn(`two-${Date.now()}@example.com`);
     const created = await app.request("/api/integrations", {
       method: "POST",
       headers: { "content-type": "application/json", cookie: first },
@@ -64,7 +108,7 @@ describe("api", () => {
   });
 
   it("stores a customer token as ciphertext and never returns it", async () => {
-    const cookie = await signUp(`token-${Date.now()}@example.com`);
+    const cookie = await signIn(`token-${Date.now()}@example.com`);
     const saved = await app.request("/api/secrets", {
       method: "POST",
       headers: { "content-type": "application/json", cookie },
@@ -78,7 +122,7 @@ describe("api", () => {
   });
 
   it("refuses a private docs host and a missing encryption key is not required to sign up", async () => {
-    const cookie = await signUp(`edge-${Date.now()}@example.com`);
+    const cookie = await signIn(`edge-${Date.now()}@example.com`);
     const blocked = await app.request("/api/integrations", {
       method: "POST",
       headers: { "content-type": "application/json", cookie },
@@ -94,7 +138,7 @@ describe("api", () => {
   });
 
   it("toggles the kill switch for the signed-in account", async () => {
-    const cookie = await signUp(`halt-${Date.now()}@example.com`);
+    const cookie = await signIn(`halt-${Date.now()}@example.com`);
     const on = await app.request("/api/system/halt", {
       method: "POST",
       headers: { "content-type": "application/json", cookie },
@@ -104,7 +148,7 @@ describe("api", () => {
   });
 
   it("keeps review automatic until the account turns it on", async () => {
-    const cookie = await signUp(`review-${Date.now()}@example.com`);
+    const cookie = await signIn(`review-${Date.now()}@example.com`);
     const initial = await app.request("/api/system/halt", { headers: { cookie } });
     expect(await initial.json()).toMatchObject({ halt: false, review: "auto" });
     const always = await app.request("/api/system/review", {
@@ -116,7 +160,7 @@ describe("api", () => {
   });
 
   it("reports a zero cost meter", async () => {
-    const cookie = await signUp(`cost-${Date.now()}@example.com`);
+    const cookie = await signIn(`cost-${Date.now()}@example.com`);
     const cost = await app.request("/api/cost", { headers: { cookie } });
     expect(await cost.json()).toEqual({ spentUsd: 0, capUsd: 5, simulated: true });
   });

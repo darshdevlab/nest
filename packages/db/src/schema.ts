@@ -50,6 +50,18 @@ export const authVerification = pgTable("verification", {
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }),
 });
 
+export const organizations = ctl.table("organizations", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  domain: text("domain").notNull().unique(),
+});
+
+export const memberships = ctl.table("memberships", {
+  userId: text("user_id").primaryKey(),
+  organizationId: text("organization_id").notNull(),
+  role: text("role").notNull(),
+});
+
 export const systemFlags = ctl.table("system_flags", {
   id: text("id").primaryKey(),
   halt: boolean("halt").notNull().default(false),

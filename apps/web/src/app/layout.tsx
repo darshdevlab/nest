@@ -9,10 +9,16 @@ const poppins = Poppins({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.BETTER_AUTH_URL || "http://127.0.0.1:3210"),
   title: "Nest by CloudEagle",
   description:
     "AI-generated integration builder. Keys stay in the Tool Gateway. Nothing is pushed to GitHub.",
   icons: { icon: "/nest-app-icon.jpg" },
+  openGraph: {
+    title: "Nest by cloudeagle.ai",
+    description: "Connect an API without handing the model the keys.",
+    siteName: "Nest by cloudeagle.ai",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

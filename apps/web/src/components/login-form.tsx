@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
@@ -18,6 +17,7 @@ export function LoginForm() {
     setError(null);
     const response = await fetch("/api/auth/sign-in/email", {
       method: "POST",
+      credentials: "include",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         email: data.get("email"),
@@ -26,10 +26,12 @@ export function LoginForm() {
     });
     setPending(false);
     if (!response.ok) {
-      setError("Email or password is wrong.");
+      const body = (await response.json().catch(() => ({}))) as { message?: string };
+      setError(body.message ?? "Email or password is wrong.");
       return;
     }
     router.push("/integrations");
+    router.refresh();
   }
 
   return (
@@ -59,12 +61,6 @@ export function LoginForm() {
           Continue with SSO
         </Button>
       </div>
-      <p className="text-sm text-muted-foreground">
-        No account yet?{" "}
-        <Link href="/sign-up" className="font-semibold text-primary">
-          Create one
-        </Link>
-      </p>
     </form>
   );
 }

@@ -9,11 +9,13 @@ import {
   connectorVersions,
   dataRecords,
   integrations,
+  memberships,
+  organizations,
   runs,
   stagingRecords,
   systemFlags,
 } from "./schema";
-import type { Alert, Approval, AuditEvent, DataRecord, Integration, Run, SecretHint, Store, Version } from "./types";
+import type { Alert, Approval, AuditEvent, DataRecord, Integration, Membership, Run, SecretHint, Store, Version } from "./types";
 
 type Db = {
   select: () => {
@@ -217,6 +219,15 @@ export function createDrizzleStore(db: Db): Store {
       const rows = as<{ id: string; userId: string; host: string }>(await db.select().from(apiTokens));
       const prior = rows.find((row) => row.userId === userId && row.host === host);
       if (prior) await db.delete(apiTokens).where(eq(apiTokens.id, prior.id));
+    },
+    async membership(userId) {
+      const rows = as<{ userId: string; organizationId: string; role: string }>(await db.select().from(memberships));
+      const row = rows.find((item) => item.userId === userId);
+      if (!row) return null;
+      const orgs = as<{ id: string; name: string }>(await db.select().from(organizations));
+      const org = orgs.find((item) => item.id === row.organizationId);
+      if (!org) return null;
+      return { organization: org.name, role: row.role } satisfies Membership;
     },
   };
 }
