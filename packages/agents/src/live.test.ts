@@ -52,3 +52,13 @@ describe("live agents", () => {
     expect(() => parseFiles("nothing")).toThrow();
   });
 });
+
+describe("authHeaderName", () => {
+  it("keeps only a valid header name for the sandbox injection rule", async () => {
+    const { authHeaderName } = await import("./live");
+    expect(authHeaderName("Authorization: Bearer <TOKEN>")).toBe("authorization");
+    expect(authHeaderName("X-Api-Key")).toBe("x-api-key");
+    expect(authHeaderName("")).toBe("authorization");
+    expect(authHeaderName("!!!")).toBe("authorization");
+  });
+});

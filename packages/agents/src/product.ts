@@ -1380,7 +1380,7 @@ async function liveVerify(store: Store, run: Run, ciphertext: string, deadline: 
   });
   const liveError = report.error ?? report.checks.filter((check) => !check.pass).map((check) => check.detail).join(", ");
   // A 401 means the token is wrong. Anything else that the real API returned is a code problem the Developer can fix.
-  const codeProblem = !report.ok && !/HTTP 401|did not start|Token leaked|Sandbox failed/i.test(liveError) && state.loops < 5 && !overCap(run);
+  const codeProblem = !report.ok && !/HTTP 401|did not start|Token leaked|Sandbox failed|Status code \d+ is not ok|injection rule|network policy/i.test(liveError) && state.loops < 5 && !overCap(run);
   if (codeProblem) {
     state.liveFailure = `${liveError}. Recent requests: ${report.logs.slice(-8).join(" | ")}`.slice(0, 1200);
     state.contract = { ...(state.contract ?? report), ok: false };

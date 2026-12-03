@@ -558,6 +558,12 @@ const SANDBOX_TSCONFIG = JSON.stringify({
   include: ["gen/*.ts"],
 });
 
+/** The bare header name from whatever the Doc Reader wrote, e.g. "Authorization: Bearer <TOKEN>" gives "authorization". */
+export function authHeaderName(raw: string | undefined): string {
+  const name = String(raw ?? "").split(":")[0].trim().split(/\s+/)[0].toLowerCase();
+  return /^[a-z0-9][a-z0-9-]*$/.test(name) ? name : "authorization";
+}
+
 export async function runInSandbox(input: {
   files: LiveFile[];
   spec: LiveSpec;
@@ -568,7 +574,7 @@ export async function runInSandbox(input: {
   if (process.env.VERCEL !== "1" && !process.env.VERCEL_OIDC_TOKEN && !process.env.VERCEL_TOKEN) {
     return { ...empty, error: "Vercel Sandbox credentials are not available here." };
   }
-  const header = (input.spec.auth.header || "authorization").toLowerCase();
+  const header = authHeaderName(input.spec.auth.header);
   const value = input.spec.auth.scheme === "bearer" || header === "authorization" ? `Bearer ${input.token ?? ""}` : input.token ?? "";
   const networkPolicy =
     input.mode === "contract"
@@ -664,7 +670,7 @@ export function normaliseSpec(raw: Partial<LiveSpec>, fallbackService: string): 
     host,
     auth: {
       scheme: String(raw.auth?.scheme ?? "bearer"),
-      header: String(raw.auth?.header ?? "Authorization"),
+      header: authHeaderName(String(raw.auth?.header ?? "Authorization")),
       howToGet: String(raw.auth?.howToGet ?? ""),
     },
     endpoints,
