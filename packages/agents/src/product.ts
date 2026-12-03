@@ -948,7 +948,8 @@ export async function decideProduct(store: Store, run: Run, action: ProductActio
     return run;
   }
   if (action === "ready") {
-    if (run.product.gate !== "brief" && run.product.gate !== "credential") {
+    const stalledLive = !run.simulated && ["SPEC", "DESIGN", "BUILD", "TEST", "NEEDS_HUMAN"].includes(run.state) && run.product.gate !== "done";
+    if (run.product.gate !== "brief" && run.product.gate !== "credential" && !stalledLive) {
       throw new GatewayError("The brief is not waiting.", "gate");
     }
     if (!run.simulated) return liveReady(store, run);
