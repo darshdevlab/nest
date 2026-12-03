@@ -347,7 +347,7 @@ export function createApp(hooks?: AppHooks) {
         ? chats
         : chats.flatMap((message) => {
             if (message.kind === "uat" || message.kind === "pr" || /ava\.patel|Sandbox UAT|success rate 98%|p95 140/.test(message.body)) return [];
-            if (message.role === "agent" && /version \d+ is live|merge approved|in production|promoted|approve production/i.test(message.body)) return [];
+            if (message.role === "agent" && /version \d+ is live|merge approved|in production|promoted|approve production|approve the merge|checks passed/i.test(message.body)) return [];
             if (/GITHUB_TOKEN|nest-integrations-demo/.test(message.body)) {
               return [{ ...message, body: "Waiting for GitHub access to open the pull request. Ask your admin to connect GitHub in Settings." }];
             }
