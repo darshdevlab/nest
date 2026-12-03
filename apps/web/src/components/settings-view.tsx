@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/toast";
 import { api } from "@/lib/api";
+import { useProfile } from "@/components/profile-context";
 import { rememberedProfile } from "@/lib/session-profile";
 
 const AGENT_LABELS: Record<string, string> = {
@@ -21,9 +22,10 @@ const AGENT_LABELS: Record<string, string> = {
 
 export function SettingsView() {
   const toast = useToast();
+  const profile = useProfile();
   const known = rememberedProfile();
-  const [name, setName] = useState(known?.name ?? "");
-  const [email, setEmail] = useState(known?.email ?? "");
+  const [name, setName] = useState(profile.name || known?.name || "");
+  const [email, setEmail] = useState(profile.email || known?.email || "");
   const [review, setReview] = useState<"auto" | "always">("always");
   const [hint, setHint] = useState<string | null>(null);
   const [runCap, setRunCap] = useState("2.50");
@@ -125,8 +127,8 @@ export function SettingsView() {
     <div className="grid w-full gap-4 xl:grid-cols-2" data-tour="tour-settings">
       <Card className="gap-3 rounded-2xl border border-border p-5 ring-0">
         <h2 className="text-base font-semibold">Profile</h2>
-        <p className="text-sm">{name || "Loading your profile"}</p>
-        {email ? <p className="text-sm text-muted-foreground">{email}</p> : null}
+        <p className="text-sm">{profile.name || name || "Loading your profile"}</p>
+        {profile.email || email ? <p className="text-sm text-muted-foreground">{profile.email || email}</p> : null}
       </Card>
       <Card className="gap-3 rounded-2xl border border-border p-5 ring-0">
         <h2 className="text-base font-semibold">Change password</h2>

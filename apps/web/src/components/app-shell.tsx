@@ -10,6 +10,7 @@ import { cn } from "cn";
 import { NestMark } from "@/components/nest-mark";
 import { ProductTour } from "@/components/product-tour";
 import { ProfileMenu } from "@/components/profile-menu";
+import { ProfileProvider } from "@/components/profile-context";
 import { SimulationProvider } from "@/components/simulation-context";
 import { ToastProvider } from "@/components/toast";
 import { IntegrateNewButton } from "@/components/integrate-new-button";
@@ -115,6 +116,7 @@ export function AppShell({
 
   return (
     <SimulationProvider value={{ ready, simulation, revision, switching, llm, setSimulation: updateSimulation }}>
+    <ProfileProvider name={name} email={email}>
     <ToastProvider>
     <div data-mode={simulation ? "test" : "live"} className="flex h-dvh overflow-hidden border-t-[3px] border-primary">
       {drawer ? (
@@ -218,6 +220,7 @@ export function AppShell({
       <ProductTour ready={ready} completed={tourCompleted} />
     </div>
     </ToastProvider>
+    </ProfileProvider>
     </SimulationProvider>
   );
 }
