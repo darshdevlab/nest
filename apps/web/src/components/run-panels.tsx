@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { AgentPortrait } from "@/components/agent-portrait";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { formatSync } from "@/lib/format";
 
 export interface FlowFile {
   name: string;
@@ -331,7 +332,7 @@ export function RunPanels({
         <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0" data-testid="monitoring">
           <h3 className="text-base font-semibold">Monitoring</h3>
           <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-3">
-            <div><dt className="text-muted-foreground">Last sync</dt><dd>{product.monitor.lastSync ? product.monitor.lastSync.slice(0, 16).replace("T", " ") : "Not synced"}</dd></div>
+            <div><dt className="text-muted-foreground">Last sync</dt><dd>{formatSync(product.monitor.lastSync)}</dd></div>
             <div><dt className="text-muted-foreground">Success rate</dt><dd>{Math.round(product.monitor.successRate * 100)}%</dd></div>
             <div><dt className="text-muted-foreground">Latency p95</dt><dd>{product.monitor.latencyP95} ms</dd></div>
             <div><dt className="text-muted-foreground">Records synced</dt><dd>{product.monitor.recordsSynced}</dd></div>

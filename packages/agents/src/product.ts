@@ -2,19 +2,19 @@ import { randomUUID } from "node:crypto";
 import type { Alert, ProductRow, Run, RunProduct, Store } from "@nest/db";
 import { GatewayError } from "@nest/gateway";
 import { credentialCardBody, credentialFieldsFromDocs, type CredentialField } from "./credentials";
-import { demoAlertBody, demoCommits, demoPrCardBody, demoPullRequest } from "./sample-pr";
+import { integrationAlert, integrationPrCard, integrationPullRequest } from "./sample-pr";
 import { ROSTER } from "./roster";
 import { simulationPlan } from "./simulate";
 
 export type ProductAction = "ready" | "approve-plan" | "request-changes" | "approve-merge" | "approve-promote" | "reject" | "resume-budget" | "reduce-budget";
 
 const ROWS: ProductRow[] = [
-  { id: "row-ava", user: "ava.patel@calendly.example", licence: "Admin seat", role: "Owner", lastActive: "2026-12-01T18:04:00.000Z", logins: 42, events: 18 },
-  { id: "row-leo", user: "leo.nguyen@calendly.example", licence: "User seat", role: "User", lastActive: "2026-11-28T09:12:00.000Z", logins: 17, events: 6 },
-  { id: "row-mina", user: "mina.okafor@calendly.example", licence: "User seat", role: "User", lastActive: "2026-12-02T07:41:00.000Z", logins: 9, events: 4 },
-  { id: "row-sam", user: "sam.reyes@calendly.example", licence: "Admin seat", role: "Admin", lastActive: "2026-11-30T15:22:00.000Z", logins: 28, events: 11 },
-  { id: "row-priya", user: "priya.shah@calendly.example", licence: "User seat", role: "User", lastActive: "2026-12-01T11:05:00.000Z", logins: 5, events: 2 },
-  { id: "row-noah", user: "noah.berg@calendly.example", licence: "User seat", role: "User", lastActive: "2026-11-19T20:18:00.000Z", logins: 3, events: 1 },
+  { id: "row-ava", user: "ava.patel@cloudeagle.ai", licence: "Admin seat", role: "Owner", lastActive: "2026-12-01T18:04:00.000Z", logins: 42, events: 18 },
+  { id: "row-leo", user: "leo.nguyen@cloudeagle.ai", licence: "User seat", role: "User", lastActive: "2026-11-28T09:12:00.000Z", logins: 17, events: 6 },
+  { id: "row-mina", user: "mina.okafor@cloudeagle.ai", licence: "User seat", role: "User", lastActive: "2026-12-02T07:41:00.000Z", logins: 9, events: 4 },
+  { id: "row-sam", user: "sam.reyes@cloudeagle.ai", licence: "Admin seat", role: "Admin", lastActive: "2026-11-30T15:22:00.000Z", logins: 28, events: 11 },
+  { id: "row-priya", user: "priya.shah@cloudeagle.ai", licence: "User seat", role: "User", lastActive: "2026-12-01T11:05:00.000Z", logins: 5, events: 2 },
+  { id: "row-noah", user: "noah.berg@cloudeagle.ai", licence: "User seat", role: "User", lastActive: "2026-11-19T20:18:00.000Z", logins: 3, events: 1 },
 ];
 
 const USAGE = `export function usage(user: { logins: number; events: number }) {
@@ -108,11 +108,11 @@ function samples(): RunProduct["samples"] {
   return [
     {
       name: "GET /users/me",
-      body: `{ "resource": { "email": "ava.patel@calendly.example", "role": "Owner", "updated_at": "2026-12-01T18:04:00.000Z" }, "authorization": "Bearer ••••" }`,
+      body: `{ "resource": { "email": "ava.patel@cloudeagle.ai", "role": "Owner", "updated_at": "2026-12-01T18:04:00.000Z" }, "authorization": "Bearer ••••" }`,
     },
     {
       name: "GET /organization_memberships",
-      body: `{ "collection": [{ "role": "User", "user": { "email": "leo.nguyen@calendly.example" } }], "pagination": { "next_page": "redacted" } }`,
+      body: `{ "collection": [{ "role": "User", "user": { "email": "leo.nguyen@cloudeagle.ai" } }], "pagination": { "next_page": "redacted" } }`,
     },
   ];
 }
@@ -217,6 +217,16 @@ function credentialAsk(label: string, fields: CredentialField[]): string {
 async function integrationLabel(store: Store, run: Run): Promise<string> {
   const row = await store.getIntegration(run.userId, run.integrationId);
   return row?.name?.trim() || row?.app || "this integration";
+}
+
+async function rememberPullRequest(store: Store, run: Run) {
+  const product = run.product;
+  if (!product?.pr) return;
+  const messages = await store.listMessages(run.userId, run.id);
+  const card = [...messages].reverse().find((message) => message.kind === "pr");
+  if (!card) return;
+  const body = JSON.stringify({ ...product.pr, gate: product.gate, commits: product.commits ?? [] });
+  if (card.body !== body) await store.updateMessageBody(run.userId, card.id, body);
 }
 
 async function notify(store: Store, userId: string, integrationId: string, level: Alert["level"], kind: string, message: string) {
@@ -351,8 +361,8 @@ export async function startProductRun(
     createdAt: new Date().toISOString(),
   };
   if (!live) {
-    product.pr = demoPullRequest("merged");
-    product.commits = demoCommits(new Date().toISOString());
+    product.pr = integrationPullRequest(name, "open");
+    product.commits = [];
   }
   await store.saveIntegration({
     id: integrationId,
@@ -385,8 +395,8 @@ export async function startProductRun(
     `I will default to user review for ${name} unless you say automatic. Reply in your own words, or press Ready to build when the defaults are fine: users and memberships, read scopes, every hour.`,
   );
   if (!live) {
-    await talk(store, run, "orchestrator", demoPrCardBody(), "pr");
-    await notify(store, run.userId, integrationId, "info", "pr", demoAlertBody());
+    await talk(store, run, "orchestrator", integrationPrCard(name), "pr");
+    await notify(store, run.userId, integrationId, "info", "pr", integrationAlert(name));
   }
   await store.saveRun(run);
   return run;
@@ -485,14 +495,19 @@ async function scriptedBuild(store: Store, run: Run, automatic: boolean): Promis
   run.steps.push(step("qa", "Diff is read-only. No secret in the patch. Quality gate passed.", "REVIEW"));
   await talk(store, run, "qa", "Diff is read-only. No secret in the patch. Quality gate passed.", "activity");
   await recordSpend(store, run, "devops");
-  product.pr = run.simulated ? demoPullRequest("merged") : pull("open");
-  product.commits = run.simulated ? demoCommits(new Date().toISOString()) : product.commits;
+  if (run.simulated) {
+    product.pr = integrationPullRequest(await integrationLabel(store, run), "open");
+    product.commits = [];
+  } else {
+    product.pr = pull("open");
+  }
   product.gate = "merge";
   run.state = "MERGE";
   run.g1 = "approve";
   run.steps.push(step("devops", "Checks passed.", "MERGE"));
   await talk(store, run, "devops", "Handing the checks to the Orchestrator.", "handoff");
-  if (!run.simulated) await talk(store, run, "orchestrator", JSON.stringify(product.pr), "pr");
+  if (run.simulated) await rememberPullRequest(store, run);
+  else await talk(store, run, "orchestrator", JSON.stringify(product.pr), "pr");
   await talk(store, run, "orchestrator", "Checks passed. Approve the merge when you are ready.");
   if (!run.simulated) await notify(store, run.userId, run.integrationId, "info", "pr", `Checks passed for ${await integrationLabel(store, run)}.`);
   if (automatic) return scriptedMerge(store, run, true);
@@ -503,14 +518,19 @@ async function scriptedBuild(store: Store, run: Run, automatic: boolean): Promis
 async function scriptedMerge(store: Store, run: Run, automatic: boolean): Promise<Run> {
   const product = run.product;
   if (!product) return run;
-  product.pr = run.simulated ? demoPullRequest("merged") : pull("merged");
-  if (run.simulated) product.commits = demoCommits(new Date().toISOString());
+  if (run.simulated) {
+    product.pr = integrationPullRequest(await integrationLabel(store, run), "merged");
+    product.commits = [];
+  } else {
+    product.pr = pull("merged");
+  }
   product.gate = "promote";
   run.state = "G2";
   run.product = product;
   run.steps.push(step("devops", "Merge approved on Nest. Production still needs approval.", "G2"));
   await talk(store, run, "devops", "Handing the merge approval to the Orchestrator.", "handoff");
-  if (!run.simulated) await talk(store, run, "orchestrator", JSON.stringify({ ...product.pr, commits: product.commits }), "pr");
+  if (run.simulated) await rememberPullRequest(store, run);
+  else await talk(store, run, "orchestrator", JSON.stringify({ ...product.pr, commits: product.commits }), "pr");
   await talk(store, run, "orchestrator", "Merge approved on Nest. Approve production to publish version 2 and start the hourly sync.");
   await notify(store, run.userId, run.integrationId, "info", "merged", `Merge approved on Nest for ${await integrationLabel(store, run)}.`);
   if (automatic) return scriptedPromote(store, run);
@@ -550,10 +570,15 @@ async function publish(store: Store, run: Run) {
   const now = new Date().toISOString();
   if (run.product) {
     run.product.gate = "done";
-    run.product.pr = run.simulated ? demoPullRequest("merged") : pull("merged");
-    if (run.simulated) run.product.commits = demoCommits(now);
+    if (run.simulated) {
+      run.product.pr = integrationPullRequest(await integrationLabel(store, run), "merged");
+      run.product.commits = [];
+    } else {
+      run.product.pr = pull("merged");
+    }
     run.product.rows = ROWS;
     run.product.monitor = liveMonitor(now);
+    if (run.simulated) await rememberPullRequest(store, run);
   }
   run.records = ROWS.map((row) => ({
     user: row.user,

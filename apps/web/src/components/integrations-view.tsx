@@ -11,6 +11,7 @@ import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useIntegrationList, type IntegrationListItem } from "@/components/use-integrations";
 import { api } from "@/lib/api";
+import { formatSync } from "@/lib/format";
 import { cn } from "cn";
 
 type IntegrationRow = IntegrationListItem;
@@ -18,7 +19,7 @@ type IntegrationRow = IntegrationListItem;
 const filters = ["All", "Live", "Building", "Waiting approval", "Needs token", "Failing", "Halted"] as const;
 
 export function IntegrationsView() {
-  const { simulation } = useSimulation();
+  const { simulation, switching } = useSimulation();
   const [tick, setTick] = useState(0);
   const [restoring, setRestoring] = useState(false);
   const { rows, error } = useIntegrationList(tick);
@@ -40,10 +41,10 @@ export function IntegrationsView() {
     <div className="flex w-full flex-col gap-6" data-tour="tour-integrations">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm leading-5 text-muted-foreground" data-testid="integration-count">
-          {rows ? `${rows.length} ${rows.length === 1 ? "integration" : "integrations"}` : "Loading integrations"}
+          {rows && !switching ? `${rows.length} ${rows.length === 1 ? "integration" : "integrations"}` : "Loading integrations"}
         </p>
         <div className="flex flex-wrap items-center gap-3">
-          {simulation && rows && !rows.some((row) => row.sample) ? (
+          {simulation && !switching && rows && !rows.some((row) => row.sample) ? (
             <button
               type="button"
               className="text-sm font-semibold text-primary"
@@ -71,12 +72,12 @@ export function IntegrationsView() {
               filter === item ? "bg-tint text-primary" : "border border-border bg-card text-foreground",
             )}
           >
-            {item === "All" ? `All (${rows?.length ?? 0})` : item}
+            {item === "All" ? (rows && !switching ? `All (${rows.length})` : "All") : item}
           </button>
         ))}
       </div>
       {error ? <p className="text-sm text-error-text">{error}</p> : null}
-      {rows && rows.length === 0 ? (
+      {rows && !switching && rows.length === 0 ? (
         <>
           <Card className="gap-4 rounded-2xl border border-border bg-card px-5 py-5 ring-0">
             <p className="text-xs font-semibold tracking-wide text-primary uppercase">First-time admin</p>
@@ -102,7 +103,7 @@ export function IntegrationsView() {
           />
         </>
       ) : null}
-      {rows && rows.length > 0 ? (
+      {rows && !switching && rows.length > 0 ? (
         <Card className="gap-0 overflow-hidden rounded-[12px] border border-border py-0 shadow-[0_1px_2px_#14142B14] ring-0">
           <div className="overflow-x-auto">
             <Table>
@@ -130,7 +131,7 @@ export function IntegrationsView() {
                       <StatusBadge status={integration.status} />
                     </TableCell>
                     <TableCell className="h-14 px-4 text-sm text-foreground">
-                      {integration.lastSync ? new Date(integration.lastSync).toLocaleString() : "Not synced"}
+                      {formatSync(integration.lastSync)}
                     </TableCell>
                     <TableCell className="h-14 px-4 text-sm text-foreground">{integration.owner}</TableCell>
                     <TableCell className="h-14 px-4 pr-6 text-right">

@@ -19,22 +19,27 @@ export interface IntegrationListItem {
 export function useIntegrationList(refresh = 0) {
   const [rows, setRows] = useState<IntegrationListItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadedKey, setLoadedKey] = useState("");
+  const { revision } = useSimulation();
+  const key = `${revision}:${refresh}`;
 
-  const { simulation } = useSimulation();
   useEffect(() => {
     let live = true;
-    setRows(null);
     api<IntegrationListItem[]>("/api/integrations")
       .then((next) => {
-        if (live) setRows(next);
+        if (!live) return;
+        setRows(next);
+        setLoadedKey(key);
       })
       .catch((reason: Error) => {
-        if (live) setError(reason.message);
+        if (!live) return;
+        setError(reason.message);
+        setLoadedKey(key);
       });
     return () => {
       live = false;
     };
-  }, [simulation, refresh]);
+  }, [key]);
 
-  return { rows, error };
+  return { rows: loadedKey === key ? rows : null, error };
 }

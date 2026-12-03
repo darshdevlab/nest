@@ -47,6 +47,8 @@ export function AppShell({
   const [ready, setReady] = useState(false);
   const [tourCompleted, setTourCompleted] = useState(true);
   const [simulation, setSimulation] = useState(true);
+  const [revision, setRevision] = useState(0);
+  const [switching, setSwitching] = useState(false);
   const [unread, setUnread] = useState(0);
 
   useEffect(() => {
@@ -84,6 +86,8 @@ export function AppShell({
   }, []);
 
   async function updateSimulation(enabled: boolean) {
+    const previous = simulation;
+    setSwitching(true);
     setSimulation(enabled);
     try {
       const body = await api<{ enabled: boolean }>("/api/account/simulation", {
@@ -91,16 +95,19 @@ export function AppShell({
         body: JSON.stringify({ enabled }),
       });
       setSimulation(body.enabled);
+      setRevision((value) => value + 1);
       api<Array<{ read?: boolean }>>("/api/alerts")
         .then((rows) => setUnread(rows.filter((row) => row.read === false).length))
         .catch(() => setUnread(0));
     } catch {
-      setSimulation(simulation);
+      setSimulation(previous);
+    } finally {
+      setSwitching(false);
     }
   }
 
   return (
-    <SimulationProvider value={{ ready, simulation, llm, setSimulation: updateSimulation }}>
+    <SimulationProvider value={{ ready, simulation, revision, switching, llm, setSimulation: updateSimulation }}>
     <ToastProvider>
     <div data-mode={simulation ? "test" : "live"} className="flex min-h-screen border-t-[3px] border-primary">
       <aside className={cn("hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar pb-72 text-sidebar-foreground md:flex", simulation && "shadow-[inset_3px_0_0_var(--primary)]")}>

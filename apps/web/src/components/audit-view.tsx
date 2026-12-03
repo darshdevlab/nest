@@ -56,7 +56,7 @@ export function AuditView() {
   const [now, setNow] = useState<number | null>(null);
   const [runCap, setRunCap] = useState(2.5);
   const [error, setError] = useState<string | null>(null);
-  const { simulation } = useSimulation();
+  const { revision } = useSimulation();
 
   useEffect(() => {
     setLines([]);
@@ -74,7 +74,7 @@ export function AuditView() {
         setRunCap(budgets.runCapUsd);
       })
       .catch((reason: Error) => setError(reason.message));
-  }, [simulation]);
+  }, [revision]);
 
   useEffect(() => {
     setNow(Date.now());

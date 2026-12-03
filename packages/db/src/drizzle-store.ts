@@ -264,6 +264,9 @@ export function createDrizzleStore(db: Db): Store {
     async clearIntegrationAlerts(userId, integrationId) {
       await db.delete(alerts).where(and(eq(alerts.userId, userId), eq(alerts.integrationId, integrationId)));
     },
+    async deleteAlert(userId, alertId) {
+      await db.delete(alerts).where(and(eq(alerts.userId, userId), eq(alerts.id, alertId)));
+    },
     async markAlertsRead(userId) {
       const rows = as<Alert>(await db.select().from(alerts));
       for (const alert of rows) {

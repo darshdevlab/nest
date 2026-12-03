@@ -241,6 +241,9 @@ export function createMemoryStore(seed: Memory = empty()): Store {
     async clearIntegrationAlerts(userId, integrationId) {
       db.alerts = db.alerts.filter((alert) => !(alert.userId === userId && alert.integrationId === integrationId));
     },
+    async deleteAlert(userId, alertId) {
+      db.alerts = db.alerts.filter((alert) => !(alert.userId === userId && alert.id === alertId));
+    },
     async listMessages(userId, runId) {
       return db.messages
         .filter((message) => message.userId === userId && message.runId === runId)

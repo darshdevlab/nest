@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { EmptyState } from "@/components/empty-state";
 import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
+import { formatSync } from "@/lib/format";
 
 interface Monitor {
   lastSync: string | null;
@@ -24,10 +25,9 @@ interface Row {
 export function MonitoringView() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { simulation } = useSimulation();
+  const { revision } = useSimulation();
 
   useEffect(() => {
-    setRows(null);
     const load = () => {
       api<Row[]>("/api/monitoring")
         .then(setRows)
@@ -36,7 +36,7 @@ export function MonitoringView() {
     load();
     const timer = window.setInterval(load, 2000);
     return () => window.clearInterval(timer);
-  }, [simulation]);
+  }, [revision]);
 
   return (
     <div className="flex w-full flex-col gap-4" data-testid="monitoring-page" data-tour="tour-monitoring">
@@ -59,7 +59,7 @@ export function MonitoringView() {
               <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
                 <div>
                   <dt className="text-muted-foreground">Last sync</dt>
-                  <dd>{row.monitor.lastSync ? row.monitor.lastSync.slice(0, 16).replace("T", " ") : "Not yet"}</dd>
+                  <dd>{formatSync(row.monitor.lastSync)}</dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground">Success rate</dt>

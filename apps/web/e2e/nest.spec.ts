@@ -59,8 +59,10 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   await page.getByTestId("ready-to-build").click();
   await expect(page.getByTestId("run-state")).toHaveText("Watching production", { timeout: 20_000 });
   await expect(page.getByTestId("trd")).toContainText("Safeguards");
-  await expect(page.getByTestId("uat-proof")).toContainText("ava.patel@calendly.example");
+  await expect(page.getByTestId("uat-proof")).toContainText("ava.patel@cloudeagle.ai");
   await expect(page.getByTestId("pr-card").last()).toContainText("Merged");
+  await expect(page.getByTestId("pr-card").last()).toContainText("Calendly sales");
+  await expect(page.getByTestId("pull-request")).not.toContainText("Demo API");
   await expect(page.getByText("ada@acme.com")).toHaveCount(0);
   await expect(page.locator("header:visible").getByTestId("notification-count")).toBeVisible();
   await page.screenshot({ path: "/opt/cursor/artifacts/run-g1.png" });
@@ -116,9 +118,10 @@ test("sign out from the sidebar returns to login", async ({ page }) => {
   await signIn();
   const footer = page.getByTestId("profile-menu");
   await expect(footer).toContainText("Darsh Dave");
-  await expect(footer).toContainText(email);
+  await expect(footer).not.toContainText(email);
+  await expect(footer).toContainText("CloudEagle · admin");
+  await expect(page.getByTestId("account-menu")).toHaveCount(0);
   await expect(page.getByTestId("profile-menu-panel")).toHaveCount(0);
-  await page.getByTestId("account-menu").click();
   await expect(page.getByTestId("take-tour")).toBeVisible();
   await expect(page.getByTestId("sign-out")).toBeVisible();
   await expect(page).toHaveURL(/\/integrations$/);
@@ -144,8 +147,7 @@ test("sign out from the sidebar returns to login", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await signIn();
   await expect(page.getByTestId("profile-menu")).toContainText("Darsh Dave");
-  await expect(page.getByTestId("profile-menu")).toContainText(email);
-  await page.getByTestId("account-menu").click();
+  await expect(page.getByTestId("profile-menu")).not.toContainText(email);
   await expect(page.getByTestId("take-tour")).toBeVisible();
   await expect(page.getByTestId("sign-out")).toBeVisible();
   await page.getByTestId("sign-out").click();
@@ -210,7 +212,6 @@ test("the tour and a simulated gate failure", async ({ page }) => {
 
   await page.goto("/integrations");
   await expect(page.getByTestId("tour")).toHaveCount(0);
-  await page.getByTestId("account-menu").click();
   await page.getByTestId("take-tour").click();
   await expect(page.getByTestId("tour-title")).toHaveText("Integrations");
   await page.getByTestId("tour-skip").click();
@@ -247,9 +248,12 @@ test("the tour and a simulated gate failure", async ({ page }) => {
     expect((await cleared.json()).halt).toBe(false);
   }
 
-  await page.goto("/new");
-  await page.getByTestId("demo-gate").click();
-  await page.waitForURL("**/runs/**");
+  const gated = await page.request.post("/api/integrations", {
+    data: { scenario: "demo-gate", docsUrl: "https://developer.calendly.com/api-docs" },
+  });
+  expect(gated.ok()).toBeTruthy();
+  const gatedRun = (await gated.json()) as { id: string };
+  await page.goto(`/runs/${gatedRun.id}`);
   await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode");
   await expect(page.getByTestId("run-state")).toHaveText("Waiting to promote");
   await expect(page.getByTestId("guardrail-spend")).toContainText("Needs a person");
@@ -276,9 +280,12 @@ test("a simulated run chats, takes a change, and declines an off-topic question"
     const enabled = await page.request.post("/api/account/simulation", { data: { enabled: true } });
     expect(enabled.ok()).toBeTruthy();
   }
-  await page.goto("/new");
-  await page.getByTestId("demo-happy").click();
-  await page.waitForURL("**/runs/**");
+  const happy = await page.request.post("/api/integrations", {
+    data: { scenario: "demo-happy", docsUrl: "https://developer.calendly.com/api-docs" },
+  });
+  expect(happy.ok()).toBeTruthy();
+  const happyRun = (await happy.json()) as { id: string };
+  await page.goto(`/runs/${happyRun.id}`);
   const chat = page.getByTestId("run-chat");
   await expect(chat).toContainText("Which endpoints should I sync");
   await page.getByTestId("chat-input").fill("Sync GET /users/me");
@@ -339,14 +346,16 @@ test("ask mode pauses for the plan, the merge, and promotion", async ({ page }) 
   await expect(page.getByTestId("run-chat")).toContainText("Also pull last active date");
   await page.getByTestId("approve-plan").click();
   await expect(page.getByTestId("run-state")).toHaveText("Waiting to merge");
-  await expect(page.getByTestId("pull-request")).toContainText("Merged");
-  await expect(page.getByTestId("pull-request")).toContainText("#1");
+  await expect(page.getByTestId("pull-request")).toContainText("Calendly ask");
+  await expect(page.getByTestId("pull-request")).toContainText("Open");
+  await expect(page.getByTestId("pull-request")).not.toContainText("Demo API");
+  await expect(page.getByTestId("pull-request")).not.toContainText("#1");
   await page.getByTestId("merge-pr").click();
   await expect(page.getByTestId("run-state")).toHaveText("Waiting to promote");
   await page.getByTestId("promote-run").click();
   await expect(page.getByTestId("run-state")).toHaveText("Watching production");
   await page.getByRole("link", { name: "Data" }).first().click();
-  await expect(page.getByTestId("data-table")).toContainText("leo.nguyen@calendly.example");
+  await expect(page.getByTestId("data-table")).toContainText("leo.nguyen@cloudeagle.ai");
 });
 
 test("a file upload and the error states stay on the form", async ({ page }) => {

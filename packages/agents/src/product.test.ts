@@ -29,10 +29,12 @@ describe("product flow", () => {
     expect(run.product?.trd).toContain("## Safeguards");
     expect(run.product?.pr).toMatchObject({
       status: "merged",
-      number: 1,
-      branch: "nest/demo-api-read",
-      url: "https://github.com/nest-integrations-demo/integrations/pull/1",
+      number: 0,
+      branch: "nest/calendly-sales-read",
+      url: null,
     });
+    expect(run.product?.pr?.title).toContain("Calendly sales");
+    expect(run.product?.commits ?? []).toEqual([]);
     expect(run.product?.docApproval).toEqual({ trd: "Architect", hld: "Architect", lld: "Architect" });
     const names = (run.plan as { files: Array<{ name: string }> }).files.map((file) => file.name);
     expect(names).toEqual(
@@ -90,11 +92,15 @@ describe("product flow", () => {
     expect(run.product?.rows).toEqual([]);
     const planned = await decideProduct(store, run, "approve-plan", "Tester");
     expect(planned.state).toBe("MERGE");
-    expect(planned.product?.pr.number).toBe(1);
-    expect(planned.product?.pr.url).toBe("https://github.com/nest-integrations-demo/integrations/pull/1");
+    expect(planned.product?.pr.number).toBe(0);
+    expect(planned.product?.pr.url).toBeNull();
+    expect(planned.product?.pr.status).toBe("open");
+    expect(planned.product?.pr.title).toContain("Calendly sales");
+    expect(planned.product?.pr.branch).toBe("nest/calendly-sales-read");
     const merged = await decideProduct(store, planned, "approve-merge", "Tester");
     expect(merged.state).toBe("G2");
     expect(merged.product?.pr.status).toBe("merged");
+    expect(merged.product?.pr.url).toBeNull();
     expect(merged.product?.rows).toEqual([]);
     const live = await decideProduct(store, merged, "approve-promote", "Tester");
     expect(live.state).toBe("MONITOR");

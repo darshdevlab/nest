@@ -14,13 +14,12 @@ import { AlertBody, alertHeading } from "@/components/alert-copy";
 export function AlertsView() {
   const [alerts, setAlerts] = useState<Array<{ id: string; level: string; kind?: string; read?: boolean; message: string }> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { simulation } = useSimulation();
+  const { revision } = useSimulation();
   useEffect(() => {
-    setAlerts(null);
     api<Array<{ id: string; level: string; kind?: string; read?: boolean; message: string }>>("/api/alerts")
       .then(setAlerts)
       .catch((reason: Error) => setError(reason.message));
-  }, [simulation]);
+  }, [revision]);
 
   async function markRead() {
     const next = await api<typeof alerts>("/api/alerts/read", { method: "POST", body: "{}" });
@@ -132,25 +131,21 @@ function PlatformCard({ title, testId, children }: { title: string; testId?: str
 export function InfraView() {
   const [payload, setPayload] = useState<InfraPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { simulation } = useSimulation();
+  const { simulation, revision } = useSimulation();
   useEffect(() => {
-    setPayload(null);
     api<InfraPayload>("/api/infra")
       .then(setPayload)
       .catch((reason: Error) => setError(reason.message));
-  }, [simulation]);
+  }, [revision]);
   return (
     <div className="grid w-full gap-4 xl:grid-cols-2" data-testid="infra-page" data-tour="tour-infra">
-      <div className="xl:col-span-2">
-        <div className="h-[360px] w-full">
+      <div className="xl:col-span-2 rounded-[12px] border border-border bg-card p-4">
         <InfraGraph
           accent={simulation ? "#6d4cff" : "#2145ff"}
-          moving={Boolean(payload?.integrations.some((row) => row.status === "Live" || row.stage === "Running" || row.stage === "Sandbox"))}
-          active={payload?.integrations[0] ? "integration" : payload ? "functions" : null}
+          active={payload?.integrations.some((row) => row.status === "Live") ? "integration" : "workflow"}
           integration={payload?.integrations[0]?.name || payload?.integrations[0]?.app || null}
           status={payload?.integrations[0]?.status ?? null}
         />
-        </div>
       </div>
       <PlatformCard title="Vercel Functions">
         <p className="font-semibold">{payload?.functions.name ?? "Vercel Functions"}</p>
@@ -196,16 +191,16 @@ export function InfraView() {
       </PlatformCard>
       <PlatformCard title="Integrations">
         {error ? <p className="text-[#9b2c2c]">{error}</p> : null}
-        {payload && payload.integrations.length === 0 ? <p>No integration is in production, running, or a sandbox yet.</p> : null}
+        {payload && payload.integrations.length === 0 ? <p>No integration is on this account yet.</p> : null}
         <ul className="flex flex-col gap-2">
           {payload?.integrations.map((row) => (
             <li key={row.id} className="flex items-center justify-between gap-3 rounded-lg border border-[#1c2433]/15 px-3 py-2" data-testid="infra-status">
               <span className="font-semibold">{row.name || row.app}</span>
-              <span className="rounded-full bg-[#142033] px-2 py-0.5 text-xs font-semibold text-white">{row.stage}</span>
+              <span className="rounded-full bg-[#142033] px-2 py-0.5 text-xs font-semibold text-white">{row.status}</span>
             </li>
           ))}
         </ul>
-        <p className="mt-2 text-xs">Each integration is Production, Running, or Sandbox.</p>
+        <p className="mt-2 text-xs">Status matches the integration.</p>
       </PlatformCard>
     </div>
   );

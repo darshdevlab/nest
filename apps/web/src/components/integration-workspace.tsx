@@ -186,7 +186,7 @@ function PullHistory({ gate, status }: { gate?: string; status?: string }) {
 export function IntegrationWorkspace({ id }: { id: string }) {
   const toast = useToast();
   const router = useRouter();
-  const { simulation, ready } = useSimulation();
+  const { simulation, ready, revision } = useSimulation();
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -208,7 +208,6 @@ export function IntegrationWorkspace({ id }: { id: string }) {
   useEffect(() => {
     if (!ready) return;
     let stop = false;
-    setDetail(null);
     load().catch((reason: Error) => {
       if (!stop) setError(reason.message);
     });
@@ -224,7 +223,7 @@ export function IntegrationWorkspace({ id }: { id: string }) {
       stop = true;
       window.clearInterval(timer);
     };
-  }, [id, ready, simulation]);
+  }, [id, ready, revision]);
 
   const run = detail?.runs.find((item) => item.id === detail.runId) ?? detail?.runs.at(-1) ?? null;
   const messages = useMemo(() => {
@@ -372,9 +371,12 @@ export function IntegrationWorkspace({ id }: { id: string }) {
         <div className="flex min-w-0 flex-1 flex-col">
           <div ref={scroller} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4 md:px-6" data-testid="run-chat">
             {!detail && !error ? <p className="text-sm text-muted-foreground">Opening the chat.</p> : null}
-            {messages.map((message) => (
-              <MessageCard key={message.id} message={message} product={product} pending={pending} integrationName={integrationName} onCredential={saveCredential} onRemoveCredential={removeCredential} onAct={act} />
-            ))}
+            {messages.map((message, index) => {
+              if (retiredCredentialAsk(message.body, messages.slice(index + 1).map((item) => item.body))) return null;
+              return (
+                <MessageCard key={message.id} message={message} product={product} pending={pending} integrationName={integrationName} onCredential={saveCredential} onRemoveCredential={removeCredential} onAct={act} />
+              );
+            })}
             {product?.gate === "brief" ? (
               <Button type="button" data-testid="ready-to-build" disabled={pending !== null} onClick={() => void act("ready")}>
                 {pending === "ready" ? "Starting" : "Ready to build"}
@@ -507,12 +509,12 @@ export function IntegrationWorkspace({ id }: { id: string }) {
             </div>
             <div className="shrink-0 border-t border-border px-4 py-3">
               <h2 className="text-sm font-semibold">Infra</h2>
-              <div className="mt-2 h-[280px] w-full">
+              <div className="mt-2 w-full overflow-x-hidden">
                 <InfraGraph
+                  dense
                   accent={simulation ? "#6d4cff" : "#2145ff"}
                   integration={integrationName}
                   status={detail?.integration.status}
-                  moving={detail?.integration.status === "Live" || Boolean(run && run.state !== "MONITOR")}
                   active={detail?.integration.status === "Live" ? "integration" : "workflow"}
                 />
               </div>
@@ -574,6 +576,16 @@ export function IntegrationWorkspace({ id }: { id: string }) {
       ) : null}
     </div>
   );
+}
+
+function retiredCredentialAsk(body: string, later: string[]) {
+  const saved = later.some((item) => /Token saved|I will not repeat/i.test(item));
+  if (!saved) return false;
+  return /is missing .+\. Paste (?:it|each one) in the card\./i.test(body) || body === "The key is saved. I will not repeat it.";
+}
+
+function pastePlaceholder(label: string) {
+  return /key|token|secret/i.test(label) ? `Paste ${label}` : "Paste value";
 }
 
 function MessageCard({
@@ -807,11 +819,15 @@ function SideCredentials({
   onRemove: (host: string) => Promise<void>;
 }) {
   const [hints, setHints] = useState<Record<string, string>>({});
+  const [loaded, setLoaded] = useState(false);
   const [replacing, setReplacing] = useState<string | null>(null);
   const [value, setValue] = useState("");
   useEffect(() => {
+    let stop = false;
+    setLoaded(false);
     api<Array<{ host: string; hint: string }>>("/api/secrets")
       .then((rows) => {
+        if (stop) return;
         const next: Record<string, string> = {};
         for (const field of fields) {
           const row = rows.find((item) => matchesSecret(host, field.id, item.host));
@@ -819,7 +835,15 @@ function SideCredentials({
         }
         setHints(next);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!stop) setHints({});
+      })
+      .finally(() => {
+        if (!stop) setLoaded(true);
+      });
+    return () => {
+      stop = true;
+    };
   }, [fields, host, pending]);
   if (!fields.length) return null;
   return (
@@ -833,8 +857,12 @@ function SideCredentials({
               <p className="text-sm font-semibold">{field.label}</p>
               {field.endpoints?.length ? <p className="text-xs text-muted-foreground">{field.endpoints.join(", ")}</p> : null}
               <p className="mt-1 flex items-center gap-2 text-xs">
-                <span className={saved ? "font-semibold text-success-text" : "font-semibold text-warning-text"}>{saved ? "Saved" : "Missing"}</span>
-                {saved ? <span className="font-mono" data-testid={`side-hint-${field.id}`}>{maskHint(hints[field.id] ?? "")}</span> : null}
+                {loaded ? (
+                  <span className={saved ? "font-semibold text-success-text" : "font-semibold text-warning-text"}>{saved ? "Saved" : "Missing"}</span>
+                ) : (
+                  <span className="text-muted-foreground">Checking</span>
+                )}
+                {loaded && saved ? <span className="font-mono" data-testid={`side-hint-${field.id}`}>{maskHint(hints[field.id] ?? "")}</span> : null}
               </p>
               {replacing === field.id ? (
                 <form
@@ -852,7 +880,7 @@ function SideCredentials({
                     type="password"
                     autoComplete="off"
                     aria-label={`Replace ${field.label}`}
-                    placeholder="Paste token"
+                    placeholder={pastePlaceholder(field.label)}
                     value={value}
                     onChange={(event) => setValue(event.target.value)}
                     className="h-10 min-w-0 flex-1 rounded-lg border border-border px-3 font-mono text-sm"
@@ -962,7 +990,7 @@ function CredentialCard({
                   id={`credential-${field.id}`}
                   type={shown[field.id] ? "text" : "password"}
                   autoComplete="off"
-                  placeholder={/key|token|secret/i.test(field.label) ? "Paste token" : "Paste value"}
+                  placeholder={pastePlaceholder(field.label)}
                   data-testid={index === 0 ? "credential-input" : `credential-input-${field.id}`}
                   aria-label={field.label}
                   value={values[field.id] ?? ""}
@@ -1001,7 +1029,7 @@ function CredentialCard({
             <input
               type="password"
               autoComplete="off"
-              placeholder="Paste token"
+              placeholder={pastePlaceholder(extra.label || "Additional key")}
               aria-label={extra.label || "Additional key"}
               data-testid={`credential-extra-${index}`}
               value={values[extra.id] ?? ""}
@@ -1025,7 +1053,6 @@ function CredentialCard({
           type="submit"
           data-testid="credential-save"
           disabled={saving || !ready}
-          className="disabled:pointer-events-none disabled:bg-primary/25 disabled:text-foreground disabled:opacity-100"
         >
           {saving ? "Saving" : phase === "saved" ? "Saved" : "Save"}
         </Button>

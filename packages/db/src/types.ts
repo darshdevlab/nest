@@ -314,6 +314,7 @@ export interface Store {
   readSecret(userId: string, host: string): Promise<string | null>;
   deleteSecret(userId: string, host: string): Promise<void>;
   clearIntegrationAlerts(userId: string, integrationId: string): Promise<void>;
+  deleteAlert(userId: string, alertId: string): Promise<void>;
   membership(userId: string): Promise<Membership | null>;
   listMessages(userId: string, runId: string): Promise<RunMessage[]>;
   clearMessages(userId: string, runId: string): Promise<void>;

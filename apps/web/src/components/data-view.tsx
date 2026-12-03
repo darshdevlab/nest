@@ -28,7 +28,7 @@ export function DataView() {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const { simulation } = useSimulation();
+  const { simulation, revision } = useSimulation();
 
   useEffect(() => {
     let stop = false;
@@ -48,7 +48,7 @@ export function DataView() {
     return () => {
       stop = true;
     };
-  }, [selected, simulation]);
+  }, [selected, revision]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();

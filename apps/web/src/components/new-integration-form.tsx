@@ -5,7 +5,6 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
 
 type SourceMode = "url" | "text" | "file";
@@ -18,7 +17,6 @@ export function NewIntegrationForm() {
   const [approval, setApproval] = useState<"auto" | "ask">("ask");
   const [docsText, setDocsText] = useState("");
   const [filename, setFilename] = useState("");
-  const { simulation } = useSimulation();
 
   useEffect(() => {
     api<{ review: string }>("/api/system/halt")
@@ -56,21 +54,6 @@ export function NewIntegrationForm() {
     } catch (reason) {
       setPending(false);
       setError(reason instanceof Error ? reason.message : "Could not start the run.");
-    }
-  }
-
-  async function demo(scenario: "demo-happy" | "demo-gate") {
-    setPending(true);
-    setError(null);
-    try {
-      const run = await api<{ id: string }>("/api/integrations", {
-        method: "POST",
-        body: JSON.stringify({ docsUrl: "https://developer.calendly.com/api-docs", scenario }),
-      });
-      router.push(`/runs/${run.id}`);
-    } catch (reason) {
-      setPending(false);
-      setError(reason instanceof Error ? reason.message : "Could not start the simulation.");
     }
   }
 
@@ -179,16 +162,6 @@ export function NewIntegrationForm() {
         <Button type="submit" disabled={pending} data-testid="start-run">
           {pending ? "Reading docs" : "Start run"}
         </Button>
-        {simulation ? (
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" disabled={pending} data-testid="demo-happy" onClick={() => void demo("demo-happy")}>
-              Happy path demo
-            </Button>
-            <Button type="button" variant="outline" disabled={pending} data-testid="demo-gate" onClick={() => void demo("demo-gate")}>
-              Gate failure demo
-            </Button>
-          </div>
-        ) : null}
       </form>
     </Card>
   );

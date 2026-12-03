@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, credentialFieldsFromDocs, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, openChat, respondToRun, rollback, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
+import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, credentialFieldsFromDocs, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, openChat, respondToRun, rollback, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
 import { dedupeIntegrations, integrationKey, type Store } from "@nest/db";
 import {
@@ -574,6 +574,12 @@ export function createApp(hooks?: AppHooks) {
       kind: "text",
       simulated: run.simulated,
     });
+    const prior = await store.listMessages(c.get("userId"), run.id);
+    for (const message of prior) {
+      if (/is missing .+\. Paste (?:it|each one) in the card\./i.test(message.body)) {
+        await store.updateMessageBody(c.get("userId"), message.id, "The key is saved. I will not repeat it.");
+      }
+    }
     const messages = await store.listMessages(c.get("userId"), run.id);
     const echoed = fields.some((field) => messages.some((message) => message.body.includes(field.value.trim())));
     if (echoed) return c.json({ error: "Refusing to echo a credential." }, 500);
@@ -650,7 +656,10 @@ export function createApp(hooks?: AppHooks) {
       const ids = new Set(all.filter((row) => integrationKey(row) === integrationKey(integration)).map((row) => row.id));
       const family = [...runs].reverse().filter((item) => ids.has(item.integrationId) && item.product);
       const run = family.find((item) => item.product?.monitor && item.state === "MONITOR") ?? family[0];
-      return { integration, monitor: run?.product?.monitor ?? null, state: run?.state ?? null };
+      const monitor = run?.product?.monitor
+        ? { ...run.product.monitor, lastSync: integration.lastSync ?? run.product.monitor.lastSync }
+        : null;
+      return { integration, monitor, state: run?.state ?? null };
     });
     return c.json(rows);
   });
@@ -869,7 +878,7 @@ function sampleProduct(now: string) {
       label: "Demo API docs",
       text: "Demo API docs. GET /v1/items. Credentials: an API key on Authorization: Bearer, and a Workspace ID.",
     },
-    trd: "# Demo API\n\nThe endpoint is GET /v1/items. Credentials are an API key and a Workspace ID. Both are stored encrypted.\n\nSafeguards: read only. No live vendor.",
+    trd: "# Demo API\n\nThe endpoint is GET /v1/items. Credentials are an API key and a Workspace ID. Both are stored encrypted.\n\nSafeguards: read only. The connector stays inside Nest.",
     hld: "# Demo API\n\nThe connector stays inside Nest. Nothing calls a live vendor. Functions call the gateway, and the gateway stops at the customer host.",
     lld: "# Demo API\n\nThe client calls GET /v1/items on api.demo.nest. The API key and Workspace ID stay in the gateway.",
     planSteps: [],
@@ -997,68 +1006,127 @@ function cleanAlert(message: string): string | null {
   return next === message ? null : next;
 }
 
+function looksLikeDemoPull(pr: { url?: string | null; branch?: string; title?: string } | null | undefined, commits: Array<{ id: string }> | undefined) {
+  return !pr || pr.url === SAMPLE_PR || pr.branch === "nest/demo-api-read" || pr.title === "Read Demo API items" || (commits ?? []).some((commit) => commit.id.startsWith("4cd831a"));
+}
+
 async function backfillDemoPullRequests(store: Store, userId: string) {
   if (!(await store.simulationEnabled(userId))) return;
+  const integrations = await store.listIntegrations(userId);
+  const byId = new Map(integrations.map((row) => [row.id, row]));
+  const names = new Set(integrations.map((row) => (row.name || row.app).trim()));
   const runs = await store.listRuns(userId);
   for (const run of runs) {
     if (!run.simulated || !run.product) continue;
-    const linked =
-      run.product.pr?.url === SAMPLE_PR && (run.product.commits ?? []).some((commit) => commit.id.startsWith("4cd831a"));
+    const integration = byId.get(run.integrationId);
+    const sample = Boolean(integration?.sample);
     if (typeof run.product.auth === "string" && /test mode/i.test(run.product.auth)) {
       run.product.auth = run.product.auth.replace(/\.?\s*Test mode only\.?/gi, "").trim();
       await store.saveRun(run);
     }
-    if (!linked) {
-      run.product.pr = {
-        title: "Read Demo API items",
-        number: 1,
-        branch: "nest/demo-api-read",
-        status: "merged",
-        url: SAMPLE_PR,
-        mergeSha: SAMPLE_MERGE,
-        ciUrl: SAMPLE_CI,
-        checks: [{ name: "items-empty", status: "pass" }],
-        files: [],
-      };
-      run.product.commits = demoCommits(new Date().toISOString());
-      await store.saveRun(run);
+    if (sample) {
+      const linked =
+        run.product.pr?.url === SAMPLE_PR && (run.product.commits ?? []).some((commit) => commit.id.startsWith("4cd831a"));
+      if (!linked) {
+        run.product.pr = {
+          title: "Read Demo API items",
+          number: 1,
+          branch: "nest/demo-api-read",
+          status: "merged",
+          url: SAMPLE_PR,
+          mergeSha: SAMPLE_MERGE,
+          ciUrl: SAMPLE_CI,
+          checks: [{ name: "items-empty", status: "pass" }],
+          files: [],
+        };
+        run.product.commits = demoCommits(new Date().toISOString());
+        await store.saveRun(run);
+      }
+      const messages = await store.listMessages(userId, run.id);
+      if (!messages.some((message) => message.kind === "pr" && message.body.includes(SAMPLE_PR))) {
+        await store.addMessage({
+          runId: run.id,
+          userId,
+          role: "agent",
+          agent: "orchestrator",
+          body: demoPrCardBody(),
+          kind: "pr",
+          simulated: true,
+        });
+      }
+      for (const message of messages) {
+        const next = cleanUserCopy(message.body);
+        if (next) await store.updateMessageBody(userId, message.id, next);
+      }
+      continue;
     }
+    const label = integration?.name?.trim() || integration?.app || "this integration";
+    const stamped = looksLikeDemoPull(run.product.pr, run.product.commits);
+    if (stamped) {
+      const status = run.product.gate === "done" || run.product.gate === "promote" ? "merged" : "open";
+      run.product.pr = integrationPullRequest(label, status);
+      run.product.commits = [];
+    }
+    const blob = JSON.stringify(run.product);
+    if (blob.includes("@calendly.example")) {
+      run.product = JSON.parse(blob.replaceAll("@calendly.example", "@cloudeagle.ai")) as typeof run.product;
+    }
+    if (stamped || blob.includes("@calendly.example")) await store.saveRun(run);
     const messages = await store.listMessages(userId, run.id);
-    if (!messages.some((message) => message.kind === "pr" && message.body.includes(SAMPLE_PR))) {
-      await store.addMessage({
-        runId: run.id,
-        userId,
-        role: "agent",
-        agent: "orchestrator",
-        body: demoPrCardBody(),
-        kind: "pr",
-        simulated: true,
-      });
-    }
+    const saved = messages.some((message) => /Token saved|I will not repeat|The key is saved/i.test(message.body));
     for (const message of messages) {
-      const next = cleanUserCopy(message.body);
-      if (next) await store.updateMessageBody(userId, message.id, next);
+      let body = message.body;
+      if (message.kind === "pr" && (body.includes(SAMPLE_PR) || body.includes("Read Demo API items") || body.includes("nest/demo-api-read"))) {
+        body = JSON.stringify({ ...(run.product.pr ?? integrationPullRequest(label, "open")), gate: run.product.gate, commits: [] });
+      }
+      if (body.includes("@calendly.example")) body = body.replaceAll("@calendly.example", "@cloudeagle.ai");
+      if (saved && /is missing .+\. Paste (?:it|each one) in the card\./i.test(body)) {
+        body = "The key is saved. I will not repeat it.";
+      }
+      const cleaned = cleanUserCopy(body);
+      if (cleaned) body = cleaned;
+      if (body !== message.body) await store.updateMessageBody(userId, message.id, body);
     }
   }
-  const integrations = await store.listIntegrations(userId);
   for (const integration of integrations) {
     const records = await store.listRecords(userId, integration.id, "data");
-    if (!records.some((record) => /sample/i.test(`${record.user} ${record.licence}`))) continue;
+    if (!records.some((record) => /calendly\.example|\bsample\b/i.test(`${record.user} ${record.licence}`))) continue;
     await store.replaceRecords(
       userId,
       integration.id,
       "data",
       records.map((record) => ({
         ...record,
-        user: record.user.replace(/sample\./gi, "demo."),
+        user: record.user.replace(/@calendly\.example/gi, "@cloudeagle.ai").replace(/sample\./gi, "demo."),
         licence: record.licence.replace(/Sample · /g, "").replace(/\bsample\b/gi, "").trim() || "Viewer",
       })),
     );
   }
   const alerts = await store.listAlerts(userId);
+  const seen = new Set<string>();
   for (const alert of alerts) {
-    const next = cleanAlert(alert.message);
-    if (next) await store.updateAlertMessage(userId, alert.id, next);
+    const deleted = alert.message.match(/^Deleted (.+)\. Nest removed/);
+    if (deleted && names.has(deleted[1] ?? "")) {
+      await store.deleteAlert(userId, alert.id);
+      continue;
+    }
+    const integration = alert.integrationId ? byId.get(alert.integrationId) : undefined;
+    const demoLinked = alert.message.includes(SAMPLE_PR) || alert.message.includes("Read Demo API items");
+    if (demoLinked && integration && !integration.sample) {
+      const next = integrationAlert(integration.name?.trim() || integration.app);
+      if (alert.message !== next) await store.updateAlertMessage(userId, alert.id, next);
+      alert.message = next;
+    }
+    const key = `${alert.integrationId ?? ""}:${alert.kind ?? ""}:${alert.message}`;
+    if ((alert.kind === "merged" || alert.kind === "pr") && seen.has(key)) {
+      await store.deleteAlert(userId, alert.id);
+      continue;
+    }
+    if (alert.kind === "merged" || alert.kind === "pr") seen.add(key);
+    if (!integration || integration.sample) {
+      const next = cleanAlert(alert.message);
+      if (next) await store.updateAlertMessage(userId, alert.id, next);
+    }
   }
 }
 
@@ -1077,6 +1145,7 @@ async function writeSample(store: Store, userId: string, owner: string) {
   const now = new Date().toISOString();
   const existing = rows.find((row) => row.sample);
   const id = existing?.id ?? `demo_${userId}`;
+  const syncedAt = existing?.lastSync ?? now;
   if (!existing) {
     await store.saveIntegration({
       id,
@@ -1086,7 +1155,7 @@ async function writeSample(store: Store, userId: string, owner: string) {
       docsUrl: "https://example.com/demo-api",
       status: "Live",
       owner,
-      lastSync: now,
+      lastSync: syncedAt,
       host: "api.demo.nest",
       activeVersionId: null,
       sample: true,
@@ -1107,7 +1176,7 @@ async function writeSample(store: Store, userId: string, owner: string) {
   const runs = await store.listRuns(userId, id);
   const runId = runs[0]?.id ?? `demo_run_${userId}`;
   const prior = runs[0];
-  const product = sampleProduct(now);
+  const product = sampleProduct(syncedAt);
   await store.saveRun({
     id: runId,
     userId,

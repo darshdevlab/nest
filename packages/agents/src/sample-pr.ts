@@ -55,3 +55,30 @@ export function demoAlertBody() {
     ],
   });
 }
+
+export function integrationPullRequest(label: string, status: "open" | "merged" = "open") {
+  const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "integration";
+  return {
+    title: `Read ${label} users and memberships`,
+    number: 0,
+    branch: `nest/${slug}-read`,
+    status,
+    url: null as string | null,
+    mergeSha: null as string | null,
+    ciUrl: null as string | null,
+    checks: [{ name: "Sandbox", status: "pass" as const }],
+    files: [] as Array<{ name: string; patch: string }>,
+  };
+}
+
+export function integrationPrCard(label: string, status: "open" | "merged" = "open") {
+  return JSON.stringify({ ...integrationPullRequest(label, status), gate: status === "merged" ? "done" : "brief", commits: [] });
+}
+
+export function integrationAlert(label: string) {
+  const pr = integrationPullRequest(label, "open");
+  return JSON.stringify({
+    title: "Pull request ready",
+    body: `${label} is on branch ${pr.branch}. The GitHub link appears when the pull request is opened.`,
+  });
+}
