@@ -87,7 +87,7 @@ test("sign-in, kill switch, and layouts from 375 to 3840", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Integrations" })).toBeVisible();
 });
 
-test("sign out from the profile menu returns to login", async ({ page }) => {
+test("sign out from the sidebar returns to login", async ({ page }) => {
   async function signIn() {
     await page.goto("/");
     const signin = page.locator("form").filter({ has: page.getByTestId("sign-in") });
@@ -99,18 +99,21 @@ test("sign out from the profile menu returns to login", async ({ page }) => {
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn();
-  await page.locator("[data-testid=profile-menu]:visible").click();
-  const desktopMenu = page.locator("[data-testid=profile-menu-panel]:visible");
-  await expect(desktopMenu).toContainText("Darsh Dave");
-  await expect(desktopMenu).toContainText(email);
-  await expect(desktopMenu.getByTestId("sign-out")).toHaveRole("menuitem");
+  const footer = page.getByTestId("profile-menu");
+  await expect(footer).toContainText("Darsh Dave");
+  await expect(footer).toContainText(email);
+  await expect(page.getByTestId("take-tour")).toBeVisible();
+  await expect(page.getByTestId("sign-out")).toBeVisible();
+  await expect(page.getByTestId("profile-menu-panel")).toHaveCount(0);
   await expect(page).toHaveURL(/\/integrations$/);
 
   const signedOut = page.waitForResponse(
     (response) => response.url().includes("/api/auth/sign-out") && response.request().method() === "POST",
   );
-  await desktopMenu.getByTestId("sign-out").click();
-  expect((await signedOut).status()).toBe(200);
+  await page.getByTestId("sign-out").click();
+  const signedOutResponse = await signedOut;
+  expect(signedOutResponse.status()).toBe(200);
+  expect(signedOutResponse.request().postData()).toBe("{}");
   await expect(page.getByRole("heading", { name: "Sign in to Nest" })).toBeVisible();
   await expect(page).toHaveURL("/");
 
@@ -124,14 +127,42 @@ test("sign out from the profile menu returns to login", async ({ page }) => {
 
   await page.setViewportSize({ width: 375, height: 812 });
   await signIn();
-  await page.locator("[data-testid=profile-menu]:visible").click();
-  const mobileMenu = page.locator("[data-testid=profile-menu-panel]:visible");
-  await expect(mobileMenu).toContainText("Darsh Dave");
-  await expect(mobileMenu).toContainText(email);
-  await mobileMenu.getByTestId("sign-out").click();
+  await expect(page.getByTestId("profile-menu")).toContainText("Darsh Dave");
+  await expect(page.getByTestId("profile-menu")).toContainText(email);
+  await expect(page.getByTestId("take-tour")).toBeVisible();
+  await expect(page.getByTestId("sign-out")).toBeVisible();
+  await page.getByTestId("sign-out").click();
   await expect(page.getByRole("heading", { name: "Sign in to Nest" })).toBeVisible();
   await page.goto("/runs/missing");
   await expect(page).toHaveURL("/");
+});
+
+test("test mode toggles off, survives reload, and toggles on", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const signin = page.locator("form").filter({ has: page.getByTestId("sign-in") });
+  await signin.getByLabel("Work email").fill(email);
+  await signin.getByLabel("Password").fill(password);
+  await signin.getByTestId("sign-in").click();
+  await page.waitForURL("**/integrations");
+  await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode on");
+  await expect(page.locator("header:visible").getByTestId("simulation-badge")).toBeVisible();
+
+  await page.getByTestId("test-mode").click();
+  await expect(page.getByTestId("test-mode-state")).toHaveText("Live mode");
+  await expect(page.locator("header:visible").getByTestId("simulation-badge")).toHaveCount(0);
+  await expect(page.getByTestId("live-mode-hint")).toHaveText("Add an OpenRouter key to run in live mode.");
+
+  await page.reload();
+  await expect(page.getByTestId("test-mode-state")).toHaveText("Live mode");
+  await expect(page.locator("header:visible").getByTestId("simulation-badge")).toHaveCount(0);
+
+  await page.goto("/settings");
+  await expect(page.getByTestId("simulation-toggle")).toHaveText("Simulation off");
+  await page.getByTestId("simulation-toggle").click();
+  await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode on");
+  await expect(page.locator("header:visible").getByTestId("simulation-badge")).toBeVisible();
+  await expect(page.getByTestId("simulation-toggle")).toHaveText("Simulation on");
 });
 
 test("the tour and a simulated gate failure", async ({ page }) => {
@@ -155,14 +186,20 @@ test("the tour and a simulated gate failure", async ({ page }) => {
 
   await page.goto("/integrations");
   await expect(page.getByTestId("tour")).toHaveCount(0);
-  await page.getByTestId("profile-menu").click();
   await page.getByTestId("take-tour").click();
   await expect(page.getByTestId("tour-title")).toHaveText("Integrations");
   await page.getByTestId("tour-skip").click();
 
   await page.goto("/army");
   await expect(page.getByRole("heading", { name: "Doc Reader" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "Doc Reader agent" })).toBeVisible();
   await expect(page.getByText("Spend cap $1")).toBeVisible();
+
+  const session = await page.request.get("/api/session");
+  if (!(await session.json()).simulation) {
+    const enabled = await page.request.post("/api/account/simulation", { data: { enabled: true } });
+    expect(enabled.ok()).toBeTruthy();
+  }
 
   const halt = await page.request.get("/api/system/halt");
   expect(halt.ok()).toBeTruthy();
@@ -180,6 +217,7 @@ test("the tour and a simulated gate failure", async ({ page }) => {
   await expect(page.getByTestId("guardrail-spend")).toContainText("Needs a person");
   await expect(page.getByText("Simulated output")).toBeVisible();
   await expect(page.getByTestId("run-timeline")).toContainText("orchestrator");
+  await expect(page.getByTestId("run-timeline").getByRole("img", { name: "Orchestrator agent" }).first()).toBeVisible();
   await page.getByTestId("approve-g2").click();
   await expect(page.getByTestId("run-state")).toHaveText("Watching production");
   await expect(page.getByTestId("guardrail-spend")).toContainText("Passed");

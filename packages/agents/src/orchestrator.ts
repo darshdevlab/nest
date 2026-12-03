@@ -162,7 +162,8 @@ export async function startRun(
   return run;
 }
 
-const paused = new Set<Run["state"]>(["G1", "G2", "HALTED", "MONITOR", "NEEDS_HUMAN", "NEEDS_TOKEN"]);
+const paused = new Set<Run["state"]>(["G1", "G2", "HALTED", "MONITOR", "NEEDS_HUMAN", "NEEDS_TOKEN", "NEEDS_KEY"]);
+const LIVE_KEY_MESSAGE = "Add an OpenRouter key to run in live mode.";
 
 export async function advance(store: Store, runId: string, options: AdvanceOptions = {}): Promise<Run> {
   const run = await store.loadRun(runId);
@@ -177,6 +178,18 @@ export async function advance(store: Store, runId: string, options: AdvanceOptio
     return run;
   }
   if (paused.has(run.state)) return run;
+
+  const simulating = await store.simulationEnabled(run.userId);
+  if (!simulating && !usingOpenRouter() && !options.invoke) {
+    run.simulated = false;
+    run.state = "NEEDS_KEY";
+    run.error = LIVE_KEY_MESSAGE;
+    step(run, "orchestrator", run.error);
+    await audit(store, run, "orchestrator", "needs-key");
+    await store.saveRun(run);
+    return run;
+  }
+  run.simulated = simulating || !usingOpenRouter();
 
   try {
     switch (run.state) {

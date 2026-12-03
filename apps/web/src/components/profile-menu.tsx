@@ -1,14 +1,12 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
-import { LogOut } from "lucide-react";
+import { useState } from "react";
+import { useSimulation } from "@/components/simulation-context";
 
 export function ProfileMenu({ name, email }: { name: string; email: string }) {
-  const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const menuId = useId();
+  const { ready, simulation, llm, setSimulation } = useSimulation();
   const label = name || "Signed in";
   const initials = name
     .split(" ")
@@ -16,22 +14,6 @@ export function ProfileMenu({ name, email }: { name: string; email: string }) {
     .join("")
     .slice(0, 2)
     .toUpperCase();
-
-  useEffect(() => {
-    if (!open) return;
-    function onPointer(event: PointerEvent) {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    }
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
-    }
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
 
   async function signOut() {
     setPending(true);
@@ -51,16 +33,8 @@ export function ProfileMenu({ name, email }: { name: string; email: string }) {
   }
 
   return (
-    <div ref={rootRef} className="relative">
-      <button
-        type="button"
-        className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-tint/70"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        data-testid="profile-menu"
-        onClick={() => setOpen((value) => !value)}
-      >
+    <div data-testid="profile-menu">
+      <div className="flex items-center gap-3 px-1 py-1">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs leading-4 font-semibold text-white">
           {initials || "·"}
         </span>
@@ -68,46 +42,66 @@ export function ProfileMenu({ name, email }: { name: string; email: string }) {
           <span className="block truncate text-sm leading-5 font-medium text-foreground">{label}</span>
           <span className="block truncate text-xs leading-4 text-muted-foreground">{email}</span>
         </span>
-      </button>
-      {open ? (
-        <div
-          id={menuId}
-          role="menu"
-          data-testid="profile-menu-panel"
-          className="absolute bottom-full left-0 z-30 mb-2 w-full min-w-56 rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-[0_12px_40px_rgba(17,27,49,0.12)]"
-        >
-          <p className="truncate px-2 pt-1 text-sm leading-5 font-medium">{label}</p>
-          <p className="truncate px-2 pb-2 text-xs leading-4 text-muted-foreground">{email}</p>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="take-tour"
-            onClick={() => {
-              sessionStorage.setItem("nest-tour", "active");
-              sessionStorage.setItem("nest-tour-step", "0");
-              window.location.assign("/integrations");
-            }}
-            className="flex h-10 w-full items-center rounded-lg px-2 text-sm leading-5 font-medium text-foreground hover:bg-tint"
-          >
-            Take the tour
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="sign-out"
-            disabled={pending}
-            onClick={() => void signOut()}
-            className="flex h-10 w-full items-center gap-2 rounded-lg px-2 text-sm leading-5 font-medium text-foreground hover:bg-tint disabled:opacity-50"
-          >
-            <LogOut className="size-4" aria-hidden="true" />
-            {pending ? "Signing out" : "Sign out"}
-          </button>
-          {error ? (
-            <p className="px-2 pt-1 text-xs leading-4 text-error-text" role="alert">
-              {error}
+      </div>
+      {ready ? (
+        <div className="mt-2 flex flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={simulation}
+              aria-label="Test mode"
+              data-testid="test-mode"
+              onClick={() => void setSimulation(!simulation)}
+              className={`relative h-5 w-9 shrink-0 rounded-full ${simulation ? "bg-amber-500" : "bg-border"}`}
+            >
+              <span className={`absolute top-0.5 size-4 rounded-full bg-white shadow ${simulation ? "left-4" : "left-0.5"}`} />
+            </button>
+            <span
+              data-testid="test-mode-state"
+              className={
+                simulation
+                  ? "rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-800 dark:text-amber-200"
+                  : "text-xs font-semibold text-foreground"
+              }
+            >
+              {simulation ? "Test mode on" : "Live mode"}
+            </span>
+          </div>
+          {!simulation && llm === "mock" ? (
+            <p className="text-xs leading-4 text-muted-foreground" data-testid="live-mode-hint">
+              Add an OpenRouter key to run in live mode.
             </p>
           ) : null}
         </div>
+      ) : null}
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          data-testid="take-tour"
+          onClick={() => {
+            sessionStorage.setItem("nest-tour", "active");
+            sessionStorage.setItem("nest-tour-step", "0");
+            window.location.assign("/integrations");
+          }}
+          className="h-8 rounded-lg border border-border bg-card px-2 text-xs leading-4 font-semibold text-foreground hover:bg-tint"
+        >
+          Take the tour
+        </button>
+        <button
+          type="button"
+          data-testid="sign-out"
+          disabled={pending}
+          onClick={() => void signOut()}
+          className="h-8 rounded-lg border border-border bg-card px-2 text-xs leading-4 font-semibold text-foreground hover:bg-tint disabled:opacity-50"
+        >
+          {pending ? "Signing out" : "Sign out"}
+        </button>
+      </div>
+      {error ? (
+        <p className="px-1 pt-1 text-xs leading-4 text-error-text" role="alert">
+          {error}
+        </p>
       ) : null}
     </div>
   );

@@ -12,6 +12,7 @@ const labels: Record<string, string> = {
   MONITOR: "Watching production",
   NEEDS_HUMAN: "Needs a person",
   NEEDS_TOKEN: "Needs an API token",
+  NEEDS_KEY: "Add a key",
   HALTED: "Stopped by the kill switch",
 };
 

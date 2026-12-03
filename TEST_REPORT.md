@@ -21,7 +21,7 @@ Unit tests start from an empty database, except the one that sets the seed env a
 - Seeded admin, no sign-up link, `/sign-up` is 404, sign-up API is 400, empty integrations, first-time admin steps, live fetch of `https://developer.calendly.com/api-docs`, automatic checks stop for a token, token save (hint only), continue, sandbox reports missing credentials, no invented rows
 - Sign-in, kill switch, simulated cost against the $5 cap, 375 / 1440 / 3840
 - The sign-in form has email and password only. There is no SSO button
-- Profile menu on the desktop sidebar and the mobile bar shows the name and email, posts to `/api/auth/sign-out`, and returns to login. `/integrations`, `/settings`, and `/runs/missing` redirect to login afterward
+- Sidebar footer on desktop and the mobile bar shows the name, email, Take the tour, and Sign out without opening a menu. Sign out posts `{}` to `/api/auth/sign-out` and returns to login. Test mode uses the same flag as Settings and the header badge, and it survives reload. Agent portraits show on the army cards and the run timeline
 - Product tour on first sign-in, Next, Back, Skip, and Take the tour from the profile menu. A simulated gate failure shows the spend gate, then approval promotes the run
 
 ## Real on the preview

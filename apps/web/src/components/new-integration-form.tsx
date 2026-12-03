@@ -1,23 +1,18 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
 
 export function NewIntegrationForm() {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const [simulation, setSimulation] = useState(false);
-
-  useEffect(() => {
-    api<{ simulation: boolean }>("/api/session")
-      .then((session) => setSimulation(session.simulation))
-      .catch(() => setSimulation(false));
-  }, []);
+  const { simulation } = useSimulation();
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

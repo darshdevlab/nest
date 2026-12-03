@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
+import { AgentPortrait } from "@/components/agent-portrait";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api";
@@ -222,12 +223,12 @@ export function RunView({ id }: { id: string }) {
           {run.steps.slice(0, shown).map((step, index) => (
             <motion.li
               key={step.id}
-              className="flex gap-3 text-sm text-foreground"
+              className="flex items-start gap-3 text-sm text-foreground"
               initial={{ opacity: 0, x: -8 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: Math.min(index * 0.04, 0.4) }}
             >
-              <span className="mt-1 size-2 shrink-0 rounded-full bg-primary" />
+              <AgentPortrait agentId={step.agent} size="step" />
               <span>
                 <span className="font-medium">{step.agent}</span>
                 {step.model ? <span className="text-muted-foreground"> · {step.model}</span> : null}
