@@ -1110,9 +1110,9 @@ async function liveReady(store: Store, run: Run): Promise<Run> {
   const state = liveState(run);
   const label = await integrationLabel(store, run);
   if (state.files?.length) return liveBuild(store, run);
+  run.error = null;
   if (!state.spec) {
     run.state = "SPEC";
-    run.error = null;
     let docsText = product.source.kind === "url" ? "" : product.source.text;
     if (product.source.kind === "url") {
       try {
@@ -1231,7 +1231,9 @@ async function liveBuild(store: Store, run: Run): Promise<Run> {
   if (!spec || !state.design) return liveReady(store, run);
   const apiKey = await providerKey(store, run);
   if (!apiKey) return liveStop(store, run, OPENROUTER_SENTENCE);
+  const deadline = Date.now() + 280_000;
   run.g1 = "approve";
+  run.error = null;
   product.docApproval = { trd: "Architect", hld: "Architect", lld: "Architect" };
   const building = await store.getIntegration(run.userId, run.integrationId);
   if (building) {
@@ -1245,6 +1247,10 @@ async function liveBuild(store: Store, run: Run): Promise<Run> {
     }
     if (!state.files?.length || state.contract) {
       run.state = "BUILD";
+      if (deadline - Date.now() < 120_000) {
+        await store.saveRun(run);
+        return liveStop(store, run, "The Developer needs a fresh request window. Press Ready to build to continue from the last good step.");
+      }
       if (overCap(run)) return liveStop(store, run, `This run reached its $${LIVE_RUN_CAP_USD} model cap. I stopped before the Developer.`);
       const repair = state.files?.length && state.contract
         ? `\n\nYour previous files failed these sandbox checks. Fix them and return all four files again.\nFailures: ${failures.join("; ")}\nPrevious files:\n${JSON.stringify(state.files)}`
@@ -1256,8 +1262,9 @@ async function liveBuild(store: Store, run: Run): Promise<Run> {
           models: agentModels("developer"),
           system: DEVELOPER_SYSTEM,
           user: `Spec:\n${JSON.stringify(spec)}\n\nLLD:\n${state.design.lld}${repair}`,
-          maxTokens: 14000,
+          maxTokens: 10000,
           parse: parseFiles,
+          budgetMs: Math.max(30_000, deadline - Date.now() - 60_000),
         });
       } catch (error) {
         await chargeFailure(store, run, "developer", error);

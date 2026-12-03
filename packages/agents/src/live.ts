@@ -89,7 +89,10 @@ export async function callModel<T>(input: {
   maxTokens: number;
   fetchImpl?: typeof fetch;
   parse?: (text: string) => T;
+  /** Wall clock budget for the whole chain, so a slow model cannot outlive the function. */
+  budgetMs?: number;
 }): Promise<ModelCall<T>> {
+  const deadline = Date.now() + (input.budgetMs ?? 170_000);
   const doFetch = input.fetchImpl ?? fetch;
   const failures: string[] = [];
   let spent = 0;
@@ -97,6 +100,11 @@ export async function callModel<T>(input: {
   let tokensOut = 0;
   for (const model of input.models) {
     const started = Date.now();
+    const left = deadline - started;
+    if (left < 20_000) {
+      failures.push(`${model}: skipped, out of time`);
+      break;
+    }
     try {
       const response = await doFetch(OPENROUTER_URL, {
         method: "POST",
@@ -116,7 +124,7 @@ export async function callModel<T>(input: {
             { role: "user", content: input.user },
           ],
         }),
-        signal: AbortSignal.timeout(170_000),
+        signal: AbortSignal.timeout(left),
       });
       const payload = (await response.json().catch(() => ({}))) as {
         choices?: Array<{ message?: { content?: string } }>;
