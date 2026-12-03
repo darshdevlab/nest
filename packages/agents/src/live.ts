@@ -88,9 +88,13 @@ export async function callModel<T>(input: {
   user: string;
   maxTokens: number;
   fetchImpl?: typeof fetch;
+  parse?: (text: string) => T;
 }): Promise<ModelCall<T>> {
   const doFetch = input.fetchImpl ?? fetch;
   const failures: string[] = [];
+  let spent = 0;
+  let tokensIn = 0;
+  let tokensOut = 0;
   for (const model of input.models) {
     const started = Date.now();
     try {
@@ -121,26 +125,60 @@ export async function callModel<T>(input: {
         model?: string;
       };
       const usage = payload.usage ?? {};
+      spent += Number(usage.cost ?? 0);
+      tokensIn += Number(usage.prompt_tokens ?? 0);
+      tokensOut += Number(usage.completion_tokens ?? 0);
       if (!response.ok) {
         failures.push(`${model}: ${response.status} ${payload.error?.message ?? ""}`.trim());
         if (response.status === 401 || response.status === 402) break;
         continue;
       }
       const text = payload.choices?.[0]?.message?.content ?? "";
-      const data = firstJson(text) as T;
+      let data: T;
+      try {
+        data = input.parse ? input.parse(text) : (firstJson(text) as T);
+      } catch (error) {
+        failures.push(`${model}: ${error instanceof Error ? error.message : "unreadable"} (${text.length} chars)`);
+        continue;
+      }
       return {
         model: payload.model || model,
         data,
-        costUsd: Number(usage.cost ?? 0),
-        tokensIn: Number(usage.prompt_tokens ?? 0),
-        tokensOut: Number(usage.completion_tokens ?? 0),
+        costUsd: Number(spent.toFixed(6)),
+        tokensIn,
+        tokensOut,
         ms: Date.now() - started,
       };
     } catch (error) {
       failures.push(`${model}: ${error instanceof Error ? error.message : "failed"}`);
     }
   }
-  throw new Error(`Every model in the chain failed. ${failures.join(" | ").slice(0, 400)}`);
+  throw new ModelChainError(`Every model in the chain failed. ${failures.join(" | ").slice(0, 400)}`, Number(spent.toFixed(6)), tokensIn, tokensOut);
+}
+
+export class ModelChainError extends Error {
+  costUsd: number;
+  tokensIn: number;
+  tokensOut: number;
+  constructor(message: string, costUsd: number, tokensIn: number, tokensOut: number) {
+    super(message);
+    this.costUsd = costUsd;
+    this.tokensIn = tokensIn;
+    this.tokensOut = tokensOut;
+  }
+}
+
+/** Files come back as plain blocks, which survives long code far better than JSON strings. */
+export function parseFiles(text: string): { files: LiveFile[]; notes: string } {
+  const files: LiveFile[] = [];
+  const pattern = /===\s*FILE:\s*([\w.\-/]+)\s*===\s*\n([\s\S]*?)\n===\s*END FILE\s*===/g;
+  for (const match of text.matchAll(pattern)) {
+    const body = (match[2] ?? "").replace(/^```(?:ts|typescript)?\s*\n/, "").replace(/\n```\s*$/, "");
+    files.push({ name: (match[1] ?? "").replace(/^.*\//, ""), body: body.trimEnd() + "\n" });
+  }
+  if (!files.length) throw new Error("No file blocks found");
+  const notes = text.match(/===\s*NOTES\s*===\s*\n([\s\S]*?)(?:\n===|$)/)?.[1]?.trim() ?? "";
+  return { files, notes };
 }
 
 export async function keyUsage(apiKey: string, fetchImpl: typeof fetch = fetch): Promise<{ usageUsd: number; limitUsd: number | null } | null> {
@@ -309,7 +347,13 @@ Return ONE JSON object, no markdown fences:
 Plain words. No em dashes or en dashes.`;
 
 export const DEVELOPER_SYSTEM = `You are the Developer agent in Nest. Write a small, production quality, read-only TypeScript integration from the spec and the design.
-Return ONE JSON object, no markdown fences: {"files":[{"name":string,"body":string}], "notes": string}
+Output format, exactly, with no other text and no markdown fences:
+=== FILE: client.ts ===
+<file content>
+=== END FILE ===
+(repeat for each file)
+=== NOTES ===
+<two or three sentences on choices and known limits>
 Write exactly these four files:
 1. client.ts
    export interface Logger { info(msg: string, meta?: Record<string, unknown>): void; warn(msg: string, meta?: Record<string, unknown>): void; error(msg: string, meta?: Record<string, unknown>): void }

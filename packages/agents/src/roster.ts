@@ -52,7 +52,7 @@ export const ROSTER: readonly AgentDefinition[] = [
     id: "developer",
     name: "Developer",
     model: "moonshotai/kimi-k3.1-pro",
-    fallbacks: ["baidu/ernie-5.5-flash-preview:free"],
+    fallbacks: ["qwen/qwen3-coder", "deepseek/deepseek-v4.1-flash-1017", "baidu/ernie-5.5-flash-preview:free"],
     responsibility:
       "Generates the client, auth, pagination, errors and logging, then opens a PR.",
     why: "Kimi writes long code at a lower rate than the largest general models, which keeps the run near $1.96.",

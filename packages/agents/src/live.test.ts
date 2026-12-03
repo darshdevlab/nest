@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callModel, gatherDocs, normaliseSpec, staticReview } from "./live";
+import { callModel, gatherDocs, normaliseSpec, parseFiles, staticReview } from "./live";
 
 describe("live agents", () => {
   it("reads cost and tokens from the OpenRouter usage report and falls back on failure", async () => {
@@ -43,5 +43,12 @@ describe("live agents", () => {
     const review = staticReview([{ name: "client.ts", body: 'fetch(u, { method: "POST" }); if (s === 429) {} next_page_token' }], spec);
     expect(review.find((check) => check.name === "Read only")?.pass).toBe(false);
     expect(review.find((check) => check.name === "Pagination")?.pass).toBe(true);
+  });
+
+  it("parses file blocks from the Developer", () => {
+    const out = parseFiles("=== FILE: client.ts ===\nexport const a = 1;\n=== END FILE ===\n=== FILE: gen/sync.ts ===\n```ts\nexport const b = 2;\n```\n=== END FILE ===\n=== NOTES ===\nShort notes.");
+    expect(out.files).toEqual([{ name: "client.ts", body: "export const a = 1;\n" }, { name: "sync.ts", body: "export const b = 2;\n" }]);
+    expect(out.notes).toBe("Short notes.");
+    expect(() => parseFiles("nothing")).toThrow();
   });
 });

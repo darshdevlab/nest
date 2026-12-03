@@ -8,7 +8,9 @@ import {
   agentModels,
   callModel,
   gatherDocs,
+  ModelChainError,
   normaliseSpec,
+  parseFiles,
   runInSandbox,
   staticReview,
   type LiveDesign,
@@ -1050,6 +1052,11 @@ async function charge<T>(store: Store, run: Run, agent: string, call: ModelCall<
   run.steps.push({ id: randomUUID(), agent, state: run.state, message: what, model: call.model });
 }
 
+async function chargeFailure(store: Store, run: Run, agent: string, error: unknown) {
+  if (!(error instanceof ModelChainError) || error.costUsd <= 0) return;
+  await charge(store, run, agent, { model: "failed chain", data: null, costUsd: error.costUsd, tokensIn: error.tokensIn, tokensOut: error.tokensOut, ms: 0 }, "Model output was unusable. The cost still counts.");
+}
+
 async function liveStop(store: Store, run: Run, message: string): Promise<Run> {
   run.state = "NEEDS_HUMAN";
   run.error = message;
@@ -1127,6 +1134,7 @@ async function liveReady(store: Store, run: Run): Promise<Run> {
         maxTokens: 6000,
       });
     } catch (error) {
+      await chargeFailure(store, run, "doc-reader", error);
       return liveStop(store, run, `Doc Reader failed. ${error instanceof Error ? error.message : ""}`);
     }
     const spec = normaliseSpec(call.data, label);
@@ -1178,6 +1186,7 @@ async function liveReady(store: Store, run: Run): Promise<Run> {
         maxTokens: 3500,
       });
     } catch (error) {
+      await chargeFailure(store, run, "architect", error);
       return liveStop(store, run, `Architect failed. ${error instanceof Error ? error.message : ""}`);
     }
     const design: LiveDesign = {
@@ -1247,9 +1256,11 @@ async function liveBuild(store: Store, run: Run): Promise<Run> {
           models: agentModels("developer"),
           system: DEVELOPER_SYSTEM,
           user: `Spec:\n${JSON.stringify(spec)}\n\nLLD:\n${state.design.lld}${repair}`,
-          maxTokens: 12000,
+          maxTokens: 14000,
+          parse: parseFiles,
         });
       } catch (error) {
+        await chargeFailure(store, run, "developer", error);
         return liveStop(store, run, `Developer failed. ${error instanceof Error ? error.message : ""}`);
       }
       const files = (call.data.files ?? [])
