@@ -188,7 +188,7 @@ async function getText(url: string, fetchImpl: typeof fetch): Promise<{ text: st
 
 const READ_WORDS = [
   ["authentication", 6], ["personal access token", 8], ["access token", 4], ["api conventions", 7], ["pagination", 7],
-  ["rate limit", 7], ["current user", 9], ["users/me", 9], ["get the authenticated user", 9], ["list organization memberships", 9],
+  ["rate limit", 7], ["current user", 9], ["users/me", 9], ["authenticated user", 8], ["rest api", 3], ["api reference", 3], ["get the authenticated user", 9], ["list organization memberships", 9],
   ["organization members", 7], ["list members", 7], ["list users", 8], ["list events", 7], ["scheduled events", 5],
   ["audit", 3], ["activity", 3], ["errors", 3], ["scopes", 4], ["usage", 4], ["seats", 4], ["licen", 4],
 ] as const;
@@ -204,6 +204,36 @@ function scoreLine(line: string): number {
   return score;
 }
 
+function sameSection(href: string, start: string): boolean {
+  try {
+    const a = new URL(href).pathname.split("/").filter(Boolean).slice(0, 2).join("/");
+    const b = new URL(start).pathname.split("/").filter(Boolean).slice(0, 2).join("/");
+    return Boolean(a) && a === b;
+  } catch {
+    return false;
+  }
+}
+
+/** Keep the read sections of a long page: the intro plus headings that are not writes. */
+export function focusDocs(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const sections = text.split(/\n(?=#{2,3} )/);
+  const intro = sections.shift() ?? "";
+  const kept = [intro.slice(0, 1500)];
+  let size = kept[0].length;
+  const ranked = sections
+    .map((section, index) => ({ section, index, heading: section.split("\n")[0] ?? "" }))
+    .filter((item) => !WRITE_WORDS.test(item.heading.replace(/^#+\s*/, "")))
+    .map((item) => ({ ...item, score: scoreLine(item.heading) + (/\b(list|get)\b/i.test(item.heading) ? 2 : 0) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+  for (const item of ranked) {
+    if (size + item.section.length > limit) continue;
+    kept.push(item.section);
+    size += item.section.length;
+  }
+  return kept.join("\n");
+}
+
 export async function gatherDocs(url: string, fetchImpl: typeof fetch = fetch): Promise<{ text: string; pages: string[] }> {
   const pages: string[] = [];
   const parts: string[] = [];
@@ -216,12 +246,12 @@ export async function gatherDocs(url: string, fetchImpl: typeof fetch = fetch): 
   if (markdownUrl) {
     const md = await getText(markdownUrl, fetchImpl);
     if (md && !md.html) {
-      parts.push(`# Source ${markdownUrl}\n${md.text.slice(0, 6000)}`);
+      parts.push(`# Source ${markdownUrl}\n${focusDocs(md.text, 8000)}`);
       pages.push(markdownUrl);
     }
   }
   if (!pages.length) {
-    parts.push(`# Source ${url}\n${(first.html ? stripHtml(first.text) : first.text).slice(0, 8000)}`);
+    parts.push(`# Source ${url}\n${first.html ? stripHtml(first.text).slice(0, 8000) : focusDocs(first.text, 10000)}`);
     pages.push(url);
   }
   const origin = new URL(url).origin;
@@ -230,13 +260,14 @@ export async function gatherDocs(url: string, fetchImpl: typeof fetch = fetch): 
     const links = index.text
       .split("\n")
       .map((line) => ({ line, href: line.match(/\((https?:\/\/[^)\s]+)\)/)?.[1] ?? null, score: scoreLine(line) }))
-      .filter((item) => item.href && item.score > 0)
+      .map((item) => ({ ...item, score: item.score + (item.href && sameSection(item.href, url) ? 4 : 0) - (/\b(ssh|gpg|git clone)\b/i.test(item.line) ? 20 : 0) }))
+      .filter((item) => item.href && item.href !== url && item.score >= 4)
       .sort((a, b) => b.score - a.score)
       .slice(0, 7);
     const fetched = await Promise.all(links.map(async (item) => ({ href: item.href!, page: await getText(item.href!, fetchImpl) })));
     for (const { href, page } of fetched) {
-      if (!page || page.html) continue;
-      parts.push(`# Source ${href}\n${page.text.slice(0, 7000)}`);
+      if (!page) continue;
+      parts.push(`# Source ${href}\n${page.html ? stripHtml(page.text).slice(0, 5000) : focusDocs(page.text, 7000)}`);
       pages.push(href);
     }
   }
