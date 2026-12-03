@@ -387,7 +387,7 @@ Write exactly these four files:
 Quality bar, checked in the sandbox: the files must pass tsc --strict, the tests must pass with vitest run, and the code runs against responses shaped like the documented examples.
 - Never import a file from itself. Every call must match the callee's signature exactly; if sync.ts passes maxPages, the resources.ts functions must accept an optional maxPages and pass it to paginate.
 - Only network errors, 429 and 5xx are retried. Any other non 2xx status throws ApiError at once; make sure no catch block swallows or retries an ApiError.
-- The tests must match the code's real behaviour, including the exact URL and headers the client sends.
+- The tests must match the code's real behaviour, including the exact URL and headers the client sends. A mockResolvedValueOnce response is used up by one call: to assert two things about one rejection, call once, keep the promise (const failing = client.get(...)), then await expect(failing).rejects.toThrow(ApiError) and await expect(failing).rejects.toMatchObject({ status }). Pass maxRetries: 0 or a no op sleep in tests so they finish fast.
 Hard rules, because the code is executed with Node's built in TypeScript type stripping:
 - Import sibling files with the .ts extension, for example import { ApiClient } from "./client.ts". Use "import type" for type only imports.
 - No enums, no namespaces, no constructor parameter properties, no decorators, no default exports, no third party packages except vitest in the test file.
@@ -560,12 +560,12 @@ export async function runInSandbox(input: {
       if (install.exitCode !== 0) {
         preChecks.push({ name: "Install tools", pass: false, detail: (await install.stdout()).slice(-300) });
       } else {
-        const tsc = await box.runCommand("sh", ["-c", "cd /vercel/sandbox && npx tsc -p tsconfig.json 2>&1 | head -25"], { timeoutMs: 90_000 } as never);
+        const tsc = await box.runCommand("sh", ["-c", "cd /vercel/sandbox && npx tsc -p tsconfig.json --pretty false 2>&1 | head -25"], { timeoutMs: 90_000 } as never);
         const tscOut = (await tsc.stdout()).trim();
         preChecks.push({ name: "Typecheck (tsc strict)", pass: !/error TS\d+/.test(tscOut), detail: tscOut ? tscOut.slice(0, 900) : "No type errors." });
         const tests = await box.runCommand(
           "sh",
-          ["-c", "cd /vercel/sandbox && npx vitest run gen --reporter=dot 2>&1 | grep -vE '^\\s*$' | tail -30"],
+          ["-c", "cd /vercel/sandbox && NO_COLOR=1 FORCE_COLOR=0 npx vitest run gen --reporter=dot 2>&1 | grep -vE '^\\s*$' | tail -30"],
           { timeoutMs: 90_000 } as never,
         );
         const testOut = (await tests.stdout()).trim();
