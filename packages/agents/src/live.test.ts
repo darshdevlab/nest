@@ -62,3 +62,19 @@ describe("authHeaderName", () => {
     expect(authHeaderName("!!!")).toBe("authorization");
   });
 });
+
+describe("pull request checks", () => {
+  const runs = (list: Array<Record<string, unknown>>) => async () => new Response(JSON.stringify({ workflow_runs: list }), { status: 200 });
+  it("waits for the Nest workflow, fails on any red run, and passes only when all are green", async () => {
+    const { readPullRequestChecks } = await import("./github");
+    const input = { number: 1, sha: "abc", branch: "nest/x", token: "t", requireWorkflow: "Nest integrations" };
+    const demoOnly = await readPullRequestChecks(input, runs([{ name: "Demo", status: "completed", conclusion: "success" }]));
+    expect(demoOnly.checks[0].status).toBe("pending");
+    const running = await readPullRequestChecks(input, runs([{ name: "Nest integrations", status: "in_progress", conclusion: null }, { name: "Demo", status: "completed", conclusion: "success" }]));
+    expect(running.checks[0].status).toBe("pending");
+    const red = await readPullRequestChecks(input, runs([{ name: "Nest integrations", status: "completed", conclusion: "failure" }]));
+    expect(red.checks[0].status).toBe("fail");
+    const green = await readPullRequestChecks(input, runs([{ name: "Nest integrations", status: "completed", conclusion: "success", html_url: "https://ci" }, { name: "Demo", status: "completed", conclusion: "success" }]));
+    expect(green).toEqual({ ciUrl: "https://ci", checks: [{ name: "Nest integrations", status: "pass" }] });
+  });
+});

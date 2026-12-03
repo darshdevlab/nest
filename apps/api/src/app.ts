@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, keyUsage, continueAfterCredentials, credentialFieldsFromDocs, liveCredentialFields, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
+import { GITHUB_PR_SECRET, INTEGRATIONS_REPO, advanceLiveDelivery, githubPushAccess, DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, keyUsage, continueAfterCredentials, credentialFieldsFromDocs, liveCredentialFields, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
 import { dedupeIntegrations, integrationKey, runWithQueryStat, type Integration, type Run, type RunProduct, type RunSummary, type Store } from "@nest/db";
 import {
@@ -403,6 +403,12 @@ export function createApp(hooks?: AppHooks) {
     const summaries = (await store.listRunSummaries(userId)).filter((item) => item.integrationId === integration.id);
     const quiet = Boolean(since) && summaries.length > 0 && summaries.every((item) => QUIET_STATES.has(item.state));
     const runs = quiet ? summaries.map(summaryAsRun) : await store.listRuns(userId, integration.id);
+    // Automatic Live runs merge on green CI. Opening the integration checks CI once, so the merge never waits on a person.
+    for (const run of runs) {
+      if (!quiet && !run.simulated && run.state === "MERGE" && run.delivery?.prUrl && !run.delivery.mergeSha && run.product?.approval === "auto") {
+        Object.assign(run, await advanceLiveDelivery(store, run, 0).catch(() => run));
+      }
+    }
     if (!simulation && runs.length > 0 && runs.every((run) => run.simulated)) {
       return c.json({ error: "Integration not found." }, 404);
     }
@@ -766,6 +772,55 @@ export function createApp(hooks?: AppHooks) {
     const hint = tokenHint(key);
     await c.get("store").saveProviderKey(c.get("userId"), encryptToken(key, process.env.TOKEN_ENCRYPTION_KEY ?? ""), hint);
     return c.json({ hint });
+  });
+
+  app.get("/github-token", async (c) => {
+    const store = c.get("store");
+    const saved = (await store.listSecrets(c.get("userId"))).find((row) => row.host === GITHUB_PR_SECRET);
+    return c.json({ repo: INTEGRATIONS_REPO, hint: saved?.hint ?? null, source: process.env.GITHUB_TOKEN ? "server" : saved ? "settings" : null });
+  });
+
+  /** Saves the GitHub token DevOps uses for pull requests. Accepts a pasted token, or reuses an integration's saved token. */
+  app.post("/github-token", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { token?: unknown; fromIntegration?: unknown };
+    const store = c.get("store");
+    const userId = c.get("userId");
+    const key = process.env.TOKEN_ENCRYPTION_KEY ?? "";
+    if (!key) throw new GatewayError("TOKEN_ENCRYPTION_KEY is not configured.", "encryption");
+    let token = String(body.token ?? "").trim();
+    let hint = token ? tokenHint(token) : "";
+    if (!token && typeof body.fromIntegration === "string" && body.fromIntegration) {
+      const host = integrationSecretHost(body.fromIntegration, "api-key");
+      const stored = await store.readSecret(userId, host);
+      if (!stored) return c.json({ error: "That integration has no saved token." }, 400);
+      try {
+        token = decryptToken(stored, key);
+      } catch {
+        return c.json({ error: "That saved token could not be read. Paste it again." }, 400);
+      }
+      hint = (await store.listSecrets(userId)).find((row) => row.host === host)?.hint ?? tokenHint(token);
+    }
+    if (token.length < 8) return c.json({ error: "Add a GitHub token." }, 400);
+    const access = await githubPushAccess(token);
+    if (!access.ok) {
+      token = "";
+      return c.json({ error: access.reason, repo: INTEGRATIONS_REPO }, 400);
+    }
+    await store.saveSecret(userId, GITHUB_PR_SECRET, encryptToken(token, key), hint);
+    token = "";
+    const waiting = (await store.listRuns(userId)).filter((run) => !run.simulated && (run.state === "NEEDS_GITHUB" || run.state === "MERGE") && run.product?.gate !== "done");
+    const started = Date.now();
+    for (const run of waiting) {
+      const left = 240_000 - (Date.now() - started);
+      if (left < 20_000) break;
+      await advanceLiveDelivery(store, run, Math.min(left, 110_000)).catch(() => run);
+    }
+    return c.json({ repo: INTEGRATIONS_REPO, hint, login: access.login, source: "settings", advanced: waiting.length });
+  });
+
+  app.delete("/github-token", async (c) => {
+    await c.get("store").deleteSecret(c.get("userId"), GITHUB_PR_SECRET);
+    return c.json({ hint: null });
   });
 
   app.delete("/provider-key", async (c) => {

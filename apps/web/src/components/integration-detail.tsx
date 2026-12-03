@@ -10,6 +10,7 @@ import { runLabel } from "@/lib/run-label";
 import { api } from "@/lib/api";
 import { sanitizeUserCopy } from "@/lib/format";
 import type { IntegrationStatus } from "@/lib/integrations";
+import { lastActiveLabel } from "@/lib/last-active";
 
 interface Detail {
   integration: { id: string; app: string; name?: string; status: IntegrationStatus; lastSync: string | null };
@@ -161,7 +162,7 @@ export function IntegrationDetail({ id }: { id: string }) {
           ) : (
             detail.records.map((row) => (
               <p key={row.id} className="text-sm" data-testid="record-user">
-                {row.user} · {row.licence} · {row.lastActive} · {row.usage} logins
+                {row.user} · {row.licence} · {lastActiveLabel(row.lastActive, true)} · {row.usage} logins
               </p>
             ))
           )}

@@ -5,6 +5,7 @@ import { AgentPortrait } from "@/components/agent-portrait";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { formatSync, sanitizeUserCopy } from "@/lib/format";
+import { lastActiveLabel } from "@/lib/last-active";
 
 export interface FlowFile {
   name: string;
@@ -88,7 +89,7 @@ export function DataTable({
                 <td className="max-w-48 truncate px-2 py-2">{row.user}</td>
                 <td className="px-2 py-2">{row.licence}</td>
                 <td className="px-2 py-2">{row.role}</td>
-                <td className="px-2 py-2">{row.lastActive.slice(0, 10)}</td>
+                <td className="px-2 py-2">{lastActiveLabel(row.lastActive)}</td>
                 <td className="px-2 py-2">{row.logins}</td>
                 <td className="px-2 py-2">{row.events}</td>
               </tr>

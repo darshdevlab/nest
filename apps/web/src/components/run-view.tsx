@@ -12,6 +12,7 @@ import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api";
 import { runLabel } from "@/lib/run-label";
 import { CALENDLY_RUN_ESTIMATE, ROSTER } from "@nest/agents/roster";
+import { lastActiveLabel } from "@/lib/last-active";
 
 interface Step {
   id: string;
@@ -377,7 +378,7 @@ export function RunView({ id }: { id: string }) {
           <ul className="text-sm">
             {run.records.map((record) => (
               <li key={record.user} data-testid="record-user">
-                {record.user} · {record.licence} · {record.usage} · {record.lastActive}
+                {record.user} · {record.licence} · {record.usage} · {lastActiveLabel(record.lastActive, true)}
               </li>
             ))}
           </ul>

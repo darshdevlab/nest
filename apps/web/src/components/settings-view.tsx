@@ -33,6 +33,8 @@ export function SettingsView() {
   const [agents, setAgents] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
+  const [github, setGithub] = useState<{ repo: string; hint: string | null; source: string | null }>({ repo: "", hint: null, source: null });
+  const [githubSources, setGithubSources] = useState<Array<{ id: string; name: string }>>([]);
   const loadId = useRef(0);
 
   useEffect(() => {
@@ -57,6 +59,28 @@ export function SettingsView() {
         if (id === loadId.current) setError(reason.message);
       });
   }, []);
+
+  useEffect(() => {
+    api<{ repo: string; hint: string | null; source: string | null }>("/api/github-token").then(setGithub).catch(() => undefined);
+    api<Array<{ id: string; name: string; app?: string }>>("/api/integrations")
+      .then((rows) => setGithubSources(rows.filter((row) => /github/i.test(`${row.app ?? ""} ${row.name}`)).map((row) => ({ id: row.id, name: row.name }))))
+      .catch(() => undefined);
+  }, []);
+
+  async function saveGithub(body: Record<string, string>, form?: HTMLFormElement) {
+    setPending("github");
+    setError(null);
+    try {
+      const saved = await api<{ repo: string; hint: string; source: string; login: string | null }>("/api/github-token", { method: "POST", body: JSON.stringify(body) });
+      setGithub({ repo: saved.repo, hint: saved.hint, source: saved.source });
+      form?.reset();
+      toast(saved.login ? `GitHub connected as ${saved.login}` : "GitHub connected");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not save the GitHub token.");
+    } finally {
+      setPending(null);
+    }
+  }
 
   async function changePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -158,6 +182,33 @@ export function SettingsView() {
             Remove
           </Button>
         ) : null}
+      </Card>
+      <Card className="gap-3 rounded-2xl border border-border p-5 ring-0" data-testid="github-settings">
+        <h2 className="text-base font-semibold">GitHub for pull requests</h2>
+        <p className="text-sm text-muted-foreground">
+          DevOps opens a pull request in {github.repo || "the integrations repo"} and merges it when CI passes. The token needs Contents and Pull requests set to read and write. Stored encrypted. Last 4 only.
+        </p>
+        <p className="text-sm" data-testid="github-token-hint">
+          {github.source === "server" ? "Connected on the server" : github.hint ?? "Not connected"}
+        </p>
+        <form
+          className="flex flex-col gap-3 sm:flex-row"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            void saveGithub({ token: String(new FormData(form).get("github") ?? "") }, form);
+          }}
+        >
+          <Input name="github" type="password" autoComplete="off" aria-label="GitHub token" placeholder="GitHub token" className="flex-1" data-testid="github-token-input" required />
+          <Button type="submit" disabled={pending === "github"} data-testid="github-token-save">
+            {pending === "github" ? "Checking" : github.hint ? "Replace" : "Connect"}
+          </Button>
+        </form>
+        {githubSources.map((source) => (
+          <Button key={source.id} type="button" variant="outline" disabled={pending === "github"} data-testid="github-token-reuse" onClick={() => void saveGithub({ fromIntegration: source.id })}>
+            Use the token saved on {source.name}
+          </Button>
+        ))}
       </Card>
       <Card className="gap-3 rounded-2xl border border-border p-5 ring-0" data-tour="review">
         <h2 className="text-base font-semibold">Review policy</h2>

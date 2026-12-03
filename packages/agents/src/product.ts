@@ -948,6 +948,9 @@ export async function decideProduct(store: Store, run: Run, action: ProductActio
     return run;
   }
   if (action === "ready") {
+    if (!run.simulated && (run.state === "NEEDS_GITHUB" || run.state === "MERGE") && run.product.gate !== "done") {
+      return advanceLiveDelivery(store, run);
+    }
     const stalledLive = !run.simulated && ["SPEC", "DESIGN", "BUILD", "TEST", "NEEDS_HUMAN"].includes(run.state) && run.product.gate !== "done";
     if (run.product.gate !== "brief" && run.product.gate !== "credential" && !stalledLive) {
       throw new GatewayError("The brief is not waiting.", "gate");
@@ -1419,7 +1422,7 @@ async function liveVerify(store: Store, run: Run, ciphertext: string, deadline: 
     user: String(user.email || user.name || user.id || "unknown"),
     licence: "Seat",
     role: String(user.role ?? "member"),
-    lastActive: user.lastActive ? String(user.lastActive) : new Date(0).toISOString(),
+    lastActive: user.lastActive ? String(user.lastActive) : "",
     logins: 0,
     events: usageFor(user),
   }));
@@ -1454,11 +1457,18 @@ async function liveVerify(store: Store, run: Run, ciphertext: string, deadline: 
   const opened = await openRealPullRequest(store, run);
   await store.saveRun(run);
   if (!opened) return run;
-  return run;
+  const githubToken = await resolveGithubToken(store, run.userId);
+  if (!githubToken) return run;
+  return liveAutoMerge(store, run, githubToken, Math.min(deadline, Date.now() + 200_000));
 }
 
 async function liveMerge(store: Store, run: Run): Promise<Run> {
-  return scriptedMerge(store, run, false);
+  const token = await resolveGithubToken(store, run.userId);
+  if (!token) {
+    await talk(store, run, "orchestrator", GITHUB_WAIT);
+    return run;
+  }
+  return liveMergeWith(store, run, token, false);
 }
 
 const CI_WORKFLOW = `name: Nest CI
@@ -1473,12 +1483,168 @@ jobs:
         run: test -f users.ts && test -f users.test.ts
 `;
 
+/** Where Nest keeps the user's GitHub token for pull requests. Encrypted like every other secret. */
+export const GITHUB_PR_SECRET = "nest:github-pr";
+
+/** The token DevOps uses for pull requests: the server env first, then the one saved in Settings. */
+export async function resolveGithubToken(store: Store, userId: string): Promise<string | null> {
+  if (process.env.GITHUB_TOKEN) return process.env.GITHUB_TOKEN;
+  const stored = await store.readSecret(userId, GITHUB_PR_SECRET);
+  if (!stored) return null;
+  try {
+    return decryptToken(stored, process.env.TOKEN_ENCRYPTION_KEY ?? "");
+  } catch {
+    return null;
+  }
+}
+
+function integrationSlug(label: string) {
+  return label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "integration";
+}
+
+/** Waits for the pull request checks, then merges when they pass and the run is automatic. */
+async function liveAutoMerge(store: Store, run: Run, token: string, deadline: number): Promise<Run> {
+  const product = run.product;
+  const delivery = run.delivery;
+  if (!product || !delivery?.prUrl || !product.pr.branch) return run;
+  const { readPullRequestChecks } = await import("./github");
+  const label = await integrationLabel(store, run);
+  let status = "pending";
+  let ciUrl: string | null = product.pr.ciUrl ?? null;
+  let name = "CI";
+  for (;;) {
+    const checks = await readPullRequestChecks({ number: delivery.number, sha: delivery.headSha, branch: product.pr.branch, token, requireWorkflow: "Nest integrations" });
+    status = checks.checks[0]?.status ?? "pending";
+    name = checks.checks[0]?.name ?? name;
+    ciUrl = checks.ciUrl ?? ciUrl;
+    if (status === "pass" || status === "fail" || Date.now() + 10_000 > deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 10_000));
+  }
+  product.pr = { ...product.pr, ciUrl, checks: [{ name, status: status === "pass" ? "pass" : status === "fail" ? "fail" : "pending" }] };
+  run.delivery = { ...delivery, ci: status === "pass" ? "pass" : status === "fail" ? "fail" : "pending" };
+  await rememberPullRequest(store, run);
+  if (status === "fail") {
+    run.state = "NEEDS_HUMAN";
+    run.error = `CI failed on ${delivery.prUrl}.`;
+    const failing = await store.getIntegration(run.userId, run.integrationId);
+    if (failing) {
+      failing.status = "Failing";
+      await store.saveIntegration(failing);
+    }
+    await talk(store, run, "devops", `CI failed on ${delivery.prUrl}. I did not merge it.${ciUrl ? ` Logs: ${ciUrl}` : ""}`, "activity");
+    await notify(store, run.userId, run.integrationId, "warning", "ci", `CI failed for ${label}.`);
+    await store.saveRun(run);
+    return run;
+  }
+  if (status !== "pass") {
+    run.state = "MERGE";
+    const waiting = await store.getIntegration(run.userId, run.integrationId);
+    if (waiting) {
+      waiting.status = "Waiting for GitHub";
+      await store.saveIntegration(waiting);
+    }
+    await store.saveRun(run);
+    return run;
+  }
+  if (product.approval !== "auto") {
+    await talk(store, run, "orchestrator", `CI passed on ${delivery.prUrl}. Approve the merge when you are ready.`);
+    await store.saveRun(run);
+    return run;
+  }
+  return liveMergeWith(store, run, token, true);
+}
+
+async function liveMergeWith(store: Store, run: Run, token: string, automatic: boolean): Promise<Run> {
+  const product = run.product;
+  const delivery = run.delivery;
+  if (!product || !delivery?.prUrl) return run;
+  const { mergeIntegrationPullRequest } = await import("./github");
+  const label = await integrationLabel(store, run);
+  let merged: { sha: string };
+  try {
+    merged = await mergeIntegrationPullRequest(delivery.number, fetch, token);
+  } catch (error) {
+    run.state = "NEEDS_HUMAN";
+    run.error = `GitHub did not merge ${delivery.prUrl}: ${error instanceof Error ? error.message : "unknown error"}`;
+    await talk(store, run, "devops", run.error, "activity");
+    await store.saveRun(run);
+    return run;
+  }
+  product.pr = { ...product.pr, status: "merged", url: delivery.prUrl, mergeSha: merged.sha };
+  product.commits = [
+    ...(product.commits ?? []),
+    { id: merged.sha, url: `https://github.com/nest-integrations-demo/integrations/commit/${merged.sha}`, agent: "devops", reason: automatic ? "Merged automatically after CI passed" : "Merged after approval", at: new Date().toISOString() },
+  ];
+  run.delivery = { ...delivery, mergeSha: merged.sha, ci: "pass" };
+  run.steps.push(step("devops", `Merged ${delivery.prUrl} at ${merged.sha.slice(0, 7)}.`, "G2"));
+  await talk(store, run, "devops", `CI passed. Merged ${delivery.prUrl} at ${merged.sha.slice(0, 7)}.`, "activity");
+  await notify(store, run.userId, run.integrationId, "info", "merged", `Merged ${delivery.prUrl} for ${label}.`);
+  return livePromote(store, run);
+}
+
+/** Live promotion keeps the real rows from the live read. Nothing here is sample data. */
+async function livePromote(store: Store, run: Run): Promise<Run> {
+  const product = run.product;
+  if (!product) return run;
+  const now = new Date().toISOString();
+  const label = await integrationLabel(store, run);
+  const rows = product.rows ?? [];
+  run.g2 = "approve";
+  run.state = "MONITOR";
+  run.error = null;
+  product.gate = "done";
+  product.monitor = {
+    lastSync: now,
+    successRate: 1,
+    latencyP95: 0,
+    recordsSynced: rows.length,
+    errorRate: 0,
+    nextSync: "Every hour",
+    history: [{ at: now, status: "ok", latencyMs: 0, records: rows.length }],
+    series: [rows.length],
+  };
+  await rememberPullRequest(store, run);
+  const versions = await store.listVersions(run.userId, run.integrationId);
+  const current = versions.find((version) => version.active)?.id ?? randomUUID();
+  await store.saveVersion({ id: current, integrationId: run.integrationId, tag: "v1", active: true, plan: run.plan });
+  await store.activateVersion(run.userId, run.integrationId, current);
+  const integration = await store.getIntegration(run.userId, run.integrationId);
+  if (integration) {
+    integration.status = "Live";
+    integration.lastSync = now;
+    await store.saveIntegration(integration);
+  }
+  run.steps.push(step("monitor", `Live with ${rows.length} real records.`, "MONITOR"));
+  await talk(store, run, "orchestrator", `${label} is merged and live with ${rows.length} real ${rows.length === 1 ? "record" : "records"} from the last read.`);
+  await notify(store, run.userId, run.integrationId, "info", "promoted", `${label} is live.`);
+  await store.saveRun(run);
+  return run;
+}
+
+/** Moves a Live run past the GitHub step when it can: opens the PR once a token exists, then merges on green CI. */
+export async function advanceLiveDelivery(store: Store, run: Run, budgetMs = 200_000): Promise<Run> {
+  if (run.simulated || !run.product) return run;
+  const token = await resolveGithubToken(store, run.userId);
+  if (!token) return run;
+  const deadline = Date.now() + budgetMs;
+  if (run.state === "NEEDS_GITHUB" && !run.delivery?.prUrl) {
+    const opened = await openRealPullRequest(store, run);
+    await store.saveRun(run);
+    if (!opened) return run;
+  }
+  if ((run.state === "MERGE" || run.state === "NEEDS_GITHUB") && run.delivery?.prUrl && !run.delivery.mergeSha) {
+    return liveAutoMerge(store, run, token, deadline);
+  }
+  return run;
+}
+
 async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
   const product = run.product;
   if (!product) return false;
   if (product.pr.url && product.gate === "merge") return true;
   const label = await integrationLabel(store, run);
-  if (!process.env.GITHUB_TOKEN) {
+  const githubToken = await resolveGithubToken(store, run.userId);
+  if (!githubToken) {
     await recordSpend(store, run, "devops");
     run.steps.push(step("devops", "Waiting for GitHub access.", "REVIEW"));
     await talk(store, run, "devops", "Handing the checks to the Orchestrator.", "handoff");
@@ -1494,11 +1660,13 @@ async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
     return false;
   }
   const { publishIntegrationPullRequest, readPullRequestChecks } = await import("./github");
+  const folder = run.simulated ? "" : `integrations/${integrationSlug(label)}/`;
   const planFiles = ((run.plan as { files?: Array<{ name: string; body: string }> }).files ?? []).map((file) => ({
-    path: file.name,
+    path: `${folder}${file.name}`,
     content: file.body,
   }));
-  const files = [...planFiles, { path: ".github/workflows/nest-ci.yml", content: CI_WORKFLOW }];
+  // Live runs rely on the repo's own Nest integrations workflow, so the token never needs workflow scope.
+  const files = run.simulated ? [...planFiles, { path: ".github/workflows/nest-ci.yml", content: CI_WORKFLOW }] : planFiles;
   const named = integrationPullRequest(label, "open");
   let opened: { number: number; url: string; sha: string; branch: string };
   try {
@@ -1507,8 +1675,10 @@ async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
       body: docsAreCalendly(product.source.text) ? `Read-only ${label} users and memberships.` : `Read-only ${label}: ${subjectFrom(product.endpoints)}.`,
       files,
       branch: named.branch,
+      token: githubToken,
     });
   } catch (error) {
+    await talk(store, run, "devops", `GitHub did not accept the pull request: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}.`, "activity");
     run.state = "NEEDS_GITHUB";
     product.gate = "github";
     const blocked = await store.getIntegration(run.userId, run.integrationId);
@@ -1519,7 +1689,7 @@ async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
     await talk(store, run, "orchestrator", GITHUB_WAIT);
     return false;
   }
-  const checks = await readPullRequestChecks({ number: opened.number, sha: opened.sha, branch: opened.branch });
+  const checks = await readPullRequestChecks({ number: opened.number, sha: opened.sha, branch: opened.branch, token: githubToken });
   const ciState = checks.checks[0]?.status === "pass" || checks.checks[0]?.status === "fail" ? checks.checks[0].status : "pending";
   const patches = planFiles.map((file) => ({
     name: file.path,
@@ -1559,7 +1729,9 @@ async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
     store,
     run,
     "orchestrator",
-    "Pull request ready. Open the GitHub tab to review it, then approve the merge when you are ready.",
+    product.approval === "auto" && !run.simulated
+      ? "Pull request opened. I will merge it as soon as CI passes."
+      : "Pull request ready. Open the GitHub tab to review it, then approve the merge when you are ready.",
   );
   await notify(
     store,

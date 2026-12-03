@@ -1,4 +1,5 @@
-const REPO = "nest-integrations-demo/integrations";
+export const INTEGRATIONS_REPO = "nest-integrations-demo/integrations";
+const REPO = INTEGRATIONS_REPO;
 
 export interface GitFile {
   path: string;
@@ -33,10 +34,10 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
 }
 
 export async function publishIntegrationPullRequest(
-  input: { title: string; body: string; files: GitFile[]; branch?: string },
+  input: { title: string; body: string; files: GitFile[]; branch?: string; token?: string },
   fetchImpl: FetchLike = fetch,
 ): Promise<PullRequestResult> {
-  const token = process.env.GITHUB_TOKEN;
+  const token = input.token || process.env.GITHUB_TOKEN;
   if (!token) throw new Error("GITHUB_TOKEN is not set.");
   const auth = headers(token);
   const baseRef = await readJson(await fetchImpl(`https://api.github.com/repos/${REPO}/git/ref/heads/main`, { headers: auth }));
@@ -98,8 +99,8 @@ export async function publishIntegrationPullRequest(
   return { number: Number(pull.number), url: String(pull.html_url), sha, branch };
 }
 
-export async function mergeIntegrationPullRequest(number: number, fetchImpl: FetchLike = fetch): Promise<{ sha: string }> {
-  const token = process.env.GITHUB_TOKEN;
+export async function mergeIntegrationPullRequest(number: number, fetchImpl: FetchLike = fetch, tokenOverride?: string): Promise<{ sha: string }> {
+  const token = tokenOverride || process.env.GITHUB_TOKEN;
   if (!token) throw new Error("GITHUB_TOKEN is not set.");
   const merged = await readJson(
     await fetchImpl(`https://api.github.com/repos/${REPO}/pulls/${number}/merge`, {
@@ -112,10 +113,10 @@ export async function mergeIntegrationPullRequest(number: number, fetchImpl: Fet
 }
 
 export async function readPullRequestChecks(
-  input: { number: number; sha: string; branch: string },
+  input: { number: number; sha: string; branch: string; token?: string; requireWorkflow?: string },
   fetchImpl: FetchLike = fetch,
 ): Promise<{ ciUrl: string | null; checks: Array<{ name: string; status: string }> }> {
-  const token = process.env.GITHUB_TOKEN;
+  const token = input.token || process.env.GITHUB_TOKEN;
   const pending = `https://github.com/${REPO}/actions?query=branch%3A${encodeURIComponent(input.branch)}`;
   if (!token) return { ciUrl: null, checks: [{ name: "CI", status: "pending" }] };
   const auth = headers(token);
@@ -124,15 +125,41 @@ export async function readPullRequestChecks(
       await fetchImpl(`https://api.github.com/repos/${REPO}/actions/runs?head_sha=${input.sha}`, { headers: auth }),
     );
     const list = Array.isArray(runs.workflow_runs) ? (runs.workflow_runs as Array<Record<string, unknown>>) : [];
-    const latest = list[0];
-    if (!latest) return { ciUrl: pending, checks: [{ name: "CI", status: "pending" }] };
-    const conclusion = String(latest.conclusion ?? latest.status ?? "pending");
-    const status = conclusion === "success" ? "pass" : conclusion === "failure" ? "fail" : "pending";
+    if (!list.length) return { ciUrl: pending, checks: [{ name: "CI", status: "pending" }] };
+    if (input.requireWorkflow && !list.some((item) => item.name === input.requireWorkflow)) {
+      return { ciUrl: pending, checks: [{ name: input.requireWorkflow, status: "pending" }] };
+    }
+    // Every workflow on the head commit must finish green. The Nest integrations workflow is the one shown.
+    const main = list.find((item) => item.name === "Nest integrations") ?? list[0];
+    const failed = list.some((item) => ["failure", "cancelled", "timed_out", "action_required", "startup_failure"].includes(String(item.conclusion ?? "")));
+    const done = list.every((item) => item.status === "completed");
+    const green = done && list.every((item) => ["success", "skipped", "neutral"].includes(String(item.conclusion ?? "")));
+    const status = failed ? "fail" : green ? "pass" : "pending";
     return {
-      ciUrl: typeof latest.html_url === "string" ? latest.html_url : pending,
-      checks: [{ name: String(latest.name ?? "CI"), status }],
+      ciUrl: typeof main.html_url === "string" ? main.html_url : pending,
+      checks: [{ name: String(main.name ?? "CI"), status }],
     };
   } catch {
     return { ciUrl: pending, checks: [{ name: "CI", status: "pending" }] };
+  }
+}
+
+/** Whether a token can push to the integrations repo. Reads only; never logs the token. */
+export async function githubPushAccess(token: string, fetchImpl: FetchLike = fetch): Promise<{ ok: boolean; login: string | null; reason: string }> {
+  try {
+    const repo = await fetchImpl(`https://api.github.com/repos/${REPO}`, { headers: headers(token) });
+    if (repo.status === 401) return { ok: false, login: null, reason: "GitHub rejected this token." };
+    if (!repo.ok) return { ok: false, login: null, reason: `This token cannot see ${REPO}.` };
+    const body = (await repo.json()) as { permissions?: { push?: boolean } };
+    const user = await fetchImpl("https://api.github.com/user", { headers: headers(token) });
+    const login = user.ok ? String(((await user.json()) as { login?: string }).login ?? "") || null : null;
+    const scopes = repo.headers.get("x-oauth-scopes");
+    if (scopes !== null && !/(^|,\s*)(repo|public_repo)(\s*,|$)/.test(scopes)) {
+      return { ok: false, login, reason: "This classic token has no repo or public_repo scope, so it cannot open a pull request." };
+    }
+    if (!body.permissions?.push) return { ok: false, login, reason: `This token can read ${REPO} but cannot push to it. It needs Contents and Pull requests set to read and write.` };
+    return { ok: true, login, reason: "" };
+  } catch {
+    return { ok: false, login: null, reason: "GitHub could not be reached." };
   }
 }

@@ -6,6 +6,7 @@ import { RichEmpty } from "@/components/rich-empty";
 import { SelectField } from "@/components/select-field";
 import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
+import { lastActiveLabel } from "@/lib/last-active";
 
 interface RecordRow {
   id: string;
@@ -115,7 +116,7 @@ export function DataView() {
                   <tr key={row.id} className="border-t border-border">
                     <td className="px-4 py-3">{row.user}</td>
                     <td className="px-4 py-3">{row.licence}</td>
-                    <td className="px-4 py-3">{row.lastActive.slice(0, 10)}</td>
+                    <td className="px-4 py-3">{lastActiveLabel(row.lastActive)}</td>
                     <td className="px-4 py-3">{row.usage}</td>
                   </tr>
                 ))}
