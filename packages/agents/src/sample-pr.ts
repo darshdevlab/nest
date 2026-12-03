@@ -75,6 +75,11 @@ export function integrationPrCard(label: string, status: "open" | "merged" = "op
   return JSON.stringify({ ...integrationPullRequest(label, status), gate: status === "merged" ? "done" : "brief", commits: [] });
 }
 
+export function planPullDetail(label: string) {
+  const pr = integrationPullRequest(label);
+  return `Read ${label} users and memberships on ${pr.branch}. Merge when the gates pass.`;
+}
+
 export function integrationAlert(label: string) {
   const pr = integrationPullRequest(label, "open");
   return JSON.stringify({

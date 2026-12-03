@@ -4,7 +4,8 @@ export { advance, advanceUntilGate, decide, rollback, startRun, workflowSteps } 
 export { openChat, respondToRun } from "./chat";
 export { decideProduct, productRows, startProductRun } from "./product";
 export { credentialCardBody, credentialFieldsFromDocs } from "./credentials";
-export { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_TITLE, DEMO_PR_URL, DEMO_REPO, demoAlertBody, demoCommits, demoPrCardBody, demoPullRequest, integrationAlert, integrationPrCard, integrationPullRequest } from "./sample-pr";
+export { sanitizeStoredText, sanitizeUserCopy } from "./copy";
+export { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_TITLE, DEMO_PR_URL, DEMO_REPO, demoAlertBody, demoCommits, demoPrCardBody, demoPullRequest, integrationAlert, integrationPrCard, integrationPullRequest, planPullDetail } from "./sample-pr";
 export type { ProductAction } from "./product";
 export { settleSimulation, startSimulation } from "./simulate";
 export { SIMULATED_LABEL } from "./mock-llm";

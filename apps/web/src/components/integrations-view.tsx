@@ -89,7 +89,7 @@ export function IntegrationsView() {
               </li>
               <li className="flex gap-3 rounded-xl bg-tint/70 p-3">
                 <KeyRound className="size-5 text-primary" aria-hidden="true" />
-                <span className="text-sm">If the API needs a token, save it in Settings. Only the gateway can decrypt it.</span>
+                <span className="text-sm">If the API needs a key, enter it on the integration credential card. Settings holds the OpenRouter key and the spend and review settings.</span>
               </li>
               <li className="flex gap-3 rounded-xl bg-tint/70 p-3">
                 <SlidersHorizontal className="size-5 text-primary" aria-hidden="true" />

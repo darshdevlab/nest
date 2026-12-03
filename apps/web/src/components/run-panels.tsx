@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { AgentPortrait } from "@/components/agent-portrait";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { formatSync } from "@/lib/format";
+import { formatSync, sanitizeUserCopy } from "@/lib/format";
 
 export interface FlowFile {
   name: string;
@@ -114,7 +114,7 @@ export function DataTable({
 }
 
 function Markdown({ text }: { text: string }) {
-  const blocks = text.trim().split(/\n\n+/);
+  const blocks = sanitizeUserCopy(text).split(/\n\n+/).filter(Boolean);
   return (
     <div className="flex flex-col gap-3 text-sm break-words" data-testid="trd">
       {blocks.map((block) => {
@@ -180,8 +180,8 @@ export function RunPanels({
             <li key={step.title} className="flex items-start gap-3">
               <AgentPortrait agentId={step.agent} size="step" />
               <span>
-                <span className="text-sm font-semibold">{index + 1}. {step.title}</span>
-                <span className="block text-sm text-muted-foreground">{step.detail}</span>
+                <span className="text-sm font-semibold">{index + 1}. {sanitizeUserCopy(step.title)}</span>
+                <span className="block text-sm text-muted-foreground">{sanitizeUserCopy(step.detail)}</span>
               </span>
             </li>
           ))}
@@ -195,9 +195,9 @@ export function RunPanels({
           </div>
           <div className="rounded-xl bg-tint/60 px-3 py-3 text-sm">
             <p className="font-semibold">Auth</p>
-            <p className="text-muted-foreground">{product.auth}</p>
+            <p className="text-muted-foreground">{sanitizeUserCopy(product.auth)}</p>
             <p className="mt-2 font-semibold">Pagination</p>
-            <p className="text-muted-foreground">{product.pagination}</p>
+            <p className="text-muted-foreground">{sanitizeUserCopy(product.pagination)}</p>
           </div>
           <div className="rounded-xl bg-tint/60 px-3 py-3 text-sm">
             <p className="font-semibold">Data fields</p>
@@ -205,7 +205,7 @@ export function RunPanels({
           </div>
           <div className="rounded-xl bg-tint/60 px-3 py-3 text-sm">
             <p className="font-semibold">Risk</p>
-            <p className="text-muted-foreground">{product.risk}</p>
+            <p className="text-muted-foreground">{sanitizeUserCopy(product.risk)}</p>
           </div>
         </div>
         {product.gate === "plan" && product.approval === "ask" ? (

@@ -137,14 +137,16 @@ export function InfraView() {
       .then(setPayload)
       .catch((reason: Error) => setError(reason.message));
   }, [revision]);
+  const rows = payload?.integrations ?? [];
+  const current = rows.find((row) => row.status === "Live") ?? rows[0] ?? null;
   return (
     <div className="grid w-full gap-4 xl:grid-cols-2" data-testid="infra-page" data-tour="tour-infra">
       <div className="xl:col-span-2 rounded-[12px] border border-border bg-card p-4">
         <InfraGraph
           accent={simulation ? "#6d4cff" : "#2145ff"}
-          active={payload?.integrations.some((row) => row.status === "Live") ? "integration" : "workflow"}
-          integration={payload?.integrations[0]?.name || payload?.integrations[0]?.app || null}
-          status={payload?.integrations[0]?.status ?? null}
+          active={current ? (current.status === "Live" ? "integration" : "workflow") : null}
+          integration={current ? current.name || current.app : null}
+          status={current?.status ?? null}
         />
       </div>
       <PlatformCard title="Vercel Functions">

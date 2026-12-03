@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, credentialFieldsFromDocs, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, openChat, respondToRun, rollback, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
+import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, credentialFieldsFromDocs, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
-import { dedupeIntegrations, integrationKey, type Store } from "@nest/db";
+import { dedupeIntegrations, integrationKey, type RunProduct, type Store } from "@nest/db";
 import {
   DOCS_MAX_CHARS,
   GatewayError,
@@ -973,36 +973,28 @@ function uniqueMessages<T extends { agent: string | null; kind?: string; body: s
   });
 }
 
-function cleanUserCopy(body: string): string | null {
-  if (!/\bsample\b|in test mode|\bdummy\b|No GitHub pull request|\(sample\)/i.test(body)) return null;
-  if (body.trim().startsWith("{") && body.includes("/pull/1")) return demoPrCardBody();
-  const next = body
+function asksForKey(body: string) {
+  return /is missing .+\. Paste (?:it|each one) in the card\./i.test(body) || /needs (?:a personal access token|an API key)\. Paste it in the card/i.test(body);
+}
+
+function prepareCopy(body: string) {
+  return body
     .replace(/This is the sample Demo API\. It is visible only in Test mode\./gi, "This is the Demo API.")
     .replace(/The sample pull request for Demo API is merged and live\./gi, "Pull request #1 for Demo API is merged.")
     .replace(/Sample pull request 1 is merged\. CI items-empty passed: https:\S+/gi, "Pull request #1 is merged. CI items-empty passed.")
     .replace(/Sample sync is healthy\./gi, "Sync is healthy.")
-    .replace(/No GitHub pull request in test mode\.?/gi, "Pull request #1 is linked.")
-    .replace(/\bsample pull request\b/gi, "pull request")
-    .replace(/\bin test mode\b/gi, "")
-    .replace(/\(sample\)/gi, "")
-    .replace(/\bsample\b/gi, "")
-    .replace(/\bdummy\b/gi, "")
-    .replace(/[ \t]{2,}/g, " ")
-    .replace(/\s+([.,])/g, "$1")
-    .trim();
+    .replace(/No GitHub pull request in test mode\.?/gi, "Pull request #1 is linked.");
+}
+
+function cleanUserCopy(body: string, sample = false): string | null {
+  if (sample && body.trim().startsWith("{") && body.includes("/pull/1") && /\bsample\b|in test mode|\(sample\)/i.test(body)) return demoPrCardBody();
+  const next = sanitizeStoredText(prepareCopy(body));
   return next === body ? null : next;
 }
 
 function cleanAlert(message: string): string | null {
   if (message.includes('"title":"Pull request merged"') && message.includes("View PR")) return null;
-  if (!/No GitHub pull request|sample pull request|in test mode|\bsample\b|\bdummy\b/i.test(message)) return null;
-  if (/pull request|github|pull\/1/i.test(message)) return demoAlertBody();
-  const next = message
-    .replace(/\bsample\b/gi, "")
-    .replace(/\bin test mode\b/gi, "")
-    .replace(/\bdummy\b/gi, "")
-    .replace(/[ \t]{2,}/g, " ")
-    .trim();
+  const next = sanitizeStoredText(message);
   return next === message ? null : next;
 }
 
@@ -1010,7 +1002,117 @@ function looksLikeDemoPull(pr: { url?: string | null; branch?: string; title?: s
   return !pr || pr.url === SAMPLE_PR || pr.branch === "nest/demo-api-read" || pr.title === "Read Demo API items" || (commits ?? []).some((commit) => commit.id.startsWith("4cd831a"));
 }
 
+function sanitizeProductCopy(product: RunProduct | null, label: string, sample: boolean) {
+  if (!product) return false;
+  let changed = false;
+  const textKeys = ["trd", "hld", "lld", "auth", "risk", "pagination"] as const;
+  for (const key of textKeys) {
+    const next = sanitizeUserCopy(prepareCopy(product[key]));
+    if (next !== product[key]) {
+      product[key] = next;
+      changed = true;
+    }
+  }
+  if (product.source) {
+    const labelNext = sanitizeUserCopy(prepareCopy(product.source.label));
+    const textNext = sanitizeUserCopy(prepareCopy(product.source.text));
+    if (labelNext !== product.source.label) {
+      product.source.label = labelNext;
+      changed = true;
+    }
+    if (textNext !== product.source.text) {
+      product.source.text = textNext;
+      changed = true;
+    }
+  }
+  if (product.docApproval) {
+    for (const key of ["trd", "hld", "lld"] as const) {
+      const next = sanitizeUserCopy(prepareCopy(product.docApproval[key]));
+      if (next !== product.docApproval[key]) {
+        product.docApproval[key] = next;
+        changed = true;
+      }
+    }
+  }
+  for (const step of product.planSteps) {
+    const title = sanitizeUserCopy(prepareCopy(step.title));
+    const detail = sanitizeUserCopy(prepareCopy(step.detail));
+    if (title !== step.title) {
+      step.title = title;
+      changed = true;
+    }
+    if (detail !== step.detail) {
+      step.detail = detail;
+      changed = true;
+    }
+  }
+  for (const commit of product.commits ?? []) {
+    const reason = sanitizeUserCopy(commit.reason);
+    if (reason !== commit.reason) {
+      commit.reason = reason;
+      changed = true;
+    }
+  }
+  if (product.pr?.title) {
+    const title = sanitizeUserCopy(product.pr.title);
+    if (title !== product.pr.title) {
+      product.pr = { ...product.pr, title };
+      changed = true;
+    }
+  }
+  if (!sample) {
+    const detail = planPullDetail(label);
+    for (const step of product.planSteps) {
+      if (step.agent !== "devops" || !/nest\/|pull request/i.test(step.detail) || step.detail === detail) continue;
+      step.detail = detail;
+      changed = true;
+    }
+    if (product.pr && !product.pr.url && product.pr.branch === "nest/calendly-read") {
+      const named = integrationPullRequest(label, product.pr.status);
+      if (named.branch !== product.pr.branch) {
+        product.pr = { ...product.pr, title: named.title, branch: named.branch };
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
+async function sanitizeStoredCopy(store: Store, userId: string) {
+  const integrations = await store.listIntegrations(userId);
+  const byId = new Map(integrations.map((row) => [row.id, row]));
+  const runs = await store.listRuns(userId);
+  for (const run of runs) {
+    const integration = byId.get(run.integrationId);
+    const sample = Boolean(integration?.sample);
+    const label = integration?.name?.trim() || integration?.app || "this integration";
+    let changed = false;
+    if (run.product && sanitizeProductCopy(run.product, label, sample)) changed = true;
+    for (const step of run.steps ?? []) {
+      const next = sanitizeUserCopy(step.message);
+      if (next !== step.message) {
+        step.message = next;
+        changed = true;
+      }
+    }
+    if (changed) await store.saveRun(run);
+    const messages = await store.listMessages(userId, run.id);
+    const saved = messages.some((message) => /Token saved|I will not repeat|The key is saved/i.test(message.body));
+    for (const message of messages) {
+      let body = cleanUserCopy(message.body, sample) ?? message.body;
+      if (saved && asksForKey(body)) body = "The key is saved. I will not repeat it.";
+      if (body !== message.body) await store.updateMessageBody(userId, message.id, body);
+    }
+  }
+  const alerts = await store.listAlerts(userId);
+  for (const alert of alerts) {
+    const next = sanitizeStoredText(alert.message);
+    if (next !== alert.message) await store.updateAlertMessage(userId, alert.id, next);
+  }
+}
+
 async function backfillDemoPullRequests(store: Store, userId: string) {
+  await sanitizeStoredCopy(store, userId);
   if (!(await store.simulationEnabled(userId))) return;
   const integrations = await store.listIntegrations(userId);
   const byId = new Map(integrations.map((row) => [row.id, row]));
@@ -1055,7 +1157,7 @@ async function backfillDemoPullRequests(store: Store, userId: string) {
         });
       }
       for (const message of messages) {
-        const next = cleanUserCopy(message.body);
+        const next = cleanUserCopy(message.body, true);
         if (next) await store.updateMessageBody(userId, message.id, next);
       }
       continue;
@@ -1080,7 +1182,7 @@ async function backfillDemoPullRequests(store: Store, userId: string) {
         body = JSON.stringify({ ...(run.product.pr ?? integrationPullRequest(label, "open")), gate: run.product.gate, commits: [] });
       }
       if (body.includes("@calendly.example")) body = body.replaceAll("@calendly.example", "@cloudeagle.ai");
-      if (saved && /is missing .+\. Paste (?:it|each one) in the card\./i.test(body)) {
+      if (saved && asksForKey(body)) {
         body = "The key is saved. I will not repeat it.";
       }
       const cleaned = cleanUserCopy(body);

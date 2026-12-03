@@ -11,6 +11,7 @@ import { useToast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { AlertBody, alertHeading, CopyWithLinks, displayTitle } from "@/components/alert-copy";
 import { api } from "@/lib/api";
+import { sanitizeUserCopy } from "@/lib/format";
 import { runLabel } from "@/lib/run-label";
 
 interface ChatMessage {
@@ -513,9 +514,9 @@ export function IntegrationWorkspace({ id }: { id: string }) {
                 <InfraGraph
                   dense
                   accent={simulation ? "#6d4cff" : "#2145ff"}
-                  integration={integrationName}
-                  status={detail?.integration.status}
-                  active={detail?.integration.status === "Live" ? "integration" : "workflow"}
+                  integration={detail ? integrationName : null}
+                  status={detail?.integration.status ?? null}
+                  active={detail ? (detail.integration.status === "Live" ? "integration" : "workflow") : null}
                 />
               </div>
             </div>
@@ -579,9 +580,20 @@ export function IntegrationWorkspace({ id }: { id: string }) {
 }
 
 function retiredCredentialAsk(body: string, later: string[]) {
-  const saved = later.some((item) => /Token saved|I will not repeat/i.test(item));
+  const saved = later.some((item) => /Token saved|I will not repeat|The key is saved/i.test(item));
   if (!saved) return false;
-  return /is missing .+\. Paste (?:it|each one) in the card\./i.test(body) || body === "The key is saved. I will not repeat it.";
+  const text = sanitizeUserCopy(body);
+  return /is missing .+\. Paste (?:it|each one) in the card\./i.test(text) || /needs an API key\. Paste it in the card/i.test(text) || text === "The key is saved. I will not repeat it.";
+}
+
+function displayPlanDetail(detail: string, integrationName: string) {
+  const cleaned = sanitizeUserCopy(detail);
+  const slug = integrationName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "integration";
+  const branch = `nest/${slug}-read`;
+  if (integrationName && integrationName !== "Integration" && /nest\/[a-z0-9-]+-read/.test(cleaned) && !cleaned.includes(branch)) {
+    return `Read ${integrationName} users and memberships on ${branch}. Merge when the gates pass.`;
+  }
+  return cleaned;
 }
 
 function pastePlaceholder(label: string) {
@@ -640,7 +652,7 @@ function MessageCard({
         <ul className="mt-2 flex flex-col gap-1 text-sm text-muted-foreground">
           {product.planSteps.map((step) => (
             <li key={step.title}>
-              {step.title}. {step.detail}
+              {sanitizeUserCopy(step.title)}. {displayPlanDetail(step.detail, integrationName)}
             </li>
           ))}
         </ul>
@@ -772,7 +784,7 @@ function parseCredential(body: string): CredentialSpec {
       const fields = parsed.fields.flatMap((field) => {
         if (!field || typeof field !== "object") return [];
         const row = field as { id?: unknown; label?: unknown; endpoints?: unknown };
-        const label = String(row.label ?? "API key");
+        const label = sanitizeUserCopy(String(row.label ?? "API key")) || "API key";
         const id = String(row.id ?? label);
         const endpoints = Array.isArray(row.endpoints) ? row.endpoints.map((item) => String(item)) : [];
         return [{ id, label, endpoints }];
@@ -784,7 +796,7 @@ function parseCredential(body: string): CredentialSpec {
   }
   return {
     host: "",
-    fields: [{ id: "api-key", label: body.trim() || "API key", endpoints: [] }],
+    fields: [{ id: "api-key", label: sanitizeUserCopy(body.trim()) || "API key", endpoints: [] }],
   };
 }
 
@@ -824,7 +836,6 @@ function SideCredentials({
   const [value, setValue] = useState("");
   useEffect(() => {
     let stop = false;
-    setLoaded(false);
     api<Array<{ host: string; hint: string }>>("/api/secrets")
       .then((rows) => {
         if (stop) return;
@@ -854,16 +865,14 @@ function SideCredentials({
           const saved = Boolean(hints[field.id]);
           return (
             <li key={field.id} className="rounded-[12px] border border-border p-3">
-              <p className="text-sm font-semibold">{field.label}</p>
+              <p className="text-sm font-semibold">{sanitizeUserCopy(field.label)}</p>
               {field.endpoints?.length ? <p className="text-xs text-muted-foreground">{field.endpoints.join(", ")}</p> : null}
-              <p className="mt-1 flex items-center gap-2 text-xs">
-                {loaded ? (
+              {loaded ? (
+                <p className="mt-1 flex items-center gap-2 text-xs">
                   <span className={saved ? "font-semibold text-success-text" : "font-semibold text-warning-text"}>{saved ? "Saved" : "Missing"}</span>
-                ) : (
-                  <span className="text-muted-foreground">Checking</span>
-                )}
-                {loaded && saved ? <span className="font-mono" data-testid={`side-hint-${field.id}`}>{maskHint(hints[field.id] ?? "")}</span> : null}
-              </p>
+                  {saved ? <span className="font-mono" data-testid={`side-hint-${field.id}`}>{maskHint(hints[field.id] ?? "")}</span> : null}
+                </p>
+              ) : null}
               {replacing === field.id ? (
                 <form
                   className="mt-2 flex gap-2"
@@ -885,9 +894,11 @@ function SideCredentials({
                     onChange={(event) => setValue(event.target.value)}
                     className="h-10 min-w-0 flex-1 rounded-lg border border-border px-3 font-mono text-sm"
                   />
-                  <Button type="submit" disabled={pending || value.trim().length < minimumLength(field)}>Save</Button>
+                  {value.trim().length >= minimumLength(field) ? (
+                    <Button type="submit" disabled={Boolean(pending)} className="disabled:opacity-100">Save</Button>
+                  ) : null}
                 </form>
-              ) : (
+              ) : loaded ? (
                 <div className="mt-2 flex gap-2">
                   <button type="button" className="text-sm font-semibold text-primary" onClick={() => { setReplacing(field.id); setValue(""); }}>
                     Replace
@@ -898,7 +909,7 @@ function SideCredentials({
                     </button>
                   ) : null}
                 </div>
-              )}
+              ) : null}
             </li>
           );
         })}
@@ -926,7 +937,6 @@ function CredentialCard({
   const [hints, setHints] = useState<Record<string, string>>({});
   const [shown, setShown] = useState<Record<string, boolean>>({});
   const [replacing, setReplacing] = useState<Record<string, boolean>>({});
-  const [phase, setPhase] = useState<"idle" | "saved">("idle");
   useEffect(() => {
     api<Array<{ host: string; hint: string }>>("/api/secrets")
       .then((rows) => {
@@ -961,7 +971,6 @@ function CredentialCard({
             .map((extra) => ({ id: extra.id, label: extra.label.trim() || "Additional key", value: values[extra.id] ?? "" }))
             .filter((field) => field.value.trim()),
         ];
-        setPhase("saved");
         setValues({});
         setReplacing({});
         void onCredential(fields);
@@ -995,7 +1004,6 @@ function CredentialCard({
                   aria-label={field.label}
                   value={values[field.id] ?? ""}
                   onChange={(event) => {
-                    setPhase("idle");
                     setValues((current) => ({ ...current, [field.id]: event.target.value }));
                   }}
                   className="h-10 w-full rounded-lg border border-border bg-card pr-10 pl-3 font-mono text-sm outline-none focus:ring-2 focus:ring-primary"
@@ -1049,13 +1057,11 @@ function CredentialCard({
           <Plus className="size-4" />
           Add another key
         </Button>
-        <Button
-          type="submit"
-          data-testid="credential-save"
-          disabled={saving || !ready}
-        >
-          {saving ? "Saving" : phase === "saved" ? "Saved" : "Save"}
-        </Button>
+        {ready ? (
+          <Button type="submit" data-testid="credential-save" disabled={saving} className="disabled:opacity-100">
+            {saving ? "Saving" : "Save"}
+          </Button>
+        ) : null}
       </div>
     </form>
   );

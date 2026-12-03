@@ -25,15 +25,15 @@ export function InfraGraph({
   status?: string | null;
   dense?: boolean;
 }) {
-  const steps = [
-    ...STEPS,
-    { id: "integration", name: integration?.trim() || "Integration", role: "Integration", icon: Plug },
-  ];
+  const named = integration?.trim() ?? "";
+  const steps = named
+    ? [...STEPS, { id: "integration", name: named, role: "Integration", icon: Plug }]
+    : [...STEPS];
   return (
     <ol className="flex w-full min-w-0 flex-col" data-testid="infra-graph">
       {steps.map((step, index) => {
         const Icon = step.icon;
-        const highlighted = step.id === "integration" || step.id === active;
+        const highlighted = (step.id === "integration" && named.length > 0) || (step.id !== "integration" && step.id === active);
         const last = index === steps.length - 1;
         return (
           <li key={step.id} className="flex min-w-0 gap-3" data-testid={`infra-step-${step.id}`}>

@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card";
 import { DataTable, type FlowProduct } from "@/components/run-panels";
 import { runLabel } from "@/lib/run-label";
 import { api } from "@/lib/api";
+import { sanitizeUserCopy } from "@/lib/format";
 import type { IntegrationStatus } from "@/lib/integrations";
 
 interface Detail {
@@ -115,9 +116,9 @@ export function IntegrationDetail({ id }: { id: string }) {
           {product ? (
             <>
               <p className="text-sm font-semibold break-words">Source · {product.source.label}</p>
-              <pre className="overflow-x-auto text-sm break-words whitespace-pre-wrap text-muted-foreground">{product.source.text}</pre>
+              <pre className="overflow-x-auto text-sm break-words whitespace-pre-wrap text-muted-foreground">{sanitizeUserCopy(product.source.text)}</pre>
               <p className="text-sm font-semibold">TRD</p>
-              <pre className="overflow-x-auto text-sm break-words whitespace-pre-wrap text-muted-foreground">{product.trd}</pre>
+              <pre className="overflow-x-auto text-sm break-words whitespace-pre-wrap text-muted-foreground">{sanitizeUserCopy(product.trd)}</pre>
             </>
           ) : (
             <p className="text-sm text-muted-foreground">No documentation is stored for this integration.</p>

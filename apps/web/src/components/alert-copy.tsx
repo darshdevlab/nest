@@ -1,3 +1,5 @@
+import { sanitizeUserCopy } from "@/lib/format";
+
 export interface AlertLink {
   label: string;
   href: string;
@@ -32,7 +34,7 @@ export function alertHeading(kind: string | undefined, message: string) {
 }
 
 export function displayTitle(title: string) {
-  return title.replace(/\s*\(sample\)/gi, "").replace(/\bsample\b/gi, "").replace(/\s{2,}/g, " ").trim();
+  return sanitizeUserCopy(title);
 }
 
 export function parseAlertCopy(message: string, fallbackTitle: string): AlertCopy {
@@ -45,13 +47,17 @@ export function parseAlertCopy(message: string, fallbackTitle: string): AlertCop
             if (!link || typeof link !== "object") return [];
             const row = link as { label?: unknown; href?: unknown };
             const href = String(row.href ?? "");
-            const label = String(row.label ?? "Open");
+            const label = sanitizeUserCopy(String(row.label ?? "Open")) || "Open";
             if (!href.startsWith("https://")) return [];
             return [{ label, href }];
           })
         : [];
       if (typeof parsed.body === "string") {
-        return { title: typeof parsed.title === "string" ? parsed.title : fallbackTitle, body: parsed.body, links };
+        return {
+          title: sanitizeUserCopy(typeof parsed.title === "string" ? parsed.title : fallbackTitle) || fallbackTitle,
+          body: sanitizeUserCopy(parsed.body),
+          links,
+        };
       }
     } catch {
       /* plain text below */
@@ -67,7 +73,7 @@ export function parseAlertCopy(message: string, fallbackTitle: string): AlertCop
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\s+([.,])/g, "$1")
     .trim();
-  return { title: fallbackTitle, body, links };
+  return { title: sanitizeUserCopy(fallbackTitle) || fallbackTitle, body: sanitizeUserCopy(body), links };
 }
 
 export function CopyWithLinks({ text, className }: { text: string; className?: string }) {

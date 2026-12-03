@@ -123,6 +123,9 @@ describe("product flow", () => {
     const revised = await decideProduct(store, run, "request-changes", "Tester", "Also pull last active date");
     expect(revised.state).toBe("G1");
     expect(revised.product?.trd).toContain("Also pull last active date");
+    expect(started.product?.planSteps.find((step) => step.agent === "devops")?.detail).toBe(
+      "Read Calendly sales users and memberships on nest/calendly-sales-read. Merge when the gates pass.",
+    );
     const rejected = await decideProduct(store, revised, "reject", "Tester");
     expect(rejected.state).toBe("NEEDS_HUMAN");
     expect(await store.listRecords(userId, rejected.integrationId, "data")).toEqual([]);

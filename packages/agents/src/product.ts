@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Alert, ProductRow, Run, RunProduct, Store } from "@nest/db";
 import { GatewayError } from "@nest/gateway";
 import { credentialCardBody, credentialFieldsFromDocs, type CredentialField } from "./credentials";
-import { integrationAlert, integrationPrCard, integrationPullRequest } from "./sample-pr";
+import { integrationAlert, integrationPrCard, integrationPullRequest, planPullDetail } from "./sample-pr";
 import { ROSTER } from "./roster";
 import { simulationPlan } from "./simulate";
 
@@ -117,23 +117,24 @@ function samples(): RunProduct["samples"] {
   ];
 }
 
-function planSteps(): RunProduct["planSteps"] {
+function planSteps(label: string): RunProduct["planSteps"] {
   return [
     { agent: "doc-reader", title: "Read the docs", detail: "Pull GET /users/me and GET /organization_memberships." },
     { agent: "architect", title: "Write the design", detail: "Bearer auth, cursor pagination, six data fields, read-only risk." },
     { agent: "developer", title: "Write the client", detail: "client, auth, users, usage, pagination, errors, logging, and a test." },
     { agent: "tester", title: "Run the sandbox", detail: "Two pages, timestamps, latency, one skipped retry." },
     { agent: "qa", title: "Review the diff", detail: "No write calls and no secrets in the files." },
-    { agent: "devops", title: "Open the pull request", detail: "Branch nest/calendly-read. Merge when the gates pass." },
+    { agent: "devops", title: "Open the pull request", detail: planPullDetail(label) },
     { agent: "monitor", title: "Watch syncs", detail: "Last sync, success rate, p95 latency, and sync history." },
   ];
 }
 
-function pull(status: "open" | "merged"): RunProduct["pr"] {
+function pull(status: "open" | "merged", label: string): RunProduct["pr"] {
+  const named = integrationPullRequest(label, status);
   return {
-    title: "Read Calendly users and memberships",
-    number: 0,
-    branch: "nest/calendly-read",
+    title: named.title,
+    number: named.number,
+    branch: named.branch,
     status,
     url: null,
     mergeSha: status === "merged" ? "c0ffee" : null,
@@ -181,13 +182,13 @@ function liveMonitor(syncedAt: string): RunProduct["monitor"] {
   };
 }
 
-function buildProduct(approval: "auto" | "ask", source: RunProduct["source"], gate: RunProduct["gate"]): RunProduct {
+function buildProduct(approval: "auto" | "ask", source: RunProduct["source"], gate: RunProduct["gate"], label: string): RunProduct {
   return {
     approval,
     gate,
     source,
     trd: TRD,
-    planSteps: planSteps(),
+    planSteps: planSteps(label),
     endpoints: [
       { method: "GET", path: "/users/me" },
       { method: "GET", path: "/organization_memberships" },
@@ -200,7 +201,7 @@ function buildProduct(approval: "auto" | "ask", source: RunProduct["source"], ga
     lld: LLD,
     docApproval: null,
     commits: [],
-    pr: pull(gate === "done" || gate === "promote" ? "merged" : "open"),
+    pr: pull(gate === "done" || gate === "promote" ? "merged" : "open", label),
     monitor: gate === "done" ? liveMonitor(new Date().toISOString()) : quietMonitor(),
     rows: gate === "done" ? ROWS : [],
     samples: samples(),
@@ -323,7 +324,7 @@ export async function startProductRun(
   const halted = await store.halt(input.userId);
   const integrationId = randomUUID();
   const name = input.name.trim();
-  const product = buildProduct(input.approval, input.source, "brief");
+  const product = buildProduct(input.approval, input.source, "brief", name);
   const plan = simulationPlan("demo-happy");
   plan.files.push({ name: "usage.ts", body: USAGE, simulated: true });
   plan.files.push({ name: "users.test.ts", body: TEST, simulated: true });
@@ -495,11 +496,12 @@ async function scriptedBuild(store: Store, run: Run, automatic: boolean): Promis
   run.steps.push(step("qa", "Diff is read-only. No secret in the patch. Quality gate passed.", "REVIEW"));
   await talk(store, run, "qa", "Diff is read-only. No secret in the patch. Quality gate passed.", "activity");
   await recordSpend(store, run, "devops");
+  const label = await integrationLabel(store, run);
   if (run.simulated) {
-    product.pr = integrationPullRequest(await integrationLabel(store, run), "open");
+    product.pr = integrationPullRequest(label, "open");
     product.commits = [];
   } else {
-    product.pr = pull("open");
+    product.pr = pull("open", label);
   }
   product.gate = "merge";
   run.state = "MERGE";
@@ -518,11 +520,12 @@ async function scriptedBuild(store: Store, run: Run, automatic: boolean): Promis
 async function scriptedMerge(store: Store, run: Run, automatic: boolean): Promise<Run> {
   const product = run.product;
   if (!product) return run;
+  const label = await integrationLabel(store, run);
   if (run.simulated) {
-    product.pr = integrationPullRequest(await integrationLabel(store, run), "merged");
+    product.pr = integrationPullRequest(label, "merged");
     product.commits = [];
   } else {
-    product.pr = pull("merged");
+    product.pr = pull("merged", label);
   }
   product.gate = "promote";
   run.state = "G2";
@@ -570,11 +573,12 @@ async function publish(store: Store, run: Run) {
   const now = new Date().toISOString();
   if (run.product) {
     run.product.gate = "done";
+    const label = await integrationLabel(store, run);
     if (run.simulated) {
-      run.product.pr = integrationPullRequest(await integrationLabel(store, run), "merged");
+      run.product.pr = integrationPullRequest(label, "merged");
       run.product.commits = [];
     } else {
-      run.product.pr = pull("merged");
+      run.product.pr = pull("merged", label);
     }
     run.product.rows = ROWS;
     run.product.monitor = liveMonitor(now);

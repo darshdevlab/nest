@@ -1,14 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { sanitizeUserCopy } from "@/lib/format";
 
 function visibleDoc(text: string) {
-  return text
+  return sanitizeUserCopy(text)
     .replace(/https:\/\/[^\s)]+/g, "")
-    .replace(/\s*\(sample\)/gi, "")
-    .replace(/\bin test mode\b/gi, "")
-    .replace(/\bsample\b/gi, "")
-    .replace(/\bdummy\b/gi, "")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\s+([.,])/g, "$1")
     .trim();
@@ -34,7 +31,7 @@ export function DocumentReader({
 }) {
   function download() {
     const blob = new Blob(
-      [`%PDF-1.1\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n${title}\n\n${markdown}`],
+      [`%PDF-1.1\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n${visibleDoc(title)}\n\n${visibleDoc(markdown)}`],
       { type: "application/pdf" },
     );
     const url = URL.createObjectURL(blob);
