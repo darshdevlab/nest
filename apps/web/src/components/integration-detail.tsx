@@ -45,6 +45,20 @@ export function IntegrationDetail({ id }: { id: string }) {
     };
   }, [id, tick]);
 
+  useEffect(() => {
+    if (tab !== "Code") return;
+    let live = true;
+    api<Detail>(`/api/integrations/${id}?code=1`)
+      .then((next) => {
+        if (!live) return;
+        setDetail((current) => (current ? { ...current, code: next.code } : next));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [id, tab, tick]);
+
   async function rollback() {
     await api(`/api/integrations/${id}/rollback`, { method: "POST" });
     setTick((value) => value + 1);

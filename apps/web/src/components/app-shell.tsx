@@ -18,6 +18,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { CloudEagleWordmark } from "@/components/wordmark";
 import { ApiError, api } from "@/lib/api";
 import { rememberProfile } from "@/lib/session-profile";
+import { usePoll } from "@/lib/use-poll";
 
 const nav = [
   { href: "/integrations", label: "Integrations", icon: Plug, tour: "tour-integrations" },
@@ -57,13 +58,18 @@ export function AppShell({
   const [drawer, setDrawer] = useState(false);
   const pathname = usePathname();
 
+  usePoll(async () => {
+    try {
+      const body = await api<{ count: number }>("/api/alerts/unread-count");
+      setUnread(body.count);
+      return body.count;
+    } catch {
+      setUnread(0);
+      return 0;
+    }
+  }, 30_000, { enabled: ready });
+
   useEffect(() => {
-    let timer = 0;
-    const refreshAlerts = () => {
-      api<Array<{ read?: boolean }>>("/api/alerts")
-        .then((rows) => setUnread(rows.filter((row) => row.read === false).length))
-        .catch(() => setUnread(0));
-    };
     api<{
       name: string;
       email: string;
@@ -83,13 +89,10 @@ export function AppShell({
         setTourCompleted(session.tourCompleted);
         setSimulation(session.simulation);
         setReady(true);
-        refreshAlerts();
-        timer = window.setInterval(refreshAlerts, 2000);
       })
       .catch((reason: Error) => {
         if (reason instanceof ApiError && reason.status === 401) window.location.replace("/");
       });
-    return () => window.clearInterval(timer);
   }, []);
 
   async function updateSimulation(enabled: boolean) {
@@ -104,8 +107,8 @@ export function AppShell({
       setSimulation(body.enabled);
       setRevision((value) => value + 1);
       if (/^\/integrations\/[^/]+/.test(pathname)) window.location.assign("/integrations");
-      api<Array<{ read?: boolean }>>("/api/alerts")
-        .then((rows) => setUnread(rows.filter((row) => row.read === false).length))
+      api<{ count: number }>("/api/alerts/unread-count")
+        .then((body) => setUnread(body.count))
         .catch(() => setUnread(0));
     } catch {
       setSimulation(previous);

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { RichEmpty } from "@/components/rich-empty";
 import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
 import { formatSync } from "@/lib/format";
+import { usePoll } from "@/lib/use-poll";
 
 interface Monitor {
   lastSync: string | null;
@@ -27,16 +28,17 @@ export function MonitoringView() {
   const [error, setError] = useState<string | null>(null);
   const { revision } = useSimulation();
 
-  useEffect(() => {
-    const load = () => {
-      api<Row[]>("/api/monitoring")
-        .then(setRows)
-        .catch((reason: Error) => setError(reason.message));
-    };
-    load();
-    const timer = window.setInterval(load, 2000);
-    return () => window.clearInterval(timer);
-  }, [revision]);
+  usePoll(async () => {
+    try {
+      const next = await api<Row[]>("/api/monitoring");
+      setRows(next);
+      setError(null);
+      return next;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Monitoring failed.");
+      return null;
+    }
+  }, 30_000, { enabled: true, resetKey: revision });
 
   return (
     <div className="flex w-full flex-col gap-4" data-testid="monitoring-page" data-tour="tour-monitoring">

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { usePoll } from "@/lib/use-poll";
 import { motion } from "motion/react";
 import { AgentPortrait } from "@/components/agent-portrait";
 import { RunChat, type ChatMessage } from "@/components/run-chat";
@@ -82,26 +83,22 @@ export function RunView({ id }: { id: string }) {
   const [shown, setShown] = useState(1);
   const revision = useRef(0);
 
-  useEffect(() => {
-    let stop = false;
-    async function tick() {
-      const seen = revision.current;
-      try {
-        const body = await api<{ run: Run; audit: AuditRow[]; messages: ChatMessage[] }>(`/api/runs/${id}`);
-        if (stop || seen !== revision.current) return;
-        setRun(body.run);
-        setAudit(body.audit);
-        setMessages(body.messages);
-        if (!settled.has(body.run.state)) window.setTimeout(() => void tick(), 1500);
-      } catch (reason) {
-        if (!stop) setError(reason instanceof Error ? reason.message : "Run failed.");
-      }
+  const live = !run || !settled.has(run.state);
+  usePoll(async () => {
+    const seen = revision.current;
+    try {
+      const body = await api<{ run: Run; audit: AuditRow[]; messages: ChatMessage[] }>(`/api/runs/${id}`);
+      if (seen !== revision.current) return body.run.state;
+      setRun(body.run);
+      setAudit(body.audit);
+      setMessages(body.messages);
+      setError(null);
+      return body.run.state;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Run failed.");
+      return "error";
     }
-    void tick();
-    return () => {
-      stop = true;
-    };
-  }, [id]);
+  }, 3_000, { enabled: live, resetKey: id });
 
   const runId = run?.id ?? "";
   const stepCount = run?.steps.length ?? 0;

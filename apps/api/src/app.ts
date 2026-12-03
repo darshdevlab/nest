@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, continueAfterCredentials, credentialFieldsFromDocs, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
-import { dedupeIntegrations, integrationKey, type Integration, type Run, type RunProduct, type Store } from "@nest/db";
+import { dedupeIntegrations, integrationKey, runWithQueryStat, type Integration, type Run, type RunProduct, type RunSummary, type Store } from "@nest/db";
 import {
   DOCS_MAX_CHARS,
   GatewayError,
@@ -84,6 +84,66 @@ function publicError(error: unknown): { body: { error: string; code?: string }; 
 
 type Vars = { store: Store; userId: string; email: string; name: string };
 
+export const latestQueryStat = { queries: 0, writes: 0, bytes: 0 };
+
+const READ_METHODS = new Set([
+  "listIntegrations",
+  "getIntegration",
+  "listRuns",
+  "listRunSummaries",
+  "getRun",
+  "loadRun",
+  "listVersions",
+  "listAudit",
+  "halt",
+  "reviewPolicy",
+  "tourCompleted",
+  "simulationEnabled",
+  "sampleHidden",
+  "readFlags",
+  "sampleVersion",
+  "listAlerts",
+  "listApprovals",
+  "listRecords",
+  "listSecrets",
+  "readSecret",
+  "membership",
+  "listMessages",
+  "latestMessageAt",
+  "listSpend",
+  "listMemories",
+  "listLessons",
+  "listDecisions",
+  "providerKeyHint",
+  "readProviderKey",
+]);
+
+function memoStore(store: Store): Store {
+  const cache = new Map<string, Promise<unknown>>();
+  return new Proxy(store, {
+    get(target, prop, receiver) {
+      if (typeof prop !== "string") return Reflect.get(target, prop, receiver);
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== "function") return value;
+      const call = value as (...args: unknown[]) => unknown;
+      if (!READ_METHODS.has(prop)) {
+        return (...args: unknown[]) => {
+          cache.clear();
+          return call.apply(target, args);
+        };
+      }
+      return (...args: unknown[]) => {
+        const key = `${prop}:${JSON.stringify(args)}`;
+        const hit = cache.get(key);
+        if (hit) return hit;
+        const pending = Promise.resolve(call.apply(target, args));
+        cache.set(key, pending);
+        return pending;
+      };
+    },
+  }) as Store;
+}
+
 export function createApp(hooks?: AppHooks) {
   const app = new Hono<{ Variables: Vars }>().basePath("/api");
 
@@ -109,7 +169,20 @@ export function createApp(hooks?: AppHooks) {
   app.all("/auth/*", async (c) => {
     try {
       const auth = await getAuth();
-      return auth.handler(c.req.raw);
+      const response = await auth.handler(c.req.raw);
+      if (c.req.method === "POST" && c.req.path.endsWith("/sign-in/email") && response.ok) {
+        const cookie = (response.headers.getSetCookie?.() ?? []).map((item) => item.split(";")[0]).join("; ");
+        if (cookie) {
+          const headers = new Headers(c.req.raw.headers);
+          headers.set("cookie", cookie);
+          const session = await auth.api.getSession({ headers });
+          if (session) {
+            const store = await getStore();
+            await ensureAccountReady(store, session.user.id, session.user.name);
+          }
+        }
+      }
+      return response;
     } catch (error) {
       const mapped = publicError(error);
       return c.json(mapped.body, mapped.status as 503);
@@ -118,36 +191,47 @@ export function createApp(hooks?: AppHooks) {
 
   app.use("*", async (c, next) => {
     if (c.req.path === "/api/health" || c.req.path.startsWith("/api/auth/")) return next();
-    let store: Store;
-    try {
-      store = await getStore();
-    } catch (error) {
-      const mapped = publicError(error);
-      return c.json(mapped.body, mapped.status as 503);
-    }
-    const auth = await getAuth();
-    const session = await auth.api.getSession({ headers: c.req.raw.headers });
-    if (!session) return c.json({ error: "Sign in required." }, 401);
-    c.set("store", store);
-    c.set("userId", session.user.id);
-    c.set("email", session.user.email);
-    c.set("name", session.user.name);
-    await ensureSample(store, session.user.id, session.user.name);
-    await backfillDemoPullRequests(store, session.user.id);
-    return next();
+    return runWithQueryStat(async (stat) => {
+      let store: Store;
+      try {
+        store = await getStore();
+      } catch (error) {
+        const mapped = publicError(error);
+        return c.json(mapped.body, mapped.status as 503);
+      }
+      const auth = await getAuth();
+      const session = await auth.api.getSession({ headers: c.req.raw.headers });
+      if (!session) return c.json({ error: "Sign in required." }, 401);
+      c.set("store", memoStore(store));
+      c.set("userId", session.user.id);
+      c.set("email", session.user.email);
+      c.set("name", session.user.name);
+      await next();
+      latestQueryStat.queries = stat.queries;
+      latestQueryStat.writes = stat.writes;
+      latestQueryStat.bytes = stat.bytes;
+      if (process.env.NODE_ENV === "development") {
+        console.info(`nest ${c.req.method} ${c.req.path} queries=${stat.queries} writes=${stat.writes} bytes=${stat.bytes}`);
+      }
+      return undefined;
+    });
   });
 
   app.get("/session", async (c) => {
-    const membership = await c.get("store").membership(c.get("userId"));
     const store = c.get("store");
+    const userId = c.get("userId");
+    const flags = await store.readFlags(userId);
+    if (flags.sampleVersion < SAMPLE_VERSION) await ensureAccountReady(store, userId, c.get("name"), flags.sampleVersion);
+    const fresh = flags.sampleVersion < SAMPLE_VERSION ? await store.readFlags(userId) : flags;
+    const membership = await store.membership(userId);
     return c.json({
       email: c.get("email"),
       name: c.get("name"),
       organization: membership?.organization ?? null,
       role: membership?.role ?? null,
       llm: usingOpenRouter() ? "openrouter" : "mock",
-      tourCompleted: await store.tourCompleted(c.get("userId")),
-      simulation: await store.simulationEnabled(c.get("userId")),
+      tourCompleted: fresh.tourCompleted,
+      simulation: fresh.simulation,
     });
   });
 
@@ -313,24 +397,28 @@ export function createApp(hooks?: AppHooks) {
     if (!integration) return c.json({ error: "Integration not found." }, 404);
     const simulation = await store.simulationEnabled(userId);
     if (!simulation && integration.sample) return c.json({ error: "Integration not found." }, 404);
-    const [versions, records, runs] = await Promise.all([
-      store.listVersions(userId, integration.id),
-      store.listRecords(userId, integration.id, "data"),
-      store.listRuns(userId, integration.id),
-    ]);
+    const since = c.req.query("since") ?? "";
+    const wantCode = c.req.query("code") === "1";
+    const summaries = (await store.listRunSummaries(userId)).filter((item) => item.integrationId === integration.id);
+    const quiet = Boolean(since) && summaries.length > 0 && summaries.every((item) => QUIET_STATES.has(item.state));
+    const runs = quiet ? summaries.map(summaryAsRun) : await store.listRuns(userId, integration.id);
     if (!simulation && runs.length > 0 && runs.every((run) => run.simulated)) {
       return c.json({ error: "Integration not found." }, 404);
     }
+    const shownIntegration = honestIntegration(integration, runs);
+    const stamps = await Promise.all(runs.map((run) => store.latestMessageAt(userId, run.id)));
+    const latestChat = stamps.filter(Boolean).sort().at(-1) ?? "";
+    const alertRows = await visibleAlerts(store, userId);
+    const alerts = alertRows.filter((alert) => alert.integrationId === integration.id);
+    const alertStamp = alerts.map((alert) => `${alert.id}:${alert.read ? 1 : 0}`).join(",");
+    const etag = `W/"${shownIntegration.status}:${runs.map((run) => `${run.id}:${run.state}`).join(",")}:${latestChat}:${alertStamp}"`;
+    if (c.req.header("if-none-match") === etag) return c.body(null, 304);
+    const chatLists = await Promise.all(runs.map((run) => store.listMessages(userId, run.id, since || undefined)));
+    let chats = uniqueMessages(chatLists.flat())
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .slice(-200);
     const productRun = newest(runs.filter((run) => run.product));
-    const alerts = (await visibleAlerts(store, userId)).filter((alert) => alert.integrationId === integration.id);
-    const chats = uniqueMessages(
-      (
-        await Promise.all(runs.map((run) => store.listMessages(userId, run.id)))
-      ).flat(),
-    );
-    const accountRuns = await store.listRuns(userId);
-    const shownIntegration = honestIntegration(integration, accountRuns);
-    let product = productRun?.product ?? null;
+    let product = quiet ? null : (productRun?.product ?? null);
     if (product && !product.pr?.url) {
       const inventedRows = product.rows.some((row) => row.user.includes("ava.patel") || row.user.includes("leo.nguyen"));
       product = {
@@ -341,26 +429,32 @@ export function createApp(hooks?: AppHooks) {
         monitor: honestMonitor(product.monitor, false) as RunProduct["monitor"],
       };
     }
+    const hasPullRequest = Boolean(product?.pr?.url ?? runs.some((run) => run.product?.pr?.url));
+    if (!hasPullRequest) {
+      chats = chats.flatMap((message) => {
+        if (message.kind === "uat" || message.kind === "pr" || /ava\.patel|Sandbox UAT|success rate 98%|p95 140/.test(message.body)) return [];
+        if (message.role === "agent" && /version \d+ is live|merge approved|in production|promoted|approve production|approve the merge|checks passed/i.test(message.body)) return [];
+        if (/GITHUB_TOKEN|nest-integrations-demo/.test(message.body)) {
+          return [{ ...message, body: "Waiting for GitHub access to open the pull request. Ask your admin to connect GitHub in Settings." }];
+        }
+        return [message];
+      });
+    }
+    const versions = quiet ? [] : await store.listVersions(userId, integration.id);
+    const rawRecords = quiet ? [] : await store.listRecords(userId, integration.id, "data");
+    c.header("etag", etag);
     return c.json({
       integration: shownIntegration,
       versions,
-      records: product?.pr?.url ? records : records.filter((row) => !/ava\.patel|leo\.nguyen|mina\.okafor/.test(row.user)),
+      records: hasPullRequest ? rawRecords : rawRecords.filter((row) => !/ava\.patel|leo\.nguyen|mina\.okafor/.test(row.user)),
       runId: productRun?.id ?? runs.at(-1)?.id ?? null,
       runs: runs.map((run) => ({ id: run.id, state: run.state, scenario: run.scenario })),
       product,
-      code: productRun?.plan ?? null,
+      code: wantCode && !quiet ? (productRun?.plan ?? null) : null,
       alerts,
-      chats: product?.pr?.url
-        ? chats
-        : chats.flatMap((message) => {
-            if (message.kind === "uat" || message.kind === "pr" || /ava\.patel|Sandbox UAT|success rate 98%|p95 140/.test(message.body)) return [];
-            if (message.role === "agent" && /version \d+ is live|merge approved|in production|promoted|approve production|approve the merge|checks passed/i.test(message.body)) return [];
-            if (/GITHUB_TOKEN|nest-integrations-demo/.test(message.body)) {
-              return [{ ...message, body: "Waiting for GitHub access to open the pull request. Ask your admin to connect GitHub in Settings." }];
-            }
-            return [message];
-          }),
-      credentials: productRun?.product
+      quiet,
+      chats,
+      credentials: !quiet && productRun?.product
         ? credentialFieldsFromDocs(`${productRun.product.source.text}\n${productRun.product.auth}`)
         : [],
     });
@@ -375,8 +469,13 @@ export function createApp(hooks?: AppHooks) {
     const store = c.get("store");
     const run = await store.getRun(c.get("userId"), c.req.param("id"));
     if (!run) return c.json({ error: "Run not found." }, 404);
-    const audit = await store.listAudit(c.get("userId"), run.id);
-    const messages = await openChat(store, run);
+    const since = c.req.query("since") || undefined;
+    const audit = await store.listAudit(c.get("userId"), run.id, since);
+    const messages = since ? await store.listMessages(c.get("userId"), run.id, since) : await openChat(store, run);
+    const latest = messages.at(-1)?.createdAt ?? since ?? run.createdAt ?? "";
+    const etag = `W/"${run.state}:${latest}:${audit.length}"`;
+    if (!since && c.req.header("if-none-match") === etag) return c.body(null, 304);
+    c.header("etag", etag);
     return c.json({ run, audit, messages });
   });
 
@@ -464,14 +563,24 @@ export function createApp(hooks?: AppHooks) {
 
   app.get("/audit", async (c) => {
     const store = c.get("store");
-    const events = (await store.listAudit(c.get("userId"))).filter((event) => event.decision !== "simulated-run");
+    const since = c.req.query("since") || undefined;
+    const events = (await store.listAudit(c.get("userId"), undefined, since)).filter((event) => event.decision !== "simulated-run");
     if (await store.simulationEnabled(c.get("userId"))) return c.json(events);
-    const runs = await store.listRuns(c.get("userId"));
+    const runs = await runViews(store, c.get("userId"));
     const hidden = new Set(runs.filter((run) => run.simulated).map((run) => run.id));
     return c.json(events.filter((event) => !event.runId || !hidden.has(event.runId)));
   });
 
-  app.get("/alerts", async (c) => c.json(await visibleAlerts(c.get("store"), c.get("userId"))));
+  app.get("/alerts/unread-count", async (c) => {
+    const rows = await visibleAlerts(c.get("store"), c.get("userId"));
+    return c.json({ count: rows.filter((row) => row.read === false).length });
+  });
+
+  app.get("/alerts", async (c) => {
+    const since = c.req.query("since") ?? "";
+    const rows = await visibleAlerts(c.get("store"), c.get("userId"));
+    return c.json(since ? rows.filter((row) => row.createdAt > since) : rows);
+  });
 
   app.post("/alerts/read", async (c) => {
     await c.get("store").markAlertsRead(c.get("userId"));
@@ -484,7 +593,7 @@ export function createApp(hooks?: AppHooks) {
   });
 
   app.get("/cost", async (c) => {
-    const runs = await c.get("store").listRuns(c.get("userId"));
+    const runs = await runViews(c.get("store"), c.get("userId"));
     const spentUsd = runs.reduce((sum, run) => sum + run.costUsd, 0);
     return c.json({
       spentUsd,
@@ -494,7 +603,7 @@ export function createApp(hooks?: AppHooks) {
   });
 
   app.get("/agents", async (c) => {
-    const runs = await c.get("store").listRuns(c.get("userId"));
+    const runs = await runViews(c.get("store"), c.get("userId"));
     const latest = [...runs].reverse().find((run) => run.steps.length > 0) ?? null;
     const active = latest && !["MONITOR", "HALTED", "NEEDS_GITHUB", "G1", "NEEDS_TOKEN"].includes(latest.state) ? latest.steps.at(-1)?.agent : null;
     return c.json(
@@ -688,7 +797,7 @@ export function createApp(hooks?: AppHooks) {
       const found = await store.listRecords(userId, row.id, "data");
       if (found.length >= records.length) records = found;
     }
-    const run = chosen ? [...(await store.listRuns(userId))].reverse().find((item) => item.integrationId === chosen.id && item.product) : null;
+    const run = chosen ? [...(await runViews(store, userId))].reverse().find((item) => item.integrationId === chosen.id && item.product) : null;
     const real = Boolean(run?.product?.pr?.url);
     return c.json({
       integrations,
@@ -702,7 +811,7 @@ export function createApp(hooks?: AppHooks) {
     const userId = c.get("userId");
     const all = await visibleIntegrations(store, userId);
     const integrations = all;
-    const runs = await store.listRuns(userId);
+    const runs = await runViews(store, userId);
     const rows = integrations.map((integration) => {
       const ids = new Set(all.filter((row) => integrationKey(row) === integrationKey(integration)).map((row) => row.id));
       const family = [...runs].reverse().filter((item) => ids.has(item.integrationId) && item.product);
@@ -727,7 +836,7 @@ export function createApp(hooks?: AppHooks) {
       .catch((error: unknown) => ({ ok: false, latencyMs: Date.now() - githubStarted, error: error instanceof Error ? error.message : "Check failed" }));
     const all = await visibleIntegrations(store, userId);
     const integrations = all;
-    const runs = await store.listRuns(userId);
+    const runs = await runViews(store, userId);
     const simulation = await store.simulationEnabled(userId);
     const eventRuns = simulation ? runs : runs.filter((run) => !run.simulated);
     const workflow = process.env.NEST_WORKFLOW === "inline" ? "inline" : "vercel";
@@ -949,29 +1058,88 @@ function honestMonitor(monitor: RunProduct["monitor"] | null | undefined, hasPul
   };
 }
 
-async function visibleIntegrations(store: Store, userId: string) {
+const QUIET_STATES = new Set(["MONITOR", "HALTED", "NEEDS_HUMAN", "NEEDS_GITHUB", "NEEDS_TOKEN"]);
+
+function summaryAsRun(summary: RunSummary): Run {
+  const product = summary.hasProduct
+    ? ({
+        gate: (summary.gate ?? "done") as RunProduct["gate"],
+        pr: {
+          title: "",
+          number: 0,
+          branch: "",
+          status: "open",
+          checks: [],
+          files: [],
+          url: summary.prUrl,
+        },
+        monitor: summary.monitor ?? {
+          lastSync: null,
+          successRate: 0,
+          latencyP95: 0,
+          recordsSynced: 0,
+          errorRate: 0,
+          nextSync: "",
+          history: [],
+          series: [],
+        },
+      } as unknown as RunProduct)
+    : null;
+  return {
+    id: summary.id,
+    userId: "",
+    integrationId: summary.integrationId,
+    state: summary.state,
+    scenario: summary.scenario,
+    mode: summary.mode,
+    spec: summary.specApp ? { app: summary.specApp } : null,
+    design: null,
+    plan: null,
+    sandbox: summary.sandboxOk ? { ok: true } : null,
+    records: [],
+    costUsd: summary.costUsd,
+    tokensIn: 0,
+    tokensOut: 0,
+    testLoops: 0,
+    qaLoops: 0,
+    toolCalls: 0,
+    g1: null,
+    g2: null,
+    error: null,
+    simulated: summary.simulated,
+    steps: summary.lastAgent ? [{ id: "last", agent: summary.lastAgent, state: summary.state, message: "", model: null }] : [],
+    product,
+    createdAt: summary.createdAt ?? undefined,
+  };
+}
+
+async function runViews(store: Store, userId: string): Promise<Run[]> {
+  return (await store.listRunSummaries(userId)).map(summaryAsRun);
+}
+
+async function visibleIntegrations(store: Store, userId: string, runs?: Run[]) {
   const rows = dedupeIntegrations(await store.listIntegrations(userId)).sort(
     (a, b) => Number(Boolean(a.sample)) - Number(Boolean(b.sample)),
   );
-  const runs = await store.listRuns(userId);
+  const view = runs ?? (await runViews(store, userId));
   const visible = (await store.simulationEnabled(userId))
     ? rows
     : rows.filter((row) => {
         if (row.sample) return false;
-        const own = runs.filter((run) => run.integrationId === row.id);
+        const own = view.filter((run) => run.integrationId === row.id);
         return own.some((run) => !run.simulated);
       });
-  return visible.map((row) => honestIntegration(row, runs));
+  return visible.map((row) => honestIntegration(row, view));
 }
 
-async function visibleAlerts(store: Store, userId: string) {
+async function visibleAlerts(store: Store, userId: string, runs?: Run[]) {
   const alerts = await store.listAlerts(userId);
-  const runs = await store.listRuns(userId);
-  const shown = new Set((await visibleIntegrations(store, userId)).map((row) => row.id));
+  const view = runs ?? (await runViews(store, userId));
+  const shown = new Set((await visibleIntegrations(store, userId, view)).map((row) => row.id));
   const simulation = await store.simulationEnabled(userId);
   return alerts.filter((alert) => {
     if (alert.integrationId && !shown.has(alert.integrationId) && !simulation) return false;
-    const run = [...runs].reverse().find((item) => item.integrationId === alert.integrationId && item.product);
+    const run = [...view].reverse().find((item) => item.integrationId === alert.integrationId && item.product);
     if (!simulation && run?.simulated) return false;
     if (!simulation && alert.kind === "deleted" && !/\bin live\b/i.test(alert.message)) return false;
     if (run?.product?.pr?.url) return true;
@@ -1137,7 +1305,27 @@ function sampleTranscript(now: number) {
   ];
 }
 
+const SAMPLE_VERSION = 1;
 const sampleSeeds = new Map<string, Promise<void>>();
+
+async function ensureAccountReady(store: Store, userId: string, owner: string, knownVersion?: number) {
+  const current = sampleSeeds.get(userId);
+  if (current) return current;
+  const job = (async () => {
+    const version = knownVersion ?? (await store.sampleVersion(userId));
+    if (version >= SAMPLE_VERSION) return;
+    const fresh = await store.sampleVersion(userId);
+    if (fresh >= SAMPLE_VERSION) return;
+    await writeSample(store, userId, owner);
+    await backfillDemoPullRequests(store, userId);
+    await store.setSampleVersion(userId, SAMPLE_VERSION);
+  })();
+  sampleSeeds.set(userId, job);
+  void job.finally(() => {
+    if (sampleSeeds.get(userId) === job) sampleSeeds.delete(userId);
+  });
+  return job;
+}
 
 function uniqueMessages<T extends { agent: string | null; kind?: string; body: string }>(messages: T[]) {
   const seen = new Set<string>();
@@ -1450,14 +1638,24 @@ async function writeSample(store: Store, userId: string, owner: string) {
   if (key) {
     const apiKey = "sample-api-key-4821";
     const workspace = "workspace-demo-1904";
-    await store.saveSecret(userId, integrationSecretHost(id, "api-key"), encryptToken(apiKey, key), tokenHint(apiKey));
-    await store.saveSecret(userId, integrationSecretHost(id, "workspace-id"), encryptToken(workspace, key), tokenHint(workspace));
+    const apiHost = integrationSecretHost(id, "api-key");
+    const workspaceHost = integrationSecretHost(id, "workspace-id");
+    if (!(await store.readSecret(userId, apiHost))) {
+      await store.saveSecret(userId, apiHost, encryptToken(apiKey, key), tokenHint(apiKey));
+    }
+    if (!(await store.readSecret(userId, workspaceHost))) {
+      await store.saveSecret(userId, workspaceHost, encryptToken(workspace, key), tokenHint(workspace));
+    }
   }
   const runs = await store.listRuns(userId, id);
-  const runId = runs[0]?.id ?? `demo_run_${userId}`;
   const prior = runs[0];
+  const runId = prior?.id ?? `demo_run_${userId}`;
   const product = sampleProduct(syncedAt);
-  await store.saveRun({
+  const expectedIds = new Set(product.commits.map((commit) => commit.id));
+  const actualIds = new Set((prior?.product?.commits ?? []).map((commit) => commit.id));
+  const sameCommits = expectedIds.size === actualIds.size && [...expectedIds].every((commitId) => actualIds.has(commitId));
+  const samePull = prior?.product?.pr?.url === SAMPLE_PR && sameCommits;
+  if (!samePull) await store.saveRun({
     id: runId,
     userId,
     integrationId: id,

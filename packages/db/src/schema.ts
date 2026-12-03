@@ -70,6 +70,7 @@ export const systemFlags = ctl.table("system_flags", {
   tourCompleted: boolean("tour_completed").notNull().default(false),
   simulation: boolean("simulation").notNull().default(true),
   sampleHidden: boolean("sample_hidden").notNull().default(false),
+  sampleVersion: integer("sample_version").notNull().default(0),
 });
 
 export const integrations = ctl.table("integrations", {
@@ -132,6 +133,7 @@ export const auditEvents = ctl.table("audit_events", {
   prevHash: text("prev_hash").notNull(),
   hash: text("hash").notNull(),
   costUsd: integer("cost_micro").notNull().default(0),
+  createdAt: text("created_at").notNull().default(""),
 });
 
 export const alerts = ctl.table("alerts", {
@@ -230,3 +232,8 @@ export const agentDecisions = ctl.table("agent_decisions", {
 
 export const stagingRecords = staging.table("records", recordColumns);
 export const dataRecords = data.table("records", recordColumns);
+
+export const schemaVersion = ctl.table("schema_version", {
+  id: text("id").primaryKey(),
+  version: integer("version").notNull(),
+});

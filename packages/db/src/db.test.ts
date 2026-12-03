@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { dedupeIntegrations } from "./dedupe";
 import { createDrizzleStore } from "./drizzle-store";
 import { resetMemoryStore } from "./memory";
+import { applySchema } from "./postgres";
 import { schemaStatements } from "./sql";
 
 const userId = "user_test";
@@ -153,5 +154,100 @@ describe("pglite schemas", () => {
 
     const users = await client.query(`SELECT count(*)::int AS count FROM "user"`);
     expect(users.rows[0]).toEqual({ count: 0 });
+
+    await store.saveRun({
+      id: "run_1",
+      userId,
+      integrationId: "int_test",
+      state: "MONITOR",
+      scenario: "product",
+      mode: "manual",
+      spec: { app: "Calendly" },
+      design: null,
+      plan: null,
+      sandbox: { ok: true },
+      records: [],
+      costUsd: 1.5,
+      tokensIn: 0,
+      tokensOut: 0,
+      testLoops: 0,
+      qaLoops: 0,
+      toolCalls: 0,
+      g1: null,
+      g2: null,
+      error: null,
+      simulated: false,
+      steps: [{ id: "s", agent: "monitor", state: "MONITOR", message: "ok", model: null }],
+      product: {
+        approval: "ask",
+        gate: "done",
+        source: { kind: "text", label: "Docs", text: "GET /users/me" },
+        trd: "a very long requirements document that must stay in the payload",
+        planSteps: [],
+        endpoints: [],
+        auth: "Bearer",
+        pagination: "cursor",
+        fields: [],
+        risk: "Read only.",
+        hld: "",
+        lld: "",
+        docApproval: null,
+        commits: [],
+        pr: {
+          title: "Read",
+          number: 1,
+          branch: "nest/calendly-read",
+          status: "open",
+          checks: [],
+          files: [],
+          url: "https://github.com/example/pull/1",
+        },
+        monitor: {
+          lastSync: "2026-12-03T00:00:00.000Z",
+          successRate: 1,
+          latencyP95: 40,
+          recordsSynced: 2,
+          errorRate: 0,
+          nextSync: "Every hour",
+          history: [],
+          series: [2],
+        },
+        rows: [],
+        samples: [],
+        sandboxLogs: [],
+      },
+      createdAt: "2026-12-03T00:00:00.000Z",
+    });
+    const summaries = await store.listRunSummaries(userId);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toMatchObject({
+      id: "run_1",
+      state: "MONITOR",
+      prUrl: "https://github.com/example/pull/1",
+      costUsd: 1.5,
+      lastAgent: "monitor",
+      sandboxOk: true,
+      specApp: "Calendly",
+      hasProduct: true,
+      simulated: false,
+    });
+    expect(summaries[0]?.monitor?.recordsSynced).toBe(2);
+    expect(JSON.stringify(summaries[0])).not.toContain("very long requirements");
+    expect(await store.listRunSummaries("other")).toEqual([]);
+  });
+
+  it("applies ddl once and then reads only the schema version", async () => {
+    const client = new PGlite();
+    let statements = 0;
+    const query = async (statement: string) => {
+      statements += 1;
+      const result = await client.query<Record<string, unknown>>(statement);
+      return result.rows;
+    };
+    await applySchema(query);
+    expect(statements).toBeGreaterThan(10);
+    statements = 0;
+    await applySchema(query);
+    expect(statements).toBe(1);
   });
 });

@@ -1,6 +1,6 @@
 import { encryptToken } from "@nest/gateway";
 import { beforeEach, describe, expect, it } from "vitest";
-import { app } from "./app";
+import { app, latestQueryStat } from "./app";
 import { resetAuth } from "./auth";
 import { provisionCredential } from "./seed";
 import { getBackend, resetBackend } from "./store";
@@ -454,5 +454,16 @@ describe("api", () => {
     const back = (await (await app.request("/api/integrations", { headers: { cookie } })).json()) as Array<{ name: string; sample?: boolean }>;
     expect(back.some((row) => row.sample && row.name === "Demo API")).toBe(true);
     expect(back.some((row) => row.name === "Calendly support")).toBe(true);
+  });
+
+  it("keeps session reads small after the one time seed", async () => {
+    const cookie = await signIn(`budget-${Date.now()}@example.com`);
+    const warmed = await app.request("/api/session", { headers: { cookie } });
+    expect(warmed.status).toBe(200);
+    const again = await app.request("/api/session", { headers: { cookie } });
+    expect(again.status).toBe(200);
+    expect(latestQueryStat.queries).toBeGreaterThan(0);
+    expect(latestQueryStat.queries).toBeLessThanOrEqual(6);
+    expect(latestQueryStat.writes).toBe(0);
   });
 });

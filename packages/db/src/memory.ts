@@ -11,6 +11,7 @@ import type {
   Integration,
   Run,
   RunMessage,
+  RunSummary,
   SecretHint,
   SpendLine,
   Store,
@@ -30,6 +31,7 @@ interface Memory {
   tour: Map<string, boolean>;
   simulation: Map<string, boolean>;
   sampleHidden: Map<string, boolean>;
+  sampleVersion: Map<string, number>;
   secrets: Map<string, { ciphertext: string; hint: string }>;
   messages: RunMessage[];
   spend: SpendLine[];
@@ -53,6 +55,7 @@ function empty(): Memory {
     tour: new Map(),
     simulation: new Map(),
     sampleHidden: new Map(),
+    sampleVersion: new Map(),
     secrets: new Map(),
     messages: [],
     spend: [],
@@ -100,9 +103,31 @@ export function createMemoryStore(seed: Memory = empty()): Store {
       return true;
     },
     async listRuns(userId, integrationId) {
-      return db.runs.filter(
-        (run) => run.userId === userId && (!integrationId || run.integrationId === integrationId),
-      );
+      return db.runs
+        .filter((run) => run.userId === userId && (!integrationId || run.integrationId === integrationId))
+        .sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""));
+    },
+    async listRunSummaries(userId) {
+      return db.runs
+        .filter((run) => run.userId === userId)
+        .sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""))
+        .map((run): RunSummary => ({
+          id: run.id,
+          integrationId: run.integrationId,
+          state: run.state,
+          scenario: run.scenario,
+          mode: run.mode,
+          simulated: run.simulated,
+          costUsd: run.costUsd,
+          hasProduct: Boolean(run.product),
+          prUrl: run.product?.pr?.url ?? null,
+          gate: run.product?.gate ?? null,
+          lastAgent: run.steps.at(-1)?.agent ?? null,
+          createdAt: run.createdAt ?? null,
+          monitor: run.product?.monitor ?? null,
+          sandboxOk: Boolean(run.sandbox && typeof run.sandbox === "object" && "ok" in run.sandbox && (run.sandbox as { ok?: boolean }).ok),
+          specApp: run.spec && typeof run.spec === "object" && "app" in run.spec ? String((run.spec as { app?: string }).app ?? "") || null : null,
+        }));
     },
     async getRun(userId, id) {
       return db.runs.find((run) => run.userId === userId && run.id === id) ?? null;
@@ -151,11 +176,15 @@ export function createMemoryStore(seed: Memory = empty()): Store {
         prevHash: prev,
         hash: auditHash(prev, body),
       };
+      row.createdAt = new Date().toISOString();
       db.audit.push(row);
       return row;
     },
-    async listAudit(userId, runId) {
-      return db.audit.filter((event) => event.userId === userId && (!runId || event.runId === runId));
+    async listAudit(userId, runId, since) {
+      return db.audit
+        .filter((event) => event.userId === userId && (!runId || event.runId === runId) && (!since || (event.createdAt ?? "") > since))
+        .slice(-200)
+        .reverse();
     },
     async halt(userId) {
       return db.halt.get(userId) ?? false;
@@ -187,8 +216,24 @@ export function createMemoryStore(seed: Memory = empty()): Store {
     async setSampleHidden(userId, hidden) {
       db.sampleHidden.set(userId, hidden);
     },
-    async listAlerts(userId) {
-      return db.alerts.filter((alert) => alert.userId === userId);
+    async readFlags(userId) {
+      return {
+        sampleVersion: db.sampleVersion.get(userId) ?? 0,
+        tourCompleted: db.tour.get(userId) ?? false,
+        simulation: db.simulation.get(userId) ?? true,
+      };
+    },
+    async sampleVersion(userId) {
+      return db.sampleVersion.get(userId) ?? 0;
+    },
+    async setSampleVersion(userId, version) {
+      db.sampleVersion.set(userId, version);
+    },
+    async listAlerts(userId, since) {
+      return db.alerts
+        .filter((alert) => alert.userId === userId && (!since || alert.createdAt > since))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, 100);
     },
     async addAlert(alert) {
       db.alerts.push(alert);
@@ -244,10 +289,18 @@ export function createMemoryStore(seed: Memory = empty()): Store {
     async deleteAlert(userId, alertId) {
       db.alerts = db.alerts.filter((alert) => !(alert.userId === userId && alert.id === alertId));
     },
-    async listMessages(userId, runId) {
+    async listMessages(userId, runId, since) {
       return db.messages
+        .filter((message) => message.userId === userId && message.runId === runId && (!since || message.createdAt > since))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .slice(-500);
+    },
+    async latestMessageAt(userId, runId) {
+      const times = db.messages
         .filter((message) => message.userId === userId && message.runId === runId)
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        .map((message) => message.createdAt)
+        .sort();
+      return times.at(-1) ?? null;
     },
     async clearMessages(userId, runId) {
       db.messages = db.messages.filter((message) => !(message.userId === userId && message.runId === runId));

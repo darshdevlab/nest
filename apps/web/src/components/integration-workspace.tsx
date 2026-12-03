@@ -14,7 +14,8 @@ import { useSimulation } from "@/components/simulation-context";
 import { useToast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { AlertBody, alertHeading, CopyWithLinks, displayTitle } from "@/components/alert-copy";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
+import { usePoll } from "@/lib/use-poll";
 import { sanitizeUserCopy } from "@/lib/format";
 import { runLabel } from "@/lib/run-label";
 
@@ -209,6 +210,11 @@ function PullHistory({ gate, status }: { gate?: string; status?: string }) {
   );
 }
 
+function mergeChats(prior: ChatMessage[], next: ChatMessage[]) {
+  const seen = new Set(prior.map((message) => message.id));
+  return [...prior, ...next.filter((message) => message.id && !seen.has(message.id))].slice(-200);
+}
+
 export function IntegrationWorkspace({ id }: { id: string }) {
   const toast = useToast();
   const router = useRouter();
@@ -226,13 +232,48 @@ export function IntegrationWorkspace({ id }: { id: string }) {
   const scroller = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const loadGen = useRef(0);
+  const detailRef = useRef<Detail | null>(null);
+  const etagRef = useRef<string | null>(null);
 
   async function load() {
     const gen = ++loadGen.current;
-    const next = await api<Detail>(`/api/integrations/${id}`);
-    if (gen !== loadGen.current) return;
-    setDetail(next);
+    const since = detailRef.current?.chats.at(-1)?.createdAt ?? "";
+    const params = new URLSearchParams();
+    if (since) params.set("since", since);
+    const query = params.size ? `?${params}` : "";
+    const response = await fetch(`/api/integrations/${id}${query}`, {
+      credentials: "include",
+      headers: {
+        "content-type": "application/json",
+        ...(etagRef.current ? { "if-none-match": etagRef.current } : {}),
+      },
+    });
+    if (gen !== loadGen.current) return detailRef.current;
+    if (response.status === 304) return detailRef.current;
+    const body = (await response.json().catch(() => ({}))) as Detail & { error?: string; quiet?: boolean };
+    if (!response.ok) throw new ApiError(body.error ?? "Request failed.", response.status);
+    etagRef.current = response.headers.get("etag");
+    const prior = detailRef.current;
+    const merged: Detail = body.quiet && prior
+      ? {
+          ...prior,
+          integration: body.integration,
+          runs: body.runs,
+          runId: body.runId,
+          alerts: body.alerts ?? prior.alerts,
+          chats: mergeChats(prior.chats, body.chats),
+        }
+      : {
+          ...body,
+          chats: since && prior ? mergeChats(prior.chats, body.chats) : body.chats,
+          code: body.code ?? prior?.code ?? null,
+          product: body.product ?? prior?.product ?? null,
+          credentials: body.credentials?.length ? body.credentials : prior?.credentials,
+        };
+    detailRef.current = merged;
+    setDetail(merged);
     setError(null);
+    return merged;
   }
 
   useEffect(() => {
@@ -260,33 +301,25 @@ export function IntegrationWorkspace({ id }: { id: string }) {
   }, [revision]);
 
   useEffect(() => {
-    if (!ready) return;
-    let stop = false;
-    load().catch((reason: Error) => {
-      if (!stop) {
+    detailRef.current = null;
+    etagRef.current = null;
+  }, [id, revision]);
+
+  const runState = detail?.runs.find((item) => item.id === detail.runId)?.state ?? detail?.runs.at(-1)?.state ?? "";
+  const settledRun = ["MONITOR", "HALTED", "NEEDS_HUMAN", "NEEDS_GITHUB", "NEEDS_TOKEN"].includes(runState);
+  usePoll(
+    () =>
+      load().catch((reason: Error) => {
         if (/not found/i.test(reason.message)) {
           router.replace("/integrations");
-          return;
+          return null;
         }
         setError(reason.message);
-      }
-    });
-    const timer = window.setInterval(() => {
-      load().catch((reason: Error) => {
-        if (!stop) {
-          if (/not found/i.test(reason.message)) {
-            router.replace("/integrations");
-            return;
-          }
-          setError(reason.message);
-        }
-      });
-    }, 1500);
-    return () => {
-      stop = true;
-      window.clearInterval(timer);
-    };
-  }, [id, ready, revision]);
+        return null;
+      }),
+    settledRun ? 60_000 : 3_000,
+    { enabled: ready, resetKey: `${id}:${revision}` },
+  );
 
   const run = detail?.runs.find((item) => item.id === detail.runId) ?? detail?.runs.at(-1) ?? null;
   const messages = useMemo(() => {

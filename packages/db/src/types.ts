@@ -100,6 +100,7 @@ export interface AuditEvent {
   prevHash: string;
   hash: string;
   costUsd: number;
+  createdAt?: string;
 }
 
 export interface Alert {
@@ -275,12 +276,38 @@ export interface RunMessage {
   createdAt: string;
 }
 
+/** Column sized run view. The payload jsonb stays in the database. */
+export interface RunSummary {
+  id: string;
+  integrationId: string;
+  state: RunState;
+  scenario: Scenario;
+  mode: "auto" | "manual";
+  simulated: boolean;
+  costUsd: number;
+  hasProduct: boolean;
+  prUrl: string | null;
+  gate: string | null;
+  lastAgent: string | null;
+  createdAt: string | null;
+  monitor: RunProduct["monitor"] | null;
+  sandboxOk: boolean;
+  specApp: string | null;
+}
+
+export interface AccountFlags {
+  sampleVersion: number;
+  tourCompleted: boolean;
+  simulation: boolean;
+}
+
 export interface Store {
   listIntegrations(userId: string): Promise<Integration[]>;
   getIntegration(userId: string, id: string): Promise<Integration | null>;
   saveIntegration(row: Integration): Promise<void>;
   deleteIntegration(userId: string, id: string): Promise<boolean>;
   listRuns(userId: string, integrationId?: string): Promise<Run[]>;
+  listRunSummaries(userId: string): Promise<RunSummary[]>;
   getRun(userId: string, id: string): Promise<Run | null>;
   loadRun(id: string): Promise<Run | null>;
   saveRun(run: Run): Promise<void>;
@@ -288,7 +315,7 @@ export interface Store {
   saveVersion(version: Version): Promise<void>;
   activateVersion(userId: string, integrationId: string, versionId: string): Promise<void>;
   appendAudit(event: Omit<AuditEvent, "id" | "prevHash" | "hash">): Promise<AuditEvent>;
-  listAudit(userId: string, runId?: string): Promise<AuditEvent[]>;
+  listAudit(userId: string, runId?: string, since?: string): Promise<AuditEvent[]>;
   halt(userId: string): Promise<boolean>;
   setHalt(userId: string, halt: boolean): Promise<void>;
   reviewPolicy(userId: string): Promise<"auto" | "always">;
@@ -299,7 +326,10 @@ export interface Store {
   setSimulation(userId: string, enabled: boolean): Promise<void>;
   sampleHidden(userId: string): Promise<boolean>;
   setSampleHidden(userId: string, hidden: boolean): Promise<void>;
-  listAlerts(userId: string): Promise<Alert[]>;
+  readFlags(userId: string): Promise<AccountFlags>;
+  sampleVersion(userId: string): Promise<number>;
+  setSampleVersion(userId: string, version: number): Promise<void>;
+  listAlerts(userId: string, since?: string): Promise<Alert[]>;
   addAlert(alert: Alert): Promise<void>;
   markAlertRead(userId: string, id: string): Promise<void>;
   markAlertsRead(userId: string): Promise<void>;
@@ -319,7 +349,8 @@ export interface Store {
   clearIntegrationAlerts(userId: string, integrationId: string): Promise<void>;
   deleteAlert(userId: string, alertId: string): Promise<void>;
   membership(userId: string): Promise<Membership | null>;
-  listMessages(userId: string, runId: string): Promise<RunMessage[]>;
+  listMessages(userId: string, runId: string, since?: string): Promise<RunMessage[]>;
+  latestMessageAt(userId: string, runId: string): Promise<string | null>;
   clearMessages(userId: string, runId: string): Promise<void>;
   updateMessageBody(userId: string, id: string, body: string): Promise<void>;
   updateAlertMessage(userId: string, id: string, message: string): Promise<void>;
