@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/empty-state";
 import { useIntegrationList } from "@/components/use-integrations";
 import { api } from "@/lib/api";
+import { CALENDLY_RUN_ESTIMATE } from "@nest/agents/roster";
 
 const kinds: Record<string, string> = {
   approval: "Run needs approval",
@@ -78,6 +79,9 @@ export function ArmyView() {
     <div className="flex w-full max-w-[1040px] flex-col gap-4">
       <p className="text-sm text-muted-foreground">
         Eight roles, one run. With no model key, or with simulation on, they still walk the same path and mark every line simulated.
+      </p>
+      <p className="text-sm font-medium text-foreground" data-testid="run-cost-estimate">
+        {CALENDLY_RUN_ESTIMATE}
       </p>
       <ol className="flex flex-wrap gap-2" data-tour="timeline">
         {order.map((name, index) => (

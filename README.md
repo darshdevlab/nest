@@ -6,6 +6,19 @@ Sign-in uses Better Auth. Public sign-up is disabled. The sidebar profile menu, 
 
 Until `OPENROUTER_API_KEY` is set, model calls stay simulated and the product says **AI: simulated until key added**. Simulation mode can also replay a full scripted run. Those outputs are marked simulated. Setting the key switches the same agents to OpenRouter. No code change.
 
+A Calendly run uses this mix. About $1.96 per run. About $1.30 with caching. This is an estimate.
+
+- Orchestrator: `openai/gpt-6.1-terra`
+- Doc Reader: `anthropic/claude-haiku-5.5`
+- Architect: `openai/gpt-6.2-sol`
+- Developer: `moonshotai/kimi-k3.1-pro`
+- Tester: `openai/gpt-6.1-terra`
+- QA: `google/gemini-4-hydrogen`
+- DevOps: `openai/gpt-6-luna`
+- Monitor: `deepseek/deepseek-v4.1-flash-1017`
+
+Each role keeps a free fallback. Prompt caching is on for Anthropic, OpenAI GPT-5.6 and newer, and Gemini, which take an explicit cache breakpoint. Moonshot and DeepSeek cache on their own.
+
 ## Run locally
 
 ```bash

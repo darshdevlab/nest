@@ -4,7 +4,7 @@ Unit tests start from an empty database, except the one that sets the seed env a
 
 ## Unit (vitest)
 
-87 tests across gateway, sandbox, orchestrator, Calendly, database, simulation, chat, product flow, and API.
+91 tests across gateway, sandbox, orchestrator, Calendly, database, simulation, chat, product flow, the model roster, and API.
 
 - Gateway allowlist, canary, budget, docs URL rejection, redirect following, markdown and OpenAPI condensation, AES-GCM token round trip, missing encryption key
 - Pagination, 401/403, 429, GET-only proxy, unknown field dropped, concurrency cap
@@ -14,6 +14,7 @@ Unit tests start from an empty database, except the one that sets the seed env a
 - Memory store starts empty. pglite applies the migration, blocks audit updates and deletes, hides one account's rows from another, and stores run chat messages per account
 - Run chat: a scripted endpoint answer, a mid-run change on the timeline, an off-topic reply, a blocked guardrail bypass, and a live run that asks for a key
 - Product flow: Auto approve reaches production with six simulated Calendly rows, a TRD, generated files, and alerts. Ask mode pauses for the plan, the merge, and promotion. A change request stays on the plan. A rejection stores no rows. The kill switch stops the run
+- Model roster: the approved Calendly mix, a free fallback on every role, the $1.96 estimate ($1.30 with caching), and a cache breakpoint for Anthropic, OpenAI GPT-5.6 and newer, and Gemini
 - API: sign-up endpoint returns 400, seeded admin signs in as CloudEagle admin, sign-out deletes the session, wrong password, empty integration list, private docs URL, encrypted token not returned, kill switch, zero cost meter, cross-account 404. A product run starts only when the body asks for it and test mode is on. A missing source, a bad URL, an unreachable host, and an unparsable document return 400. Live mode without a key still stops at Add a key, and a start without the product flag still stops at Needs an API token
 
 ## Playwright
