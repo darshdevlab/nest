@@ -84,8 +84,6 @@ export function AppShell({
   }, []);
 
   async function updateSimulation(enabled: boolean) {
-    const previous = simulation;
-    setSimulation(enabled);
     try {
       const body = await api<{ enabled: boolean }>("/api/account/simulation", {
         method: "POST",
@@ -96,7 +94,7 @@ export function AppShell({
         .then((rows) => setUnread(rows.filter((row) => row.read === false).length))
         .catch(() => setUnread(0));
     } catch {
-      setSimulation(previous);
+      setSimulation(simulation);
     }
   }
 

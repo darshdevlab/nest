@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { GENESIS_HASH, auditHash } from "@nest/gateway";
 import {
   agentDecisions,
@@ -285,6 +285,9 @@ export function createDrizzleStore(db: Db): Store {
       return rows
         .filter((message) => message.userId === userId && message.runId === runId)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    },
+    async clearMessages(userId, runId) {
+      await db.delete(runMessages).where(and(eq(runMessages.userId, userId), eq(runMessages.runId, runId)));
     },
     async addMessage(message) {
       const row: RunMessage = {

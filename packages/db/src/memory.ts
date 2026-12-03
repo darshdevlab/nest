@@ -217,6 +217,9 @@ export function createMemoryStore(seed: Memory = empty()): Store {
         .filter((message) => message.userId === userId && message.runId === runId)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     },
+    async clearMessages(userId, runId) {
+      db.messages = db.messages.filter((message) => !(message.userId === userId && message.runId === runId));
+    },
     async addMessage(message) {
       const row: RunMessage = {
         ...message,

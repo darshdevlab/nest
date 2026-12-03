@@ -844,11 +844,11 @@ async function ensureSample(store: Store, userId: string, owner: string) {
     createdAt: prior?.createdAt ?? now,
   });
   const messages = await store.listMessages(userId, runId);
-  const transcript = sampleTranscript(Date.now());
-  const hasStory = messages.some((message) => message.body.includes("sample pull request 12"));
   const hasPr = messages.some((message) => message.kind === "pr" && message.body.includes("pull/12"));
-  for (const message of transcript) {
-    if (!hasStory || (message.kind === "pr" && !hasPr)) {
+  const stale = messages.some((message) => /Live mode shows none|No GitHub pull request/i.test(message.body));
+  if (!hasPr || stale) {
+    if (messages.length) await store.clearMessages(userId, runId);
+    for (const message of sampleTranscript(Date.now())) {
       await store.addMessage({ runId, userId, ...message });
     }
   }

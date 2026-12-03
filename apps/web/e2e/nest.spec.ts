@@ -166,6 +166,7 @@ test("test mode toggles off, survives reload, and toggles on", async ({ page }) 
   await page.getByTestId("test-mode").click();
   await expect(page.getByTestId("test-mode-state")).toHaveText("Live");
   await expect(page.locator("[data-mode=live]")).toBeVisible();
+  await expect(page.getByText("Demo API")).toHaveCount(0);
   await expect(page.getByTestId("test-mode-badge")).toHaveCount(0);
   await expect(page.getByTestId("live-mode-hint")).toHaveCount(0);
 
