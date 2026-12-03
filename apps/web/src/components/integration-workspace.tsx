@@ -41,6 +41,7 @@ interface ProductState {
     status: "open" | "merged";
     url?: string | null;
     mergeSha?: string | null;
+    ciUrl?: string | null;
     checks: Array<{ name: string; status: string }>;
     files: Array<{ name: string; patch: string }>;
   };
@@ -187,13 +188,13 @@ export function IntegrationWorkspace({ id }: { id: string }) {
     }
   }
 
-  async function saveCredential(token: string) {
+  async function saveCredential(fields: Array<{ id: string; label: string; value: string }>) {
     if (!run) return;
     setPending("credential");
     try {
-      await api(`/api/runs/${run.id}/credential`, { method: "POST", body: JSON.stringify({ token }) });
+      await api(`/api/runs/${run.id}/credential`, { method: "POST", body: JSON.stringify({ fields }) });
       await load();
-      toast("App key saved");
+      toast(fields.length > 1 ? "Credentials saved" : "App key saved");
     } catch (reason) {
       toast(reason instanceof Error ? reason.message : "Could not save the key.");
     } finally {
@@ -327,6 +328,16 @@ export function IntegrationWorkspace({ id }: { id: string }) {
               ) : (
                 <p className="mt-1 text-sm text-muted-foreground">No pull request link yet.</p>
               )}
+              {product?.pr.ciUrl ? (
+                <a className="mt-1 block truncate text-sm text-primary" href={product.pr.ciUrl} data-testid="ci-link">
+                  CI items-empty
+                </a>
+              ) : null}
+              {product?.pr.mergeSha ? (
+                <a className="mt-1 block truncate text-sm text-primary" href={`https://github.com/nest-integrations-demo/integrations/commit/${product.pr.mergeSha}`} data-testid="merge-link">
+                  Merge {product.pr.mergeSha.slice(0, 7)}
+                </a>
+              ) : null}
               <PullHistory gate={product?.gate} status={product?.pr.status} />
               <h3 className="mt-3 text-sm font-semibold">Commits</h3>
               {(product?.commits ?? []).length === 0 ? (
@@ -353,7 +364,7 @@ export function IntegrationWorkspace({ id }: { id: string }) {
               ) : (
                 <ul className="mt-2 flex flex-col gap-1 text-sm">
                   {detail?.alerts?.map((alert) => (
-                    <li key={alert.id} className="break-words">{alert.message}</li>
+                    <li key={alert.id} className="break-words"><LinkedText text={alert.message} /></li>
                   ))}
                 </ul>
               )}
@@ -388,10 +399,9 @@ function MessageCard({
   message: ChatMessage;
   product: ProductState | null;
   pending: string | null;
-  onCredential: (token: string) => Promise<void>;
+  onCredential: (fields: Array<{ id: string; label: string; value: string }>) => Promise<void>;
   onAct: (action: string) => Promise<void>;
 }) {
-  const [token, setToken] = useState("");
   if (message.role === "user") {
     return (
       <div className="ml-auto max-w-[80%] rounded-2xl bg-primary px-4 py-3 text-sm text-white">
@@ -418,33 +428,7 @@ function MessageCard({
     );
   }
   if (message.kind === "credential") {
-    return (
-      <form
-        className="max-w-md rounded-2xl border border-border bg-card p-4"
-        data-testid="credential-card"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const value = token;
-          setToken("");
-          void onCredential(value);
-        }}
-      >
-        <p className="text-sm font-semibold">API token</p>
-        <p className="mt-1 text-xs text-muted-foreground">Masked. Stored encrypted. Never shown again.</p>
-        <input
-          type="password"
-          autoComplete="off"
-          data-testid="credential-input"
-          value={token}
-          onChange={(event) => setToken(event.target.value)}
-          className="mt-3 h-11 w-full rounded-xl border border-border px-3 text-sm"
-          aria-label="API token"
-        />
-        <Button type="submit" className="mt-3" data-testid="credential-save" disabled={pending === "credential" || token.trim().length < 8}>
-          {pending === "credential" ? "Saving" : "Save token"}
-        </Button>
-      </form>
-    );
+    return <CredentialCard message={message} pending={pending} onCredential={onCredential} />;
   }
   if (message.kind === "plan" && product) {
     return (
@@ -491,7 +475,7 @@ function MessageCard({
     );
   }
   if (message.kind === "pr") {
-    const card = parseCard(message.body) as (ProductState["pr"] & { gate?: string; sample?: boolean; commits?: ProductState["commits"] }) | null;
+    const card = parseCard(message.body) as (ProductState["pr"] & { gate?: string; sample?: boolean; commits?: ProductState["commits"]; ciUrl?: string | null }) | null;
     if (!card) return null;
     const commits = card.commits?.length ? card.commits : product?.commits ?? [];
     return (
@@ -504,6 +488,11 @@ function MessageCard({
         ) : (
           <p className="mt-1 text-sm text-muted-foreground">No pull request link yet.</p>
         )}
+        {card.ciUrl ? (
+          <a className="mt-1 block truncate text-sm text-primary" href={card.ciUrl} data-testid="chat-ci-link">
+            CI items-empty
+          </a>
+        ) : null}
         <PullHistory gate={card.gate} status={card.status} />
         {commits.length ? (
           <ul className="mt-3 flex flex-col gap-2 text-sm">
@@ -553,5 +542,154 @@ function MessageCard({
         <p className="rounded-2xl bg-muted px-4 py-3 text-sm text-foreground">{message.body}</p>
       </div>
     </div>
+  );
+}
+
+interface CredentialSpec {
+  host: string;
+  fields: Array<{ id: string; label: string; hint: string }>;
+}
+
+function parseCredential(body: string): CredentialSpec {
+  try {
+    const parsed = JSON.parse(body) as { host?: unknown; fields?: unknown };
+    if (parsed && Array.isArray(parsed.fields) && parsed.fields.length) {
+      const fields = parsed.fields.flatMap((field) => {
+        if (!field || typeof field !== "object") return [];
+        const row = field as { id?: unknown; label?: unknown; hint?: unknown };
+        const label = String(row.label ?? "Credential");
+        const id = String(row.id ?? label);
+        return [{ id, label, hint: String(row.hint ?? "Masked. Stored encrypted. Never shown again.") }];
+      });
+      if (fields.length) return { host: String(parsed.host ?? ""), fields };
+    }
+  } catch {
+    /* plain text cards stay a single token field */
+  }
+  return {
+    host: "",
+    fields: [{ id: "token", label: body.trim() || "API token", hint: "Masked. Stored encrypted. Never shown again." }],
+  };
+}
+
+function minimumLength(field: { id: string; label: string }) {
+  return /key|token|secret/i.test(`${field.id} ${field.label}`) ? 8 : 2;
+}
+
+function CredentialCard({
+  message,
+  pending,
+  onCredential,
+}: {
+  message: ChatMessage;
+  pending: string | null;
+  onCredential: (fields: Array<{ id: string; label: string; value: string }>) => Promise<void>;
+}) {
+  const spec = parseCredential(message.body);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [extras, setExtras] = useState<Array<{ id: string; label: string }>>([]);
+  const [hints, setHints] = useState<Record<string, string>>({});
+  useEffect(() => {
+    api<Array<{ host: string; hint: string }>>("/api/secrets")
+      .then((rows) => {
+        const next: Record<string, string> = {};
+        for (const field of spec.fields) {
+          const row = rows.find((item) => item.host === `${spec.host}#${field.id}` || (field.id === "token" && item.host === spec.host));
+          if (row) next[field.id] = row.hint;
+        }
+        setHints(next);
+      })
+      .catch(() => undefined);
+  }, [message.body, spec.host]);
+  const ready =
+    spec.fields.every((field) => (values[field.id] ?? "").trim().length >= minimumLength(field)) &&
+    extras.every((extra) => {
+      const value = (values[extra.id] ?? "").trim();
+      return value.length === 0 || value.length >= minimumLength({ id: extra.id, label: extra.label || "Additional key" });
+    });
+  return (
+    <form
+      className="max-w-md rounded-2xl border border-border bg-card p-4"
+      data-testid="credential-card"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const fields = [
+          ...spec.fields.map((field) => ({ id: field.id, label: field.label, value: values[field.id] ?? "" })),
+          ...extras
+            .map((extra) => ({ id: extra.id, label: extra.label.trim() || "Additional key", value: values[extra.id] ?? "" }))
+            .filter((field) => field.value.trim()),
+        ];
+        setValues({});
+        void onCredential(fields);
+      }}
+    >
+      <p className="text-sm font-semibold">{spec.fields.length > 1 ? "Credentials" : spec.fields[0]?.label ?? "API token"}</p>
+      <div className="mt-3 flex flex-col gap-3">
+        {spec.fields.map((field, index) => (
+          <label key={field.id} className="flex flex-col gap-1">
+            {spec.fields.length > 1 ? <span className="text-sm font-semibold">{field.label}</span> : null}
+            <span className="text-xs text-muted-foreground">{field.hint}</span>
+            {hints[field.id] ? <span className="text-xs text-muted-foreground" data-testid={`credential-hint-${field.id}`}>On file {hints[field.id]}</span> : null}
+            <input
+              type="password"
+              autoComplete="off"
+              data-testid={index === 0 ? "credential-input" : `credential-input-${field.id}`}
+              aria-label={field.label}
+              value={values[field.id] ?? ""}
+              onChange={(event) => setValues((current) => ({ ...current, [field.id]: event.target.value }))}
+              className="h-11 w-full rounded-xl border border-border px-3 text-sm"
+            />
+          </label>
+        ))}
+        {extras.map((extra, index) => (
+          <div key={extra.id} className="flex flex-col gap-1">
+            <input
+              aria-label="Credential label"
+              data-testid={`credential-extra-label-${index}`}
+              value={extra.label}
+              onChange={(event) => setExtras((current) => current.map((row) => (row.id === extra.id ? { ...row, label: event.target.value } : row)))}
+              className="h-9 w-full rounded-xl border border-border px-3 text-sm"
+            />
+            <input
+              type="password"
+              autoComplete="off"
+              aria-label={extra.label || "Additional key"}
+              data-testid={`credential-extra-${index}`}
+              value={values[extra.id] ?? ""}
+              onChange={(event) => setValues((current) => ({ ...current, [extra.id]: event.target.value }))}
+              className="h-11 w-full rounded-xl border border-border px-3 text-sm"
+            />
+          </div>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="mt-3 text-sm font-semibold text-primary"
+        data-testid="credential-add"
+        onClick={() => setExtras((current) => [...current, { id: `extra-${current.length + 1}`, label: "Additional key" }])}
+      >
+        Add another key
+      </button>
+      <Button type="submit" className="mt-3" data-testid="credential-save" disabled={pending === "credential" || !ready}>
+        {pending === "credential" ? "Saving" : spec.fields.length > 1 ? "Save credentials" : "Save token"}
+      </Button>
+    </form>
+  );
+}
+
+function LinkedText({ text }: { text: string }) {
+  const parts = text.split(/(https:\/\/[^\s]+)/g);
+  return (
+    <>
+      {parts.map((part, index) =>
+        part.startsWith("https://") ? (
+          <a key={index} className="font-semibold text-primary" href={part}>
+            {part}
+          </a>
+        ) : (
+          <span key={index}>{part}</span>
+        ),
+      )}
+    </>
   );
 }

@@ -60,7 +60,17 @@ export function AlertsView() {
             {kinds[alert.kind ?? "info"] ?? alert.kind} · {alert.level}
             {alert.read === false ? " · Unread" : ""}
           </p>
-          <p className="text-sm break-words text-foreground">{alert.message}</p>
+          <p className="text-sm break-words text-foreground">
+            {alert.message.split(/(https:\/\/[^\s]+)/g).map((part, index) =>
+              part.startsWith("https://") ? (
+                <a key={index} className="font-semibold text-primary" href={part}>
+                  {part}
+                </a>
+              ) : (
+                <span key={index}>{part}</span>
+              ),
+            )}
+          </p>
         </Card>
       ))}
     </div>

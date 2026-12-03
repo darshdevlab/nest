@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { dedupeIntegrations, type Alert, type ProductRow, type Run, type RunProduct, type Store } from "@nest/db";
 import { GatewayError } from "@nest/gateway";
+import { credentialCardBody, credentialFieldsFromDocs } from "./credentials";
 import { ROSTER } from "./roster";
 import { simulationPlan } from "./simulate";
 
@@ -391,13 +392,18 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
     decision: "Bearer personal access token",
     reason: "The docs describe a personal access token for these read endpoints.",
   });
+  const fields = credentialFieldsFromDocs(`${product.source.text}\n${product.auth}`);
+  const integrationForCreds = await store.getIntegration(run.userId, run.integrationId);
+  const credHost = integrationForCreds?.host ?? "api.calendly.com";
   await talk(
     store,
     run,
     "orchestrator",
-    "Calendly needs a personal access token. Paste it in the card below. I store it encrypted and I will never repeat it in the chat.",
+    fields.length > 1
+      ? `The docs ask for ${fields.map((field) => field.label).join(" and ")}. Paste each one in the card. I store them encrypted and I will never repeat them in the chat.`
+      : "Calendly needs a personal access token. Paste it in the card below. I store it encrypted and I will never repeat it in the chat.",
   );
-  await talk(store, run, "orchestrator", "Calendly personal access token", "credential");
+  await talk(store, run, "orchestrator", credentialCardBody(credHost, fields), "credential");
   await recordSpend(store, run, "architect");
   run.steps.push(step("architect", "Wrote the plan and the TRD.", "DESIGN"));
   await talk(store, run, "architect", "Wrote the TRD. Read-only users and memberships, hourly sync, sandbox first.", "activity");
@@ -665,14 +671,23 @@ async function liveReady(store: Store, run: Run): Promise<Run> {
     return run;
   }
   const secrets = await store.listSecrets(run.userId);
-  if (!secrets.some((secret) => secret.host === "api.calendly.com")) {
+  const integrationForCreds = await store.getIntegration(run.userId, run.integrationId);
+  const credHost = integrationForCreds?.host ?? "api.calendly.com";
+  const fields = credentialFieldsFromDocs(`${run.product?.source.text ?? ""}\n${run.product?.auth ?? ""}`);
+  const missing = fields.filter(
+    (field) =>
+      !secrets.some((secret) => secret.host === `${credHost}#${field.id}` || (field.id === "token" && secret.host === credHost)),
+  );
+  if (missing.length) {
     await talk(
       store,
       run,
       "orchestrator",
-      "Calendly needs a personal access token. Paste it in the card below. I store it encrypted and I will never repeat it in the chat.",
+      fields.length > 1
+        ? `The docs ask for ${fields.map((field) => field.label).join(" and ")}. Paste each one in the card. I store them encrypted and I will never repeat them in the chat.`
+        : "Calendly needs a personal access token. Paste it in the card below. I store it encrypted and I will never repeat it in the chat.",
     );
-    await talk(store, run, "orchestrator", "Calendly personal access token", "credential");
+    await talk(store, run, "orchestrator", credentialCardBody(credHost, fields), "credential");
     if (run.product) run.product.gate = "credential";
     await store.saveRun(run);
     return run;

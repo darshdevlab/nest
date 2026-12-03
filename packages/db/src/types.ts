@@ -213,6 +213,7 @@ export interface RunProduct {
     files: Array<{ name: string; patch: string }>;
     url?: string | null;
     mergeSha?: string | null;
+    ciUrl?: string | null;
   };
   monitor: {
     lastSync: string | null;
@@ -308,6 +309,7 @@ export interface Store {
   saveSecret(userId: string, host: string, ciphertext: string, hint: string): Promise<void>;
   readSecret(userId: string, host: string): Promise<string | null>;
   deleteSecret(userId: string, host: string): Promise<void>;
+  clearIntegrationAlerts(userId: string, integrationId: string): Promise<void>;
   membership(userId: string): Promise<Membership | null>;
   listMessages(userId: string, runId: string): Promise<RunMessage[]>;
   clearMessages(userId: string, runId: string): Promise<void>;

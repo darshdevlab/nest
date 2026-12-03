@@ -32,8 +32,12 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   const skipTour = page.getByTestId("tour-skip");
   if (await skipTour.count()) await skipTour.click();
   await page.getByRole("link", { name: "Open" }).click();
-  await expect(page.getByTestId("pr-link")).toHaveAttribute("href", /pull\/12/);
-  await expect(page.getByTestId("chat-pr-link")).toHaveAttribute("href", /pull\/12/);
+  await expect(page.getByTestId("pr-link")).toHaveAttribute("href", /\/pull\/1$/);
+  await expect(page.getByTestId("chat-pr-link")).toHaveAttribute("href", /\/pull\/1$/);
+  await expect(page.getByTestId("ci-link")).toHaveAttribute("href", /actions\/runs\/47067407362$/);
+  await expect(page.getByTestId("credential-card")).toContainText("API key");
+  await expect(page.getByTestId("credential-card")).toContainText("Workspace ID");
+  await expect(page.getByTestId("credential-add")).toBeVisible();
   await expect(page.getByTestId("pull-request").getByTestId("pr-history")).toContainText("Live");
   await expect(page.getByTestId("run-chat")).toContainText("Doc Reader");
   await expect(page.getByTestId("run-chat")).toContainText("Handoff to the Orchestrator");

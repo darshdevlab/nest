@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { ROSTER, advanceUntilGate, decide, decideProduct, openChat, respondToRun, rollback, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
@@ -438,27 +439,45 @@ export function createApp(hooks?: AppHooks) {
   });
 
   app.post("/runs/:id/credential", async (c) => {
-    const body = await c.req.json().catch(() => ({}));
-    const token = String(body.token ?? "");
-    if (token.trim().length < 8) return c.json({ error: "Token is too short." }, 400);
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     const store = c.get("store");
     const run = await store.getRun(c.get("userId"), c.req.param("id"));
     if (!run) return c.json({ error: "Run not found." }, 404);
-    const host = "api.calendly.com";
-    await store.saveSecret(c.get("userId"), host, encryptToken(token, process.env.TOKEN_ENCRYPTION_KEY ?? ""), tokenHint(token));
+    const integration = await store.getIntegration(c.get("userId"), run.integrationId);
+    const host = integration?.host || "api.calendly.com";
+    const fields = credentialPayload(body);
+    if (!fields.length) return c.json({ error: "Add a credential." }, 400);
+    for (const field of fields) {
+      const min = /key|token|secret/i.test(`${field.id} ${field.label}`) ? 8 : 2;
+      if (field.value.trim().length < min) return c.json({ error: `${field.label} is too short.` }, 400);
+    }
+    const key = process.env.TOKEN_ENCRYPTION_KEY ?? "";
+    if (!key) return c.json({ error: "TOKEN_ENCRYPTION_KEY is not configured.", code: "encryption" }, 503);
+    for (const field of fields) {
+      const hint = tokenHint(field.value.trim());
+      const ciphertext = encryptToken(field.value.trim(), key);
+      await store.saveSecret(c.get("userId"), `${host}#${field.id}`, ciphertext, hint);
+      if (field.id === "token" || field.id === "api-key" || fields.length === 1) {
+        await store.saveSecret(c.get("userId"), host, ciphertext, hint);
+      }
+    }
+    const parts = fields.map((field) => `${field.label} ${tokenHint(field.value.trim())}`);
+    const summary =
+      fields.length === 1
+        ? `Token saved. ${parts[0]}. I will not repeat it.`
+        : `Saved ${parts.join(" and ")}. I will not repeat them.`;
     await store.addMessage({
       runId: run.id,
       userId: run.userId,
       role: "agent",
       agent: "orchestrator",
-      body: "Token saved for api.calendly.com. I will not repeat it.",
+      body: summary,
       kind: "text",
       simulated: run.simulated,
     });
     const messages = await store.listMessages(c.get("userId"), run.id);
-    if (messages.some((message) => message.body.includes(token))) {
-      return c.json({ error: "Refusing to echo the token." }, 500);
-    }
+    const echoed = fields.some((field) => messages.some((message) => message.body.includes(field.value.trim())));
+    if (echoed) return c.json({ error: "Refusing to echo a credential." }, 500);
     return c.json({ run, messages });
   });
 
@@ -690,43 +709,102 @@ async function visibleAlerts(store: Store, userId: string) {
 }
 
 const SAMPLE_REPO = "https://github.com/nest-integrations-demo/integrations";
+const SAMPLE_PR = `${SAMPLE_REPO}/pull/1`;
+const SAMPLE_CI = "https://github.com/nest-integrations-demo/integrations/actions/runs/47067407362";
+const SAMPLE_MERGE = "27b25526759fd541a732b9770d117cc9430006e9";
+const SAMPLE_COMMITS = [
+  { id: "4cd831a55b5a04210e6adfa62ba3cc9fa619c06c", agent: "developer", reason: "Open the read client for GET /v1/items" },
+  { id: "851370d56dfd614f670818656a708ec3024136a9", agent: "tester", reason: "Case items-empty failed: the client dropped an empty list" },
+  { id: "03aa4ca44b65b1c6d7386d24262605bb90db4d91", agent: "developer", reason: "Keep an empty list after Tester case items-empty failed" },
+  { id: "f75cba2eed95797fb897816d5f05ff211f804885", agent: "qa", reason: "Approve the read-only contract" },
+  { id: "f64c1ebffc023a1e9d69c6896bbb5a7c98809581", agent: "devops", reason: "Add CI so the sample pull request can merge" },
+] as const;
+
+function sampleCommitLinks(now: string) {
+  return SAMPLE_COMMITS.map((commit) => ({
+    id: commit.id,
+    url: `${SAMPLE_REPO}/commit/${commit.id}`,
+    agent: commit.agent,
+    reason: commit.reason,
+    at: now,
+  }));
+}
+
+function samplePrBody() {
+  return {
+    title: "Read Demo API items (sample)",
+    number: 1,
+    url: SAMPLE_PR,
+    status: "merged",
+    gate: "done",
+    sample: true,
+    mergeSha: SAMPLE_MERGE,
+    ciUrl: SAMPLE_CI,
+    commits: sampleCommitLinks(""),
+  };
+}
+
+function mentionsRealSamplePr(text: string) {
+  return text.includes(`${SAMPLE_PR}"`) || text.includes(`${SAMPLE_PR} `);
+}
+
+interface CredentialInput {
+  id: string;
+  label: string;
+  value: string;
+}
+
+function credentialPayload(body: Record<string, unknown>): CredentialInput[] {
+  if (Array.isArray(body.fields)) {
+    return body.fields.flatMap((field) => {
+      if (!field || typeof field !== "object") return [];
+      const row = field as { id?: unknown; label?: unknown; value?: unknown };
+      const value = String(row.value ?? "");
+      if (!value.trim()) return [];
+      const label = String(row.label ?? "Credential").slice(0, 80);
+      const id = String(row.id ?? label)
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 40) || "credential";
+      return [{ id, label, value }];
+    });
+  }
+  const token = String(body.token ?? "");
+  if (!token.trim()) return [];
+  return [{ id: "token", label: "API token", value: token }];
+}
 
 function sampleProduct(now: string) {
-  const commits = [
-    { id: "a11ce001", url: `${SAMPLE_REPO}/commit/a11ce001`, agent: "developer", reason: "Open the read client for GET /v1/items", at: now },
-    { id: "b22ce002", url: `${SAMPLE_REPO}/commit/b22ce002`, agent: "tester", reason: "Case items-empty failed: the client dropped an empty list", at: now },
-    { id: "c33ce003", url: `${SAMPLE_REPO}/commit/c33ce003`, agent: "developer", reason: "Tester: case items-empty failed, then Developer fix commit c33ce003", at: now },
-    { id: "d44ce004", url: `${SAMPLE_REPO}/commit/d44ce004`, agent: "qa", reason: "Approve the read-only contract", at: now },
-    { id: "e55ce005", url: `${SAMPLE_REPO}/commit/e55ce005`, agent: "devops", reason: "Merge sample pull request 12", at: now },
-  ];
   return {
     approval: "ask" as const,
     gate: "done" as const,
     source: {
       kind: "url" as const,
       label: "Demo API docs",
-      text: "Demo API docs. GET https://api.demo.nest/v1/items. The key is a dummy and is not a live credential. Sample, Test mode only.",
+      text: "Demo API docs. GET https://api.demo.nest/v1/items. Credentials: an API key on Authorization: Bearer, and a Workspace ID. Sample, Test mode only.",
     },
-    trd: "# Demo API\n\nThis is sample data for Test mode. The endpoint is GET https://api.demo.nest/v1/items. The key is a dummy and is not a live credential.\n\nSafeguards: read only. No live vendor.",
+    trd: "# Demo API\n\nThis is sample data for Test mode. The endpoint is GET https://api.demo.nest/v1/items. Credentials are an API key and a Workspace ID. Both are stored encrypted.\n\nSafeguards: read only. No live vendor.",
     hld: "# Demo API\n\nThe sample stays inside Nest. Nothing calls a live vendor. Functions call the gateway, and the gateway stops at the customer host.",
-    lld: "# Demo API\n\nThe client calls GET /v1/items on api.demo.nest. The key is a dummy hint only.",
+    lld: "# Demo API\n\nThe client calls GET /v1/items on api.demo.nest. The API key and Workspace ID stay in the gateway.",
     planSteps: [],
     endpoints: [{ method: "GET", path: "/v1/items" }],
-    auth: "Dummy key, Test mode only.",
-    pagination: "None.",
+    auth: "API key and Workspace ID. Test mode only.",
+    pagination: "Cursor pages.",
     fields: ["name"],
     risk: "Sample only.",
     docApproval: { trd: "Architect", hld: "Architect", lld: "Architect" },
-    commits,
+    commits: sampleCommitLinks(now),
     pr: {
-      title: "Read Demo API items",
-      number: 12,
+      title: "Read Demo API items (sample)",
+      number: 1,
       branch: "nest/demo-api-read",
       status: "merged" as const,
-      checks: [{ name: "read only", status: "pass" as const }],
+      checks: [{ name: "items-empty", status: "pass" as const }],
       files: [],
-      url: `${SAMPLE_REPO}/pull/12`,
-      mergeSha: "e55ce005",
+      url: SAMPLE_PR,
+      mergeSha: SAMPLE_MERGE,
+      ciUrl: SAMPLE_CI,
     },
     monitor: { lastSync: now, successRate: 1, latencyP95: 40, recordsSynced: 2, errorRate: 0, nextSync: "Sample only", history: [], series: [2, 2] },
     rows: [],
@@ -746,42 +824,42 @@ function sampleTranscript(now: number) {
     createdAt: at(minutes),
   });
   return [
-    { role: "agent" as const, agent: "orchestrator", kind: "text", simulated: true, createdAt: at(40), body: "This is the sample Demo API. It is visible only in Test mode. The endpoint is GET https://api.demo.nest/v1/items and the key is a dummy. I am the only one who talks to you." },
+    { role: "agent" as const, agent: "orchestrator", kind: "text", simulated: true, createdAt: at(40), body: "This is the sample Demo API. It is visible only in Test mode. The endpoint is GET https://api.demo.nest/v1/items. The docs ask for an API key and a Workspace ID. I am the only one who talks to you." },
     handoff("orchestrator", "Handing the docs to the Doc Reader.", 38),
-    handoff("doc-reader", "Read GET /v1/items. Handing the notes back to the Orchestrator.", 36),
+    handoff("doc-reader", "Read GET /v1/items. The docs ask for an API key and a Workspace ID. Handing the notes back to the Orchestrator.", 36),
+    {
+      role: "agent" as const,
+      agent: "orchestrator",
+      kind: "credential",
+      simulated: true,
+      createdAt: at(35),
+      body: JSON.stringify({
+        host: "api.demo.nest",
+        fields: [
+          { id: "api-key", label: "API key", hint: "Demo API docs. Send this as Authorization: Bearer on GET /v1/items." },
+          { id: "workspace-id", label: "Workspace ID", hint: "Demo API docs. The workspace id that scopes GET /v1/items." },
+        ],
+      }),
+    },
     handoff("orchestrator", "Handing the design to the Architect.", 34),
     handoff("architect", "TRD, HLD, and LLD are approved. Handing them back to the Orchestrator.", 32),
     handoff("orchestrator", "Handing the client to the Developer.", 30),
-    handoff("developer", "Commit a11ce001 opens the read client. Handing it back to the Orchestrator.", 28),
+    handoff("developer", "Commit 4cd831a opens the read client. Handing it back to the Orchestrator.", 28),
     handoff("orchestrator", "Handing the cases to the Tester.", 26),
     handoff("tester", "Case items-empty failed. Handing the failure back to the Orchestrator.", 24),
     handoff("orchestrator", "Handing the fix to the Developer.", 22),
-    handoff("developer", "Fix commit c33ce003 keeps an empty list. Handing it back to the Orchestrator.", 20),
+    handoff("developer", "Fix commit 03aa4ca keeps an empty list. Handing it back to the Orchestrator.", 20),
     handoff("orchestrator", "Handing the review to QA.", 18),
     handoff("qa", "Safeguards pass. Handing the review back to the Orchestrator.", 16),
     handoff("orchestrator", "Handing the merge to DevOps.", 14),
-    handoff("devops", "Sample pull request 12 is merged. Handing it back to the Orchestrator.", 12),
+    handoff("devops", `Sample pull request 1 is merged. CI items-empty passed: ${SAMPLE_CI}`, 12),
     {
       role: "agent" as const,
       agent: "orchestrator",
       kind: "pr",
       simulated: true,
       createdAt: at(11),
-      body: JSON.stringify({
-        title: "Read Demo API items",
-        number: 12,
-        url: `${SAMPLE_REPO}/pull/12`,
-        status: "merged",
-        gate: "done",
-        sample: true,
-        commits: [
-          { id: "a11ce001", url: `${SAMPLE_REPO}/commit/a11ce001`, agent: "developer", reason: "Open the read client for GET /v1/items" },
-          { id: "b22ce002", url: `${SAMPLE_REPO}/commit/b22ce002`, agent: "tester", reason: "Case items-empty failed: the client dropped an empty list" },
-          { id: "c33ce003", url: `${SAMPLE_REPO}/commit/c33ce003`, agent: "developer", reason: "Tester: case items-empty failed, then Developer fix commit c33ce003" },
-          { id: "d44ce004", url: `${SAMPLE_REPO}/commit/d44ce004`, agent: "qa", reason: "Approve the read-only contract" },
-          { id: "e55ce005", url: `${SAMPLE_REPO}/commit/e55ce005`, agent: "devops", reason: "Merge sample pull request 12" },
-        ],
-      }),
+      body: JSON.stringify(samplePrBody()),
     },
     handoff("orchestrator", "Handing the sync to the Monitor.", 10),
     handoff("monitor", "Sample sync is healthy. Two rows. Handing the status back to the Orchestrator.", 8),
@@ -832,8 +910,14 @@ async function writeSample(store: Store, userId: string, owner: string) {
       { id: `demo_row_1_${userId}`, integrationId: id, schema: "data", app: "Demo API", user: "sample.one@example.com", licence: "Sample · viewer", lastActive: now, usage: 4 },
       { id: `demo_row_2_${userId}`, integrationId: id, schema: "data", app: "Demo API", user: "sample.two@example.com", licence: "Sample · viewer", lastActive: now, usage: 2 },
     ]);
-    const key = process.env.TOKEN_ENCRYPTION_KEY ?? "";
-    if (key) await store.saveSecret(userId, "api.demo.nest", encryptToken("demo-sample-key", key), "••••demo");
+  }
+  const key = process.env.TOKEN_ENCRYPTION_KEY ?? "";
+  if (key) {
+    const apiKey = "sample-api-key-4821";
+    const workspace = "workspace-demo-1904";
+    await store.saveSecret(userId, "api.demo.nest", encryptToken(apiKey, key), tokenHint(apiKey));
+    await store.saveSecret(userId, "api.demo.nest#api-key", encryptToken(apiKey, key), tokenHint(apiKey));
+    await store.saveSecret(userId, "api.demo.nest#workspace-id", encryptToken(workspace, key), tokenHint(workspace));
   }
   const runs = await store.listRuns(userId, id);
   const runId = runs[0]?.id ?? `demo_run_${userId}`;
@@ -866,15 +950,32 @@ async function writeSample(store: Store, userId: string, owner: string) {
     createdAt: prior?.createdAt ?? now,
   });
   const messages = await store.listMessages(userId, runId);
-  const prCount = messages.filter((message) => message.kind === "pr" && message.body.includes("pull/12")).length;
-  const stale = messages.some((message) => /Live mode shows none|No GitHub pull request/i.test(message.body));
-  if (prCount !== 1 || stale) {
+  const prCount = messages.filter((message) => message.kind === "pr" && mentionsRealSamplePr(message.body)).length;
+  const hasCredential = messages.some((message) => message.kind === "credential" && message.body.includes("workspace-id"));
+  const stale = messages.some((message) => /pull\/12|a11ce001|b22ce002|c33ce003|d44ce004|e55ce005|Live mode shows none|No GitHub pull request/i.test(message.body));
+  if (prCount !== 1 || !hasCredential || stale) {
     if (messages.length) await store.clearMessages(userId, runId);
     const raced = await store.listMessages(userId, runId);
-    if (raced.some((message) => message.kind === "pr" && message.body.includes("pull/12"))) return;
+    if (raced.some((message) => message.kind === "pr" && mentionsRealSamplePr(message.body)) && raced.some((message) => message.kind === "credential")) return;
     for (const message of sampleTranscript(Date.now())) {
       await store.addMessage({ runId, userId, ...message });
     }
+  }
+  const alerts = await store.listAlerts(userId);
+  const mine = alerts.filter((alert) => alert.integrationId === id);
+  const fresh = mine.some((alert) => mentionsRealSamplePr(alert.message) && alert.message.includes(SAMPLE_CI));
+  if (!fresh) {
+    await store.clearIntegrationAlerts(userId, id);
+    await store.addAlert({
+      id: randomUUID(),
+      userId,
+      integrationId: id,
+      level: "info",
+      kind: "pr",
+      read: false,
+      createdAt: now,
+      message: `Sample pull request ${SAMPLE_PR} is merged. CI ${SAMPLE_CI} passed items-empty.`,
+    });
   }
 }
 

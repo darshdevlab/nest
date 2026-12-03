@@ -149,6 +149,55 @@ describe("api", () => {
     expect((await otherList.json()) as Array<{ app: string }>).toEqual([expect.objectContaining({ app: "Demo API", sample: true })]);
   });
 
+  it("reseeds the Demo API sample onto the real pull request", async () => {
+    const cookie = await signIn(`sample-${Date.now()}@example.com`);
+    const list = await app.request("/api/integrations", { headers: { cookie } });
+    const rows = (await list.json()) as Array<{ id: string; app: string }>;
+    const demo = rows.find((row) => row.app === "Demo API");
+    expect(demo).toBeTruthy();
+    const detail = await app.request(`/api/integrations/${demo?.id}`, { headers: { cookie } });
+    const body = await detail.json() as {
+      product: { pr: { url: string; number: number; mergeSha: string; ciUrl: string }; commits: Array<{ id: string; url: string }> };
+      alerts: Array<{ message: string }>;
+      chats: Array<{ kind?: string; body: string }>;
+    };
+    expect(body.product.pr).toMatchObject({
+      number: 1,
+      url: "https://github.com/nest-integrations-demo/integrations/pull/1",
+      mergeSha: "27b25526759fd541a732b9770d117cc9430006e9",
+      ciUrl: "https://github.com/nest-integrations-demo/integrations/actions/runs/47067407362",
+    });
+    expect(body.product.commits.map((commit) => commit.id)).toEqual([
+      "4cd831a55b5a04210e6adfa62ba3cc9fa619c06c",
+      "851370d56dfd614f670818656a708ec3024136a9",
+      "03aa4ca44b65b1c6d7386d24262605bb90db4d91",
+      "f75cba2eed95797fb897816d5f05ff211f804885",
+      "f64c1ebffc023a1e9d69c6896bbb5a7c98809581",
+    ]);
+    expect(JSON.stringify(body)).not.toContain("pull/12");
+    expect(JSON.stringify(body)).not.toContain("a11ce001");
+    expect(body.alerts.some((alert) => alert.message.includes("/pull/1 "))).toBe(true);
+    const card = body.chats.find((message) => message.kind === "credential");
+    expect(card?.body).toContain("Workspace ID");
+    const runId = (body as { runId?: string }).runId;
+    const saved = await app.request(`/api/runs/${runId}/credential`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        fields: [
+          { id: "api-key", label: "API key", value: "sample-live-key-9911" },
+          { id: "workspace-id", label: "Workspace ID", value: "workspace-acme-42" },
+        ],
+      }),
+    });
+    expect(saved.status).toBe(200);
+    const savedBody = JSON.stringify(await saved.json());
+    expect(savedBody).not.toContain("sample-live-key-9911");
+    expect(savedBody).not.toContain("workspace-acme-42");
+    expect(savedBody).toContain("••••9911");
+    expect(savedBody).toContain("••••e-42");
+  });
+
   it("stores a customer token as ciphertext and never returns it", async () => {
     const cookie = await signIn(`token-${Date.now()}@example.com`);
     const saved = await app.request("/api/secrets", {
