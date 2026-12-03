@@ -226,9 +226,11 @@ export function createApp(hooks?: AppHooks) {
     }
     const productRun = newest(runs.filter((run) => run.product));
     const alerts = (await visibleAlerts(store, userId)).filter((alert) => alert.integrationId === integration.id);
-    const chats = (
-      await Promise.all(runs.map((run) => store.listMessages(userId, run.id)))
-    ).flat();
+    const chats = uniqueMessages(
+      (
+        await Promise.all(runs.map((run) => store.listMessages(userId, run.id)))
+      ).flat(),
+    );
     return c.json({
       integration,
       versions,
@@ -787,7 +789,27 @@ function sampleTranscript(now: number) {
   ];
 }
 
+const sampleSeeds = new Map<string, Promise<void>>();
+
+function uniqueMessages<T extends { agent: string | null; kind?: string; body: string }>(messages: T[]) {
+  const seen = new Set<string>();
+  return messages.filter((message) => {
+    const key = `${message.agent ?? ""}|${message.kind ?? "text"}|${message.body}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 async function ensureSample(store: Store, userId: string, owner: string) {
+  const current = sampleSeeds.get(userId);
+  if (current) return current;
+  const job = writeSample(store, userId, owner).finally(() => sampleSeeds.delete(userId));
+  sampleSeeds.set(userId, job);
+  return job;
+}
+
+async function writeSample(store: Store, userId: string, owner: string) {
   if (!(await store.simulationEnabled(userId))) return;
   const rows = await store.listIntegrations(userId);
   const now = new Date().toISOString();
@@ -844,10 +866,12 @@ async function ensureSample(store: Store, userId: string, owner: string) {
     createdAt: prior?.createdAt ?? now,
   });
   const messages = await store.listMessages(userId, runId);
-  const hasPr = messages.some((message) => message.kind === "pr" && message.body.includes("pull/12"));
+  const prCount = messages.filter((message) => message.kind === "pr" && message.body.includes("pull/12")).length;
   const stale = messages.some((message) => /Live mode shows none|No GitHub pull request/i.test(message.body));
-  if (!hasPr || stale) {
+  if (prCount !== 1 || stale) {
     if (messages.length) await store.clearMessages(userId, runId);
+    const raced = await store.listMessages(userId, runId);
+    if (raced.some((message) => message.kind === "pr" && message.body.includes("pull/12"))) return;
     for (const message of sampleTranscript(Date.now())) {
       await store.addMessage({ runId, userId, ...message });
     }
