@@ -2,9 +2,8 @@ export function sanitizeUserCopy(body: string): string {
   if (!body) return body;
   return body
     .replace(/Auth is a personal access token on Authorization: Bearer\.?/gi, "Auth is a bearer token on Authorization.")
-    .replace(/\ba personal access token\b/gi, "an API key")
-    .replace(/\bpersonal access tokens\b/gi, "API keys")
-    .replace(/\bpersonal access token\b/gi, "API key")
+    .replace(/Calendly personal access token/gi, "Calendly API key")
+    .replace(/needs a personal access token/gi, "needs an API key")
     .replace(/\s*Test mode does not open a GitHub pull request\.?/gi, "")
     .replace(/\s*No GitHub pull request in test mode\.?/gi, "")
     .replace(/\s*does not open a GitHub pull request\.?/gi, "")

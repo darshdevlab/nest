@@ -15,8 +15,25 @@ export function NewIntegrationForm() {
   const [pending, setPending] = useState(false);
   const [mode, setMode] = useState<SourceMode>("url");
   const [approval, setApproval] = useState<"auto" | "ask">("ask");
+  const [name, setName] = useState("");
+  const [docsUrl, setDocsUrl] = useState("");
   const [docsText, setDocsText] = useState("");
   const [filename, setFilename] = useState("");
+  const [fresh, setFresh] = useState("start");
+
+  useEffect(() => {
+    setFresh(new URLSearchParams(window.location.search).get("fresh") ?? "start");
+  }, []);
+
+  useEffect(() => {
+    setError(null);
+    setPending(false);
+    setMode("url");
+    setName("");
+    setDocsUrl("");
+    setDocsText("");
+    setFilename("");
+  }, [fresh]);
 
   useEffect(() => {
     api<{ review: string }>("/api/system/halt")
@@ -26,10 +43,9 @@ export function NewIntegrationForm() {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const name = String(data.get("name") ?? "").trim();
-    const docsUrl = String(data.get("docsUrl") ?? "").trim();
-    if (!name) {
+    const trimmedName = name.trim();
+    const trimmedDocs = docsUrl.trim();
+    if (!trimmedName) {
       setError("Integration name is required.");
       return;
     }
@@ -40,8 +56,8 @@ export function NewIntegrationForm() {
     setPending(true);
     setError(null);
     try {
-      const payload: Record<string, string> = { approval, flow: "product", name };
-      if (mode === "url") payload.docsUrl = docsUrl;
+      const payload: Record<string, string> = { approval, flow: "product", name: trimmedName };
+      if (mode === "url") payload.docsUrl = trimmedDocs;
       if (mode === "text" || mode === "file") {
         payload.docsText = docsText;
         if (mode === "file") payload.filename = filename;
@@ -78,6 +94,8 @@ export function NewIntegrationForm() {
             name="name"
             required
             maxLength={80}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
             placeholder="Calendly - Sales team"
             aria-label="Integration name"
             data-testid="integration-name"
@@ -110,7 +128,7 @@ export function NewIntegrationForm() {
         {mode === "url" ? (
           <label className="flex flex-col gap-2">
             <span className="text-sm font-medium text-foreground">API docs URL</span>
-            <Input name="docsUrl" type="url" required placeholder="https://api.example.com/docs" aria-label="API docs URL" data-tour="docs-url" />
+            <Input name="docsUrl" type="url" required value={docsUrl} onChange={(event) => setDocsUrl(event.target.value)} placeholder="https://api.example.com/docs" aria-label="API docs URL" data-tour="docs-url" />
           </label>
         ) : null}
         {mode === "text" ? (

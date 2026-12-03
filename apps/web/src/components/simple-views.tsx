@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { AgentDialog } from "@/components/agent-dialog";
 import { AgentPortrait } from "@/components/agent-portrait";
-import { InfraGraph } from "@/components/infra-graph";
+import { InfraBoard, type EndpointHealth, type HealthItem, type MatrixRow } from "@/components/infra-board";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/empty-state";
 import { useSimulation } from "@/components/simulation-context";
@@ -116,7 +116,9 @@ interface InfraPayload {
   workflow: { name: string; mode: string; detail: string };
   sandboxes: Array<{ id: string; name: string; status: string; cpu: string; memory: string; egress: string; calls: string }>;
   pipelines: Array<{ name: string; status: string; detail: string }>;
-  integrations: Array<{ id: string; app: string; name?: string; status: string; stage: string; state: string | null }>;
+  integrations: Array<{ id: string; app: string; name?: string; status: string; stage: string; state: string | null; phase?: string; live?: boolean }>;
+  health?: HealthItem[];
+  endpoints?: EndpointHealth[];
 }
 
 function PlatformCard({ title, testId, children }: { title: string; testId?: string; children: ReactNode }) {
@@ -131,23 +133,20 @@ function PlatformCard({ title, testId, children }: { title: string; testId?: str
 export function InfraView() {
   const [payload, setPayload] = useState<InfraPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { simulation, revision } = useSimulation();
+  const { revision } = useSimulation();
   useEffect(() => {
     api<InfraPayload>("/api/infra")
       .then(setPayload)
       .catch((reason: Error) => setError(reason.message));
   }, [revision]);
   const rows = payload?.integrations ?? [];
-  const current = rows.find((row) => row.status === "Live") ?? rows[0] ?? null;
+  const matrix: MatrixRow[] = rows
+    .filter((row) => (row.name || row.app || "").trim().length > 0 && (row.name || row.app) !== "Integration")
+    .map((row) => ({ id: row.id, name: row.name || row.app, phase: row.phase || "Doc read", live: row.live === true || row.status === "Live" }));
   return (
     <div className="grid w-full gap-4 xl:grid-cols-2" data-testid="infra-page" data-tour="tour-infra">
       <div className="xl:col-span-2 rounded-[12px] border border-border bg-card p-4">
-        <InfraGraph
-          accent={simulation ? "#6d4cff" : "#2145ff"}
-          active={current ? (current.status === "Live" ? "integration" : "workflow") : null}
-          integration={current ? current.name || current.app : null}
-          status={current?.status ?? null}
-        />
+        <InfraBoard health={payload?.health ?? []} endpoints={payload?.endpoints ?? []} rows={matrix} />
       </div>
       <PlatformCard title="Vercel Functions">
         <p className="font-semibold">{payload?.functions.name ?? "Vercel Functions"}</p>
@@ -193,16 +192,7 @@ export function InfraView() {
       </PlatformCard>
       <PlatformCard title="Integrations">
         {error ? <p className="text-[#9b2c2c]">{error}</p> : null}
-        {payload && payload.integrations.length === 0 ? <p>No integration is on this account yet.</p> : null}
-        <ul className="flex flex-col gap-2">
-          {payload?.integrations.map((row) => (
-            <li key={row.id} className="flex items-center justify-between gap-3 rounded-lg border border-[#1c2433]/15 px-3 py-2" data-testid="infra-status">
-              <span className="font-semibold">{row.name || row.app}</span>
-              <span className="rounded-full bg-[#142033] px-2 py-0.5 text-xs font-semibold text-white">{row.status}</span>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-2 text-xs">Status matches the integration.</p>
+        <p>{rows.length ? `${rows.length} on the matrix above.` : "No integration is on this account yet."}</p>
       </PlatformCard>
     </div>
   );

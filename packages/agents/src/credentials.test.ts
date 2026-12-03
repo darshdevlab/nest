@@ -8,10 +8,17 @@ describe("credentialFieldsFromDocs", () => {
     expect(fields[0]?.endpoints).toEqual(["GET /users/me"]);
   });
 
-  it("does not use a generic token title", () => {
+  it("reads a personal access token as its own field", () => {
     const fields = credentialFieldsFromDocs("Auth is a personal access token on Authorization: Bearer.");
-    expect(fields.map((field) => field.label)).toEqual(["API key"]);
-    expect(fields.map((field) => field.id)).toEqual(["api-key"]);
+    expect(fields.map((field) => field.label)).toEqual(["Personal access token"]);
+    expect(fields.map((field) => field.id)).toEqual(["personal-access-token"]);
+    expect(fields[0]?.purpose).toBe("used to call this API");
+  });
+
+  it("names the purpose of a Calendly key from the documented reads", () => {
+    const fields = credentialFieldsFromDocs("Calendly API\nGET /users/me\nGET /organization_memberships");
+    expect(fields[0]?.label).toBe("Calendly API key");
+    expect(fields[0]?.purpose).toBe("used to read users and memberships");
   });
 
   it("reads an API key and a secret as separate fields", () => {

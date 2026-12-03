@@ -192,6 +192,91 @@
   --sidebar-ring: #c4b5fd;
 }
 
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}
+
+.nest-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.nest-scroll:hover {
+  scrollbar-color: color-mix(in srgb, var(--primary) 50%, transparent) transparent;
+}
+
+.nest-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.nest-scroll::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+.nest-scroll:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--primary) 50%, transparent);
+}
+
+.agent-thinking {
+  display: inline-flex;
+  border-radius: 999px;
+  animation: agent-pulse 1.4s ease-in-out infinite;
+}
+
+.agent-dots {
+  display: inline-flex;
+  gap: 3px;
+  vertical-align: middle;
+}
+
+.agent-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--primary);
+  animation: agent-dot 1s ease-in-out infinite;
+}
+
+.agent-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.agent-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+.agent-handoff {
+  animation: agent-slide 0.7s ease;
+}
+
+@keyframes agent-pulse {
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary) 28%, transparent);
+  }
+}
+
+@keyframes agent-dot {
+  50% {
+    opacity: 0.35;
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes agent-slide {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .nest-canvas {
   background:
     radial-gradient(900px 420px at 8% -10%, color-mix(in srgb, var(--primary) 18%, transparent), transparent 60%),

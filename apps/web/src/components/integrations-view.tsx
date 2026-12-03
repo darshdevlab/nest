@@ -6,7 +6,7 @@ import { BookOpen, KeyRound, SlidersHorizontal } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { StatusBadge } from "@/components/status-badge";
 import { useSimulation } from "@/components/simulation-context";
-import { buttonVariants } from "@/components/ui/button";
+import { IntegrateNewButton } from "@/components/integrate-new-button";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useIntegrationList, type IntegrationListItem } from "@/components/use-integrations";
@@ -55,9 +55,7 @@ export function IntegrationsView() {
               {restoring ? "Restoring Demo API" : "Restore Demo API"}
             </button>
           ) : null}
-          <Link href="/new" className={cn(buttonVariants())}>
-            New integration
-          </Link>
+          <IntegrateNewButton />
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2" aria-label="Filter integrations">

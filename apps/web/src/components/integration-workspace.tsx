@@ -2,10 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, Lock, MoreHorizontal, Plus, X } from "lucide-react";
+import { Eye, EyeOff, Lock, MoreHorizontal } from "lucide-react";
+import { ChatStream } from "@/components/agent-activity";
 import { AgentPortrait } from "@/components/agent-portrait";
 import { DocumentList } from "@/components/document-sheet";
-import { InfraGraph } from "@/components/infra-graph";
+import { activityFor, IntegrationPipeline, phaseFor, type HealthItem } from "@/components/infra-board";
+import { IntegrateNewButton } from "@/components/integrate-new-button";
+import { WorkspaceCanvas } from "@/components/workspace-canvas";
 import { useSimulation } from "@/components/simulation-context";
 import { useToast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
@@ -36,6 +39,10 @@ interface ProductState {
   source: { label: string; text: string };
   hld?: string;
   lld?: string;
+  auth?: string;
+  pagination?: string;
+  risk?: string;
+  sandboxLogs?: string[];
   docApproval?: { trd: string; hld: string; lld: string } | null;
   commits?: Array<{ id: string; url: string | null; agent: string; reason: string; at: string }>;
   pr: {
@@ -102,8 +109,8 @@ function GithubPanel({ product, hasRun }: { product: ProductState | null; hasRun
   return (
     <div data-testid="pull-request">
       <h2 className="text-sm font-semibold">GitHub</h2>
-      {!hasRun || !pr ? (
-        <p className="mt-1 text-sm text-muted-foreground">A pull request appears when a run starts.</p>
+      {!hasRun || !pr?.url ? (
+        <p className="mt-1 text-sm text-muted-foreground">A pull request appears when the run opens one on GitHub.</p>
       ) : (
         <div className="mt-2 flex flex-col gap-2 text-sm">
           {repoHref(pr.url) ? (
@@ -133,9 +140,21 @@ function GithubPanel({ product, hasRun }: { product: ProductState | null; hasRun
             <p className="text-muted-foreground">CI appears when checks finish.</p>
           )}
           <PullHistory gate={product?.gate} status={pr.status} />
-          {(product.commits ?? []).length ? (
+          {pr.files?.length ? (
+            <ul className="flex flex-col gap-2" data-testid="pr-files">
+              {pr.files.map((file) => (
+                <li key={file.name}>
+                  <p className="font-mono text-xs font-semibold">{file.name}</p>
+                  {file.patch ? <pre className="mt-1 overflow-x-auto rounded-lg bg-muted p-2 text-xs">{file.patch}</pre> : null}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-muted-foreground">Files appear with the pull request.</p>
+          )}
+          {(product?.commits ?? []).length ? (
             <ul className="flex flex-col gap-2">
-              {(product.commits ?? []).map((commit) => (
+              {(product?.commits ?? []).map((commit) => (
                 <li key={commit.id} className="flex flex-wrap items-center gap-2">
                   {commit.url ? (
                     <a className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs font-semibold text-primary" href={commit.url}>{commit.id.slice(0, 7)}</a>
@@ -187,13 +206,21 @@ function PullHistory({ gate, status }: { gate?: string; status?: string }) {
 export function IntegrationWorkspace({ id }: { id: string }) {
   const toast = useToast();
   const router = useRouter();
-  const { simulation, ready, revision } = useSimulation();
+  const { ready, revision } = useSimulation();
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<string | null>(null);
-  const [panel, setPanel] = useState(true);
   const [menu, setMenu] = useState(false);
+  const [chips, setChips] = useState<Array<{ id: string; name: string; status: HealthItem["status"] }>>([
+    { id: "openrouter", name: "OpenRouter", status: "unknown" },
+    { id: "workflow", name: "Vercel Workflow", status: "unknown" },
+    { id: "gateway", name: "Tool Gateway", status: "unknown" },
+    { id: "sandbox", name: "Sandbox", status: "unknown" },
+    { id: "github", name: "GitHub", status: "unknown" },
+    { id: "functions", name: "Vercel Functions", status: "unknown" },
+    { id: "neon", name: "Neon", status: "unknown" },
+  ]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [typedName, setTypedName] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -205,6 +232,16 @@ export function IntegrationWorkspace({ id }: { id: string }) {
     setDetail(next);
     setError(null);
   }
+
+  useEffect(() => {
+    api<{ health?: HealthItem[] }>("/api/infra")
+      .then((body) => {
+        if (body.health?.length) {
+          setChips(body.health.map((item) => ({ id: item.id, name: item.name, status: item.status })));
+        }
+      })
+      .catch(() => undefined);
+  }, [revision]);
 
   useEffect(() => {
     if (!ready) return;
@@ -325,7 +362,7 @@ export function IntegrationWorkspace({ id }: { id: string }) {
   }
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] min-w-0 flex-col" data-testid="integration-workspace">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="integration-workspace">
       <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 md:px-6">
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold text-foreground" data-testid="thread-title">
@@ -362,22 +399,24 @@ export function IntegrationWorkspace({ id }: { id: string }) {
               </div>
             ) : null}
           </div>
-          <Button type="button" variant="outline" onClick={() => setPanel((open) => !open)}>
-            {panel ? "Hide documents" : "Documents"}
-          </Button>
+          <IntegrateNewButton />
         </div>
       </div>
       {error ? <p className="px-4 py-2 text-sm text-error-text">{error}</p> : null}
-      <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div ref={scroller} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4 md:px-6" data-testid="run-chat">
+      <WorkspaceCanvas
+        chat={(
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div ref={scroller} className="nest-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4" data-testid="run-chat">
             {!detail && !error ? <p className="text-sm text-muted-foreground">Opening the chat.</p> : null}
-            {messages.map((message, index) => {
-              if (retiredCredentialAsk(message.body, messages.slice(index + 1).map((item) => item.body))) return null;
-              return (
-                <MessageCard key={message.id} message={message} product={product} pending={pending} integrationName={integrationName} onCredential={saveCredential} onRemoveCredential={removeCredential} onAct={act} />
-              );
-            })}
+            <ChatStream
+              messages={messages}
+              render={(message, index) => {
+                if (retiredCredentialAsk(message.body, messages.slice(index + 1).map((item) => item.body))) return null;
+                return (
+                  <MessageCard message={message} product={product} pending={pending} integrationName={integrationName} onCredential={saveCredential} onRemoveCredential={removeCredential} onAct={act} />
+                );
+              }}
+            />
             {product?.gate === "brief" ? (
               <Button type="button" data-testid="ready-to-build" disabled={pending !== null} onClick={() => void act("ready")}>
                 {pending === "ready" ? "Starting" : "Ready to build"}
@@ -439,52 +478,55 @@ export function IntegrationWorkspace({ id }: { id: string }) {
             </Button>
           </form>
         </div>
-        {panel ? (
-          <aside className="hidden w-[380px] shrink-0 flex-col overflow-hidden border-l border-border lg:flex">
-            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
-            <div>
-              <p className="text-xs font-medium text-muted-foreground">Integration</p>
-              <h2 className="text-sm font-semibold" data-testid="side-integration-name">{integrationName}</h2>
-              {detail && integrationName !== detail.integration.app ? (
-                <p className="text-xs text-muted-foreground">{detail.integration.app}</p>
-              ) : null}
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold">Documents</h2>
-              <div className="mt-3">
-                <DocumentList
-                  docs={[
-                    { id: "trd", title: "Requirements", body: product?.trd, approvedBy: product?.docApproval?.trd },
-                    { id: "hld", title: "High-level design", body: product?.hld, approvedBy: product?.docApproval?.hld },
-                    { id: "lld", title: "Low-level design", body: product?.lld, approvedBy: product?.docApproval?.lld },
-                    { id: "api", title: product?.source.label?.endsWith(".md") ? product.source.label : "API docs", body: product?.source.text, href: detail?.integration.docsUrl },
-                  ].filter((doc) => doc.href || doc.body)}
-                />
-              </div>
-            </div>
-            <div>
-              <h2 className="font-sans text-sm font-semibold tracking-normal text-foreground" data-testid="versions-heading">
-                Versions
-              </h2>
-              {detail?.versions.length ? (
-                <ul className="mt-2 flex flex-col gap-1 text-sm">
-                  {detail.versions.map((version) => (
-                    <li key={version.id}>
-                      {version.tag} · {version.active ? "active" : "inactive"}
+        )}
+        architecture={(
+          <div data-testid="architecture-panel" className="flex flex-col gap-3">
+            <h2 className="text-sm font-semibold">Architecture for {integrationName}</h2>
+            {product ? (
+              <>
+                <ol className="flex flex-col gap-2">
+                  {product.planSteps.map((step, index) => (
+                    <li key={step.title} className="rounded-xl border border-border px-3 py-2">
+                      <p className="text-sm font-semibold">{index + 1}. {sanitizeUserCopy(step.title)}</p>
+                      <p className="text-sm text-muted-foreground">{displayPlanDetail(step.detail, integrationName)}</p>
                     </li>
                   ))}
-                </ul>
-              ) : (
-                <p className="mt-2 text-sm text-muted-foreground">Versions appear after production.</p>
-              )}
-            </div>
-            <SideCredentials
-              host={detail?.integration.host || "api.calendly.com"}
-              fields={detail?.credentials ?? []}
-              pending={pending === "credential"}
-              onSave={saveCredential}
-              onRemove={removeCredential}
+                </ol>
+                <p className="text-sm">{sanitizeUserCopy(product.auth ?? "")}</p>
+                <p className="text-sm text-muted-foreground">{sanitizeUserCopy(product.pagination ?? "")}</p>
+                <p className="text-sm text-muted-foreground">{sanitizeUserCopy(product.risk ?? "")}</p>
+                {product.hld ? <pre className="whitespace-pre-wrap text-sm text-muted-foreground">{sanitizeUserCopy(product.hld)}</pre> : null}
+              </>
+            ) : (
+              <p className="text-sm text-muted-foreground">Architecture appears after the plan.</p>
+            )}
+          </div>
+        )}
+        documents={(
+          <div>
+            <DocumentList
+              docs={[
+                { id: "trd", title: "Requirements", body: product?.trd, approvedBy: product?.docApproval?.trd },
+                { id: "hld", title: "High-level design", body: product?.hld, approvedBy: product?.docApproval?.hld },
+                { id: "lld", title: "Low-level design", body: product?.lld, approvedBy: product?.docApproval?.lld },
+                { id: "api", title: product?.source.label?.endsWith(".md") ? product.source.label : "API docs", body: product?.source.text, href: detail?.integration.docsUrl },
+              ].filter((doc) => doc.href || doc.body)}
             />
+            <h2 className="mt-4 font-sans text-sm font-semibold" data-testid="versions-heading">Versions</h2>
+            {detail?.versions.length ? (
+              <ul className="mt-2 flex flex-col gap-1 text-sm">
+                {detail.versions.map((version) => (
+                  <li key={version.id}>{version.tag} · {version.active ? "active" : "inactive"}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-sm text-muted-foreground">Versions appear after production.</p>
+            )}
+          </div>
+        )}
+        github={(
+          <div className="flex flex-col gap-4">
+            <p className="text-xs text-muted-foreground" data-testid="side-integration-name">{integrationName}</p>
             <GithubPanel product={product} hasRun={Boolean(run)} />
             <div>
               <h2 className="text-sm font-semibold">Notifications</h2>
@@ -507,32 +549,28 @@ export function IntegrationWorkspace({ id }: { id: string }) {
                 </ul>
               )}
             </div>
-            </div>
-            <div className="shrink-0 border-t border-border px-4 py-3">
-              <h2 className="text-sm font-semibold">Infra</h2>
-              <div className="mt-2 w-full overflow-x-hidden">
-                <InfraGraph
-                  dense
-                  accent={simulation ? "#6d4cff" : "#2145ff"}
-                  integration={detail ? integrationName : null}
-                  status={detail?.integration.status ?? null}
-                  active={detail ? (detail.integration.status === "Live" ? "integration" : "workflow") : null}
-                />
-              </div>
-            </div>
-            <div className="shrink-0 border-t border-border px-4 py-3">
-              <button
-                type="button"
-                data-testid="delete-integration-panel"
-                className="text-sm font-semibold text-error-text"
-                onClick={openDelete}
-              >
-                Delete integration
-              </button>
-            </div>
-          </aside>
-        ) : null}
-      </div>
+            <button type="button" data-testid="delete-integration-panel" className="w-fit text-sm font-semibold text-error-text" onClick={openDelete}>
+              Delete integration
+            </button>
+          </div>
+        )}
+        infra={(
+          <IntegrationPipeline
+            phase={phaseFor(detail?.integration.status, run?.state)}
+            activity={activityFor(phaseFor(detail?.integration.status, run?.state), product?.sandboxLogs ?? [])}
+            chips={chips}
+          />
+        )}
+        keys={(
+          <SideCredentials
+            host={detail?.integration.host || "api.calendly.com"}
+            fields={detail?.credentials ?? []}
+            pending={pending === "credential"}
+            onSave={saveCredential}
+            onRemove={removeCredential}
+          />
+        )}
+      />
       {confirmDelete ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#142033]/50 p-4" role="presentation">
           <div
@@ -583,7 +621,7 @@ function retiredCredentialAsk(body: string, later: string[]) {
   const saved = later.some((item) => /Token saved|I will not repeat|The key is saved/i.test(item));
   if (!saved) return false;
   const text = sanitizeUserCopy(body);
-  return /is missing .+\. Paste (?:it|each one) in the card\./i.test(text) || /needs an API key\. Paste it in the card/i.test(text) || text === "The key is saved. I will not repeat it.";
+  return /Paste (?:it|each one) in the card\./i.test(text) || text === "The key is saved. I will not repeat it.";
 }
 
 function displayPlanDetail(detail: string, integrationName: string) {
@@ -707,8 +745,15 @@ function MessageCard({
         </div>
         {card.ciUrl ? (
           <a className="mt-2 inline-flex h-8 items-center rounded-lg border border-border px-3 text-sm font-semibold text-primary" href={card.ciUrl} data-testid="chat-ci-link">
-            View CI run
+            View CI run{card.checks?.[0]?.status ? ` · ${card.checks[0].status}` : ""}
           </a>
+        ) : null}
+        {card.files?.length ? (
+          <ul className="mt-2 text-sm" data-testid="chat-pr-files">
+            {card.files.map((file) => (
+              <li key={file.name} className="font-mono text-xs">{file.name}</li>
+            ))}
+          </ul>
         ) : null}
         <PullHistory gate={card.gate} status={card.status} />
         {commits.length ? (
@@ -769,6 +814,7 @@ function MessageCard({
 interface CredentialFieldView {
   id: string;
   label: string;
+  purpose?: string;
   endpoints?: string[];
 }
 
@@ -783,11 +829,12 @@ function parseCredential(body: string): CredentialSpec {
     if (parsed && Array.isArray(parsed.fields) && parsed.fields.length) {
       const fields = parsed.fields.flatMap((field) => {
         if (!field || typeof field !== "object") return [];
-        const row = field as { id?: unknown; label?: unknown; endpoints?: unknown };
+        const row = field as { id?: unknown; label?: unknown; purpose?: unknown; endpoints?: unknown };
         const label = sanitizeUserCopy(String(row.label ?? "API key")) || "API key";
         const id = String(row.id ?? label);
+        const purpose = sanitizeUserCopy(String(row.purpose ?? ""));
         const endpoints = Array.isArray(row.endpoints) ? row.endpoints.map((item) => String(item)) : [];
-        return [{ id, label, endpoints }];
+        return [{ id, label, purpose, endpoints }];
       });
       if (fields.length) return { host: String(parsed.host ?? ""), fields };
     }
@@ -811,7 +858,7 @@ function secretHost(host: string, id: string) {
 }
 
 function matchesSecret(host: string, id: string, rowHost: string) {
-  return rowHost === secretHost(host, id) || ((id === "token" || id === "api-key") && rowHost === host);
+  return rowHost === secretHost(host, id) || ((id === "token" || id === "api-key" || id === "personal-access-token") && rowHost === host);
 }
 
 function maskHint(hint: string) {
@@ -874,6 +921,7 @@ function SideCredentials({
           return (
             <li key={field.id} className="rounded-[12px] border border-border p-3">
               <p className="text-sm font-semibold">{sanitizeUserCopy(field.label)}</p>
+              {field.purpose ? <p className="text-xs text-muted-foreground">{field.purpose}</p> : null}
               {field.endpoints?.length ? <p className="text-xs text-muted-foreground">{field.endpoints.join(", ")}</p> : null}
               {loaded ? (
                 <p className="mt-1 flex items-center gap-2 text-xs">
@@ -953,7 +1001,6 @@ function CredentialCard({
 }) {
   const spec = parseCredential(message.body);
   const [values, setValues] = useState<Record<string, string>>({});
-  const [extras, setExtras] = useState<Array<{ id: string; label: string }>>([]);
   const [hints, setHints] = useState<Record<string, string>>({});
   const [shown, setShown] = useState<Record<string, boolean>>({});
   const [replacing, setReplacing] = useState<Record<string, boolean>>({});
@@ -982,14 +1029,10 @@ function CredentialCard({
     };
   }, [message.body, spec.host, pending]);
   const editing = (id: string) => !hints[id] || replacing[id];
-  const drafting = known && (spec.fields.some((field) => editing(field.id)) || extras.length > 0);
+  const drafting = known && spec.fields.some((field) => editing(field.id));
   const ready =
     spec.fields.every((field) => !editing(field.id) || (values[field.id] ?? "").trim().length >= minimumLength(field)) &&
-    extras.every((extra) => {
-      const value = (values[extra.id] ?? "").trim();
-      return value.length === 0 || value.length >= minimumLength({ id: extra.id, label: extra.label || "Additional key" });
-    }) &&
-    (spec.fields.some((field) => editing(field.id)) || extras.some((extra) => (values[extra.id] ?? "").trim()));
+    spec.fields.some((field) => editing(field.id));
   const saving = pending === "credential";
   return (
     <form
@@ -998,12 +1041,7 @@ function CredentialCard({
       onSubmit={(event) => {
         event.preventDefault();
         if (!ready || saving) return;
-        const fields = [
-          ...spec.fields.filter((field) => editing(field.id)).map((field) => ({ id: field.id, label: field.label, value: values[field.id] ?? "" })),
-          ...extras
-            .map((extra) => ({ id: extra.id, label: extra.label.trim() || "Additional key", value: values[extra.id] ?? "" }))
-            .filter((field) => field.value.trim()),
-        ];
+        const fields = spec.fields.filter((field) => editing(field.id)).map((field) => ({ id: field.id, label: field.label, value: values[field.id] ?? "" }));
         setValues({});
         setReplacing({});
         void onCredential(fields);
@@ -1019,6 +1057,7 @@ function CredentialCard({
         {spec.fields.map((field, index) => (
           <div key={field.id} className="flex flex-col gap-1">
             <label className="text-sm font-semibold" htmlFor={`credential-${field.id}`}>{field.label}</label>
+            {field.purpose ? <p className="text-xs text-muted-foreground">{field.purpose}</p> : null}
             {field.endpoints?.length ? <p className="text-xs text-muted-foreground">{field.endpoints.join(", ")}</p> : null}
             {!known ? null : hints[field.id] && !replacing[field.id] ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -1068,43 +1107,8 @@ function CredentialCard({
             )}
           </div>
         ))}
-        {extras.map((extra, index) => (
-          <div key={extra.id} className="flex flex-col gap-1">
-            <div className="flex items-center gap-2">
-              <input
-                aria-label="Credential label"
-                data-testid={`credential-extra-label-${index}`}
-                value={extra.label}
-                onChange={(event) => setExtras((current) => current.map((row) => (row.id === extra.id ? { ...row, label: event.target.value } : row)))}
-                className="h-10 min-w-0 flex-1 rounded-lg border border-border px-3 text-sm"
-              />
-              <button type="button" aria-label="Remove key" className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted" onClick={() => setExtras((current) => current.filter((row) => row.id !== extra.id))}>
-                <X className="size-4" />
-              </button>
-            </div>
-            <input
-              type="password"
-              autoComplete="off"
-              placeholder={pastePlaceholder(extra.label || "Additional key")}
-              aria-label={extra.label || "Additional key"}
-              data-testid={`credential-extra-${index}`}
-              value={values[extra.id] ?? ""}
-              onChange={(event) => setValues((current) => ({ ...current, [extra.id]: event.target.value }))}
-              className="h-10 w-full rounded-lg border border-border px-3 font-mono text-sm"
-            />
-          </div>
-        ))}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          data-testid="credential-add"
-          onClick={() => setExtras((current) => [...current, { id: `extra-${current.length + 1}`, label: "Additional key" }])}
-        >
-          <Plus className="size-4" />
-          Add another key
-        </Button>
+      <div className="flex flex-wrap items-center justify-end gap-2">
         {drafting ? (
           <Button type="submit" data-testid="credential-save" disabled={saving || !ready} className={solidSave}>
             {saving ? "Saving" : "Save"}

@@ -11,6 +11,7 @@ import { ProductTour } from "@/components/product-tour";
 import { ProfileMenu } from "@/components/profile-menu";
 import { SimulationProvider } from "@/components/simulation-context";
 import { ToastProvider } from "@/components/toast";
+import { IntegrateNewButton } from "@/components/integrate-new-button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CloudEagleWordmark } from "@/components/wordmark";
 import { ApiError, api } from "@/lib/api";
@@ -109,8 +110,8 @@ export function AppShell({
   return (
     <SimulationProvider value={{ ready, simulation, revision, switching, llm, setSimulation: updateSimulation }}>
     <ToastProvider>
-    <div data-mode={simulation ? "test" : "live"} className="flex min-h-screen border-t-[3px] border-primary">
-      <aside className={cn("hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar pb-72 text-sidebar-foreground md:flex", simulation && "shadow-[inset_3px_0_0_var(--primary)]")}>
+    <div data-mode={simulation ? "test" : "live"} className="flex h-dvh overflow-hidden border-t-[3px] border-primary">
+      <aside className={cn("hidden h-dvh w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex", simulation && "shadow-[inset_3px_0_0_var(--primary)]")}>
         <div className="flex h-20 items-center gap-2 border-b border-border px-6">
           <NestMark size={32} />
           <div className="flex min-w-0 flex-col">
@@ -121,7 +122,7 @@ export function AppShell({
             </span>
           </div>
         </div>
-        <nav className="flex flex-col gap-1 px-4 pt-4" aria-label="Primary">
+        <nav className="nest-scroll flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-4 pt-4 pb-40" aria-label="Primary">
           {nav.map((item) => {
             const Icon = item.icon;
             const isActive = item.href === active;
@@ -144,7 +145,7 @@ export function AppShell({
         </nav>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-card/80 px-4 backdrop-blur md:px-8">
           <div className="flex items-center gap-3">
             <span className="md:hidden">
@@ -166,6 +167,7 @@ export function AppShell({
                 </span>
               ) : null}
             </Link>
+            <IntegrateNewButton className="h-8" />
             <ThemeToggle />
           </div>
         </header>
@@ -189,7 +191,7 @@ export function AppShell({
           })}
         </nav>
         <motion.div
-          className={bleed ? "flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden" : "w-full min-w-0 overflow-x-hidden px-4 pt-6 pb-72 md:px-8 md:pt-8 md:pb-16"}
+          className={bleed ? "nest-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden pb-60 md:pb-0" : "nest-scroll min-h-0 w-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pt-6 pb-28 md:px-8 md:pt-8 md:pb-16"}
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.28 }}

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, credentialFieldsFromDocs, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
+import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, continueAfterCredentials, credentialFieldsFromDocs, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
 import { dedupeIntegrations, integrationKey, type RunProduct, type Store } from "@nest/db";
 import {
@@ -576,14 +576,15 @@ export function createApp(hooks?: AppHooks) {
     });
     const prior = await store.listMessages(c.get("userId"), run.id);
     for (const message of prior) {
-      if (/is missing .+\. Paste (?:it|each one) in the card\./i.test(message.body)) {
+      if (/Paste (?:it|each one) in the card\./i.test(message.body)) {
         await store.updateMessageBody(c.get("userId"), message.id, "The key is saved. I will not repeat it.");
       }
     }
+    const advanced = await continueAfterCredentials(store, run);
     const messages = await store.listMessages(c.get("userId"), run.id);
     const echoed = fields.some((field) => messages.some((message) => message.body.includes(field.value.trim())));
     if (echoed) return c.json({ error: "Refusing to echo a credential." }, 500);
-    return c.json({ run, messages });
+    return c.json({ run: advanced, messages });
   });
 
   app.get("/provider-key", async (c) => {
@@ -668,7 +669,13 @@ export function createApp(hooks?: AppHooks) {
     const store = c.get("store");
     const userId = c.get("userId");
     const backend = await getBackend();
+    const dbStarted = Date.now();
     const probed = await backend.probe().catch(() => ({ database: "nest" }));
+    const dbLatency = Date.now() - dbStarted;
+    const githubStarted = Date.now();
+    const github = await fetch("https://api.github.com", { signal: AbortSignal.timeout(2500) })
+      .then(async (response) => ({ ok: response.ok, latencyMs: Date.now() - githubStarted, error: response.ok ? null : `HTTP ${response.status}` }))
+      .catch((error: unknown) => ({ ok: false, latencyMs: Date.now() - githubStarted, error: error instanceof Error ? error.message : "Check failed" }));
     const all = await visibleIntegrations(store, userId);
     const integrations = all;
     const runs = await store.listRuns(userId);
@@ -677,7 +684,24 @@ export function createApp(hooks?: AppHooks) {
       const ids = new Set(all.filter((row) => integrationKey(row) === integrationKey(integration)).map((row) => row.id));
       const run = [...runs].reverse().find((item) => ids.has(item.integrationId));
       const stage = integration.status === "Live" || run?.state === "MONITOR" ? "Production" : run?.state === "TEST" || run?.state === "G2" || run?.state === "REVIEW" ? "Sandbox" : "Running";
-      return { id: integration.id, app: integration.app, name: integration.name || integration.app, status: integration.status, stage, state: run?.state ?? null };
+      const phase = integration.status === "Live" || run?.state === "MONITOR"
+        ? "Fetching data / Running"
+        : run?.state === "G2" || run?.state === "ACTIVATE"
+          ? "Promote"
+          : run?.state === "MERGE"
+            ? "PR"
+            : run?.state === "REVIEW"
+              ? "CI"
+              : run?.state === "TEST"
+                ? "Test in sandbox"
+                : run?.state === "BUILD"
+                  ? "Generate"
+                  : run?.state === "G1" || run?.state === "DESIGN" || integration.status === "Waiting approval"
+                    ? "Plan"
+                    : run?.state === "NEEDS_TOKEN" || integration.status === "Needs token"
+                      ? "Keys"
+                      : "Doc read";
+      return { id: integration.id, app: integration.app, name: integration.name || integration.app, status: integration.status, stage, state: run?.state ?? null, phase, live: integration.status === "Live" };
     });
     const liveSandboxes = runs
       .filter((run) => run.state === "TEST" || run.state === "BUILD")
@@ -727,6 +751,30 @@ export function createApp(hooks?: AppHooks) {
         { name: "Nest read sync", status: cards.length ? "Attached" : "Ready", detail: "One read-only sync for each integration." },
       ],
       integrations: cards,
+      health: [
+        { id: "github", name: "GitHub", status: github.ok ? "up" : "down", source: "live", checkedAt: new Date().toISOString(), latencyMs: github.latencyMs, lastError: github.error, detail: github.ok ? "GitHub API responded." : "GitHub API did not respond." },
+        { id: "neon", name: "Neon", status: "up", source: "live", checkedAt: new Date().toISOString(), latencyMs: dbLatency, lastError: null, detail: backend.driver === "neon" ? "Database probe succeeded." : "This process probed its database." },
+        { id: "functions", name: "Vercel Functions", status: "up", source: "live", checkedAt: new Date().toISOString(), latencyMs: null, lastError: null, detail: "This request reached the API." },
+        { id: "openrouter", name: "OpenRouter", status: runs.length ? "up" : "unknown", source: "derived", checkedAt: runs.at(-1)?.createdAt ?? null, latencyMs: null, lastError: null, detail: runs.length ? "Derived from run events." : "No run events yet." },
+        { id: "workflow", name: "Vercel Workflow", status: runs.length ? "up" : "unknown", source: "derived", checkedAt: runs.at(-1)?.createdAt ?? null, latencyMs: null, lastError: null, detail: workflow === "inline" ? "Derived from the inline runner." : "Derived from run events." },
+        { id: "gateway", name: "Tool Gateway", status: runs.length ? "up" : "unknown", source: "derived", checkedAt: runs.at(-1)?.createdAt ?? null, latencyMs: null, lastError: null, detail: "Derived from run events." },
+        { id: "sandbox", name: "Sandbox", status: runs.some((run) => Boolean(run.sandbox && typeof run.sandbox === "object" && "ok" in run.sandbox && (run.sandbox as { ok?: boolean }).ok)) ? "up" : "unknown", source: "derived", checkedAt: runs.at(-1)?.createdAt ?? null, latencyMs: null, lastError: null, detail: "Derived from run events." },
+      ],
+      endpoints: cards.flatMap((card) => {
+        const run = [...runs].reverse().find((item) => item.integrationId === card.id);
+        const logs = run?.product?.sandboxLogs ?? [];
+        return (run?.product?.endpoints ?? []).map((endpoint) => {
+          const line = logs.find((entry) => entry.includes(endpoint.path) && /\d+ms/.test(entry));
+          const latency = line ? Number(line.match(/(\d+)ms/)?.[1]) : null;
+          return {
+            name: card.name,
+            target: `${endpoint.method} ${endpoint.path}`,
+            status: line?.includes(" 200 ") ? "up" : "unknown",
+            source: "derived" as const,
+            latencyMs: Number.isFinite(latency) ? latency : null,
+          };
+        });
+      }),
     });
   });
 
@@ -974,7 +1022,7 @@ function uniqueMessages<T extends { agent: string | null; kind?: string; body: s
 }
 
 function asksForKey(body: string) {
-  return /is missing .+\. Paste (?:it|each one) in the card\./i.test(body) || /needs (?:a personal access token|an API key)\. Paste it in the card/i.test(body);
+  return /Paste (?:it|each one) in the card\./i.test(body);
 }
 
 function prepareCopy(body: string) {

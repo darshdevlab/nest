@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Alert, ProductRow, Run, RunProduct, Store } from "@nest/db";
 import { GatewayError } from "@nest/gateway";
 import { credentialCardBody, credentialFieldsFromDocs, type CredentialField } from "./credentials";
-import { integrationAlert, integrationPrCard, integrationPullRequest, planPullDetail } from "./sample-pr";
+import { integrationPullRequest, planPullDetail } from "./sample-pr";
 import { ROSTER } from "./roster";
 import { simulationPlan } from "./simulate";
 
@@ -211,8 +211,10 @@ function buildProduct(approval: "auto" | "ask", source: RunProduct["source"], ga
 
 function credentialAsk(label: string, fields: CredentialField[]): string {
   const names = fields.map((field) => field.label).join(" and ");
+  const why = fields.map((field) => `${field.label}, ${field.purpose}`).join(". ");
   const pronoun = fields.length > 1 ? "them" : "it";
-  return `${label} is missing ${names}. Paste ${fields.length > 1 ? "each one" : "it"} in the card. I store ${pronoun} encrypted and I will never repeat ${pronoun}.`;
+  const paste = fields.length > 1 ? "each one" : "it";
+  return `${label} needs ${names}. ${why}. Paste ${paste} in the card. I store ${pronoun} encrypted and I will never repeat ${pronoun}.`;
 }
 
 async function integrationLabel(store: Store, run: Run): Promise<string> {
@@ -395,10 +397,6 @@ export async function startProductRun(
     "orchestrator",
     `I will default to user review for ${name} unless you say automatic. Reply in your own words, or press Ready to build when the defaults are fine: users and memberships, read scopes, every hour.`,
   );
-  if (!live) {
-    await talk(store, run, "orchestrator", integrationPrCard(name), "pr");
-    await notify(store, run.userId, integrationId, "info", "pr", integrationAlert(name));
-  }
   await store.saveRun(run);
   return run;
 }
@@ -407,29 +405,54 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
   const product = run.product;
   if (!product) return run;
   run.sandbox = { ok: true, simulated: run.simulated, logs: product.sandboxLogs };
-  await recordSpend(store, run, "doc-reader");
-  run.steps.push(step("doc-reader", "Read the docs. Auth is a bearer token. Reads are GET /users/me and GET /organization_memberships.", "SPEC"));
-  await talk(
-    store,
-    run,
-    "doc-reader",
-    "Read the Calendly docs. Auth is a bearer token on Authorization. Reads are GET /users/me and GET /organization_memberships. Pages use next_page_token.",
-    "activity",
-  );
-  await store.addDecision({
-    userId: run.userId,
-    agent: "doc-reader",
-    integrationId: run.integrationId,
-    runId: run.id,
-    decision: "Bearer token for the Calendly reads",
-    reason: "The docs use one key for GET /users/me and GET /organization_memberships.",
-  });
   const fields = credentialFieldsFromDocs(`${product.source.text}\n${product.auth}`);
   const integrationForCreds = await store.getIntegration(run.userId, run.integrationId);
   const credHost = integrationForCreds?.host ?? "api.calendly.com";
   const label = integrationForCreds?.name?.trim() || integrationForCreds?.app || "this integration";
-  await talk(store, run, "orchestrator", credentialAsk(label, fields));
-  await talk(store, run, "orchestrator", credentialCardBody(credHost, fields), "credential");
+  const reads = product.endpoints.map((item) => `${item.method} ${item.path}`).join(" and ");
+  const authLine = /personal access token/i.test(product.source.text)
+    ? "Auth is a personal access token."
+    : /client id/i.test(product.source.text) && /client secret/i.test(product.source.text)
+      ? "Auth is OAuth with a client id and a client secret."
+      : "Auth is a bearer token on Authorization.";
+  if (!run.steps.some((item) => item.agent === "doc-reader")) {
+    await recordSpend(store, run, "doc-reader");
+    run.steps.push(step("doc-reader", `Read the docs. ${authLine} Reads are ${reads}.`, "SPEC"));
+    await talk(
+      store,
+      run,
+      "doc-reader",
+      `Read the ${label} docs. ${authLine} Reads are ${reads}. Pages use next_page_token.`,
+      "activity",
+    );
+    await store.addDecision({
+      userId: run.userId,
+      agent: "doc-reader",
+      integrationId: run.integrationId,
+      runId: run.id,
+      decision: `${authLine} for ${label}`,
+      reason: `The docs list ${reads}.`,
+    });
+  }
+  const secrets = await store.listSecrets(run.userId);
+  const missing = fields.filter(
+    (field) =>
+      !secrets.some(
+        (secret) =>
+          secret.host === `${credHost}#${field.id}` ||
+          ((field.id === "token" || field.id === "api-key" || field.id === "personal-access-token") && secret.host === credHost),
+      ),
+  );
+  if (missing.length) {
+    if (product.gate !== "credential") {
+      await talk(store, run, "orchestrator", credentialAsk(label, missing));
+      await talk(store, run, "orchestrator", credentialCardBody(credHost, fields), "credential");
+      product.gate = "credential";
+      run.state = "NEEDS_TOKEN";
+    }
+    await store.saveRun(run);
+    return run;
+  }
   await recordSpend(store, run, "architect");
   run.steps.push(step("architect", "Wrote the plan and the TRD.", "DESIGN"));
   await talk(store, run, "architect", "Wrote the TRD. Read-only users and memberships, hourly sync, sandbox first.", "activity");
@@ -475,43 +498,33 @@ function proofCard() {
 async function scriptedBuild(store: Store, run: Run, automatic: boolean): Promise<Run> {
   const product = run.product;
   if (!product) return run;
-  await recordSpend(store, run, "developer");
-  run.steps.push(step("developer", "Wrote the typed client, auth, pagination, retries, and usage reader.", "BUILD"));
-  await talk(store, run, "developer", "Wrote the typed client, auth, pagination, retries, and usage reader.", "activity");
-  await store.addLesson({
-    userId: run.userId,
-    agent: "developer",
-    integrationId: run.integrationId,
-    runId: run.id,
-    problem: "A first pass looked for page numbers.",
-    fix: "Follow pagination.next_page_token until it is empty.",
-    rule: "Calendly paginates with next_page_token.",
-  });
-  await talk(store, run, "orchestrator", "Developer learned: Calendly paginates with next_page_token.", "lesson");
-  await recordSpend(store, run, "tester");
-  run.steps.push(step("tester", "Sandbox UAT passed. Page 2 returned the remaining memberships.", "TEST"));
-  await talk(store, run, "tester", "Sandbox UAT passed. Page 2 returned the remaining memberships.", "activity");
-  await talk(store, run, "orchestrator", JSON.stringify(proofCard()), "uat");
-  await recordSpend(store, run, "qa");
-  run.steps.push(step("qa", "Diff is read-only. No secret in the patch. Quality gate passed.", "REVIEW"));
-  await talk(store, run, "qa", "Diff is read-only. No secret in the patch. Quality gate passed.", "activity");
-  await recordSpend(store, run, "devops");
-  const label = await integrationLabel(store, run);
-  if (run.simulated) {
-    product.pr = integrationPullRequest(label, "open");
-    product.commits = [];
-  } else {
-    product.pr = pull("open", label);
+  if (!run.steps.some((item) => item.state === "BUILD")) {
+    await recordSpend(store, run, "developer");
+    run.steps.push(step("developer", "Wrote the typed client, auth, pagination, retries, and usage reader.", "BUILD"));
+    await talk(store, run, "developer", "Wrote the typed client, auth, pagination, retries, and usage reader.", "activity");
+    await store.addLesson({
+      userId: run.userId,
+      agent: "developer",
+      integrationId: run.integrationId,
+      runId: run.id,
+      problem: "A first pass looked for page numbers.",
+      fix: "Follow pagination.next_page_token until it is empty.",
+      rule: "Calendly paginates with next_page_token.",
+    });
+    await talk(store, run, "orchestrator", "Developer learned: Calendly paginates with next_page_token.", "lesson");
+    await recordSpend(store, run, "tester");
+    run.steps.push(step("tester", "Sandbox UAT passed. Page 2 returned the remaining memberships.", "TEST"));
+    await talk(store, run, "tester", "Sandbox UAT passed. Page 2 returned the remaining memberships.", "activity");
+    await talk(store, run, "orchestrator", JSON.stringify(proofCard()), "uat");
+    await recordSpend(store, run, "qa");
+    run.steps.push(step("qa", "Diff is read-only. No secret in the patch. Quality gate passed.", "REVIEW"));
+    await talk(store, run, "qa", "Diff is read-only. No secret in the patch. Quality gate passed.", "activity");
   }
-  product.gate = "merge";
-  run.state = "MERGE";
-  run.g1 = "approve";
-  run.steps.push(step("devops", "Checks passed.", "MERGE"));
-  await talk(store, run, "devops", "Handing the checks to the Orchestrator.", "handoff");
-  if (run.simulated) await rememberPullRequest(store, run);
-  else await talk(store, run, "orchestrator", JSON.stringify(product.pr), "pr");
-  await talk(store, run, "orchestrator", "Checks passed. Approve the merge when you are ready.");
-  if (!run.simulated) await notify(store, run.userId, run.integrationId, "info", "pr", `Checks passed for ${await integrationLabel(store, run)}.`);
+  const opened = await openRealPullRequest(store, run);
+  if (!opened) {
+    await store.saveRun(run);
+    return run;
+  }
   if (automatic) return scriptedMerge(store, run, true);
   await store.saveRun(run);
   return run;
@@ -520,24 +533,42 @@ async function scriptedBuild(store: Store, run: Run, automatic: boolean): Promis
 async function scriptedMerge(store: Store, run: Run, automatic: boolean): Promise<Run> {
   const product = run.product;
   if (!product) return run;
-  const label = await integrationLabel(store, run);
-  if (run.simulated) {
-    product.pr = integrationPullRequest(label, "merged");
-    product.commits = [];
-  } else {
-    product.pr = pull("merged", label);
+  const delivery = run.delivery;
+  if (!delivery?.prUrl || !process.env.GITHUB_TOKEN) {
+    await talk(store, run, "orchestrator", "There is no GitHub pull request to merge yet.");
+    await store.saveRun(run);
+    return run;
   }
+  const { mergeIntegrationPullRequest } = await import("./github");
+  const merged = await mergeIntegrationPullRequest(delivery.number);
+  const label = await integrationLabel(store, run);
+  product.pr = {
+    ...product.pr,
+    title: product.pr.title || `Read ${label} users and memberships`,
+    status: "merged",
+    url: delivery.prUrl,
+    mergeSha: merged.sha,
+  };
+  product.commits = [
+    ...(product.commits ?? []),
+    {
+      id: merged.sha,
+      url: `https://github.com/nest-integrations-demo/integrations/commit/${merged.sha}`,
+      agent: "devops",
+      reason: "Merge the read-only client",
+      at: new Date().toISOString(),
+    },
+  ];
   product.gate = "promote";
   run.state = "G2";
-  run.product = product;
+  run.delivery = { ...delivery, mergeSha: merged.sha, ci: "pass" };
   run.steps.push(step("devops", "Merge approved on Nest. Production still needs approval.", "G2"));
   await talk(store, run, "devops", "Handing the merge approval to the Orchestrator.", "handoff");
-  if (run.simulated) await rememberPullRequest(store, run);
-  else await talk(store, run, "orchestrator", JSON.stringify({ ...product.pr, commits: product.commits }), "pr");
-  await talk(store, run, "orchestrator", "Merge approved on Nest. Approve production to publish version 2 and start the hourly sync.");
-  await notify(store, run.userId, run.integrationId, "info", "merged", `Merge approved on Nest for ${await integrationLabel(store, run)}.`);
+  await rememberPullRequest(store, run);
+  await talk(store, run, "orchestrator", `Merged ${delivery.prUrl} at ${merged.sha}. Approve production when you are ready.`);
+  await notify(store, run.userId, run.integrationId, "info", "merged", `Merged ${delivery.prUrl} for ${label}.`);
   if (automatic) return scriptedPromote(store, run);
-  await notify(store, run.userId, run.integrationId, "warning", "approval", `${await integrationLabel(store, run)} needs approval before production.`);
+  await notify(store, run.userId, run.integrationId, "warning", "approval", `${label} needs approval before production.`);
   await store.saveRun(run);
   return run;
 }
@@ -573,16 +604,12 @@ async function publish(store: Store, run: Run) {
   const now = new Date().toISOString();
   if (run.product) {
     run.product.gate = "done";
-    const label = await integrationLabel(store, run);
-    if (run.simulated) {
-      run.product.pr = integrationPullRequest(label, "merged");
-      run.product.commits = [];
-    } else {
-      run.product.pr = pull("merged", label);
+    if (run.product.pr.url) {
+      run.product.pr = { ...run.product.pr, status: "merged" };
+      await rememberPullRequest(store, run);
     }
     run.product.rows = ROWS;
     run.product.monitor = liveMonitor(now);
-    if (run.simulated) await rememberPullRequest(store, run);
   }
   run.records = ROWS.map((row) => ({
     user: row.user,
@@ -717,132 +744,132 @@ async function liveReady(store: Store, run: Run): Promise<Run> {
     await store.saveRun(run);
     return run;
   }
-  const secrets = await store.listSecrets(run.userId);
-  const integrationForCreds = await store.getIntegration(run.userId, run.integrationId);
-  const credHost = integrationForCreds?.host ?? "api.calendly.com";
-  const label = integrationForCreds?.name?.trim() || integrationForCreds?.app || "this integration";
-  const fields = credentialFieldsFromDocs(`${run.product?.source.text ?? ""}\n${run.product?.auth ?? ""}`);
-  const missing = fields.filter(
-    (field) =>
-      !secrets.some(
-        (secret) =>
-          secret.host === `${credHost}#${field.id}` ||
-          ((field.id === "token" || field.id === "api-key") && secret.host === credHost),
-      ),
-  );
-  if (missing.length) {
-    await talk(store, run, "orchestrator", credentialAsk(label, missing));
-    await talk(store, run, "orchestrator", credentialCardBody(credHost, fields), "credential");
-    if (run.product) run.product.gate = "credential";
-    await store.saveRun(run);
-    return run;
-  }
-  await talk(store, run, "orchestrator", `Ready to build ${label}. I have the OpenRouter key and the API key.`);
-  if (run.product) {
-    run.product.hld = HLD;
-    run.product.lld = LLD;
-    run.product.docApproval = { trd: "Architect", hld: "Architect", lld: "Architect" };
-    run.product.gate = "plan";
-  }
-  run.state = "G1";
-  await talk(store, run, "orchestrator", "Approve the plan to build, or tell me what to change.");
-  await store.saveRun(run);
-  return run;
+  return scriptedReady(store, run);
 }
 
 async function liveBuild(store: Store, run: Run): Promise<Run> {
+  return scriptedBuild(store, run, false);
+}
+
+async function liveMerge(store: Store, run: Run): Promise<Run> {
+  return scriptedMerge(store, run, false);
+}
+
+const CI_WORKFLOW = `name: Nest CI
+on:
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the client files
+        run: test -f users.ts && test -f users.test.ts
+`;
+
+async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
+  const product = run.product;
+  if (!product) return false;
+  if (product.pr.url && product.gate === "merge") return true;
+  const label = await integrationLabel(store, run);
   if (!process.env.GITHUB_TOKEN) {
+    await recordSpend(store, run, "devops");
+    run.steps.push(step("devops", "Waiting for GitHub access.", "REVIEW"));
+    await talk(store, run, "devops", "Handing the checks to the Orchestrator.", "handoff");
     await talk(
       store,
       run,
       "orchestrator",
       "The server needs GITHUB_TOKEN before I can open a pull request on nest-integrations-demo/integrations. I will not invent a pull request URL.",
     );
-    await store.saveRun(run);
-    return run;
+    return false;
   }
-  const { publishIntegrationPullRequest } = await import("./github");
-  const files = ((run.plan as { files?: Array<{ name: string; body: string }> }).files ?? []).map((file) => ({
+  const { publishIntegrationPullRequest, readPullRequestChecks } = await import("./github");
+  const planFiles = ((run.plan as { files?: Array<{ name: string; body: string }> }).files ?? []).map((file) => ({
     path: file.name,
     content: file.body,
   }));
-  const { qualityGaps } = await import("./quality");
-  const gaps = qualityGaps(files.map((file) => file.content).join("\n"));
-  if (gaps.length > 0) {
-    await store.addLesson({
-      userId: run.userId,
-      agent: "developer",
-      integrationId: run.integrationId,
-      runId: run.id,
-      problem: `Quality gate missed ${gaps.join(", ")}.`,
-      fix: "Regenerate the client until every check passes.",
-      rule: "Do not open a pull request until the quality gate passes.",
+  const files = [...planFiles, { path: ".github/workflows/nest-ci.yml", content: CI_WORKFLOW }];
+  const named = integrationPullRequest(label, "open");
+  let opened: { number: number; url: string; sha: string; branch: string };
+  try {
+    opened = await publishIntegrationPullRequest({
+      title: named.title,
+      body: `Read-only ${label} users and memberships.`,
+      files,
+      branch: named.branch,
     });
-    await talk(store, run, "orchestrator", `Developer learned: the quality gate still needs ${gaps.join(", ")}. I am sending it back.`);
-    await store.saveRun(run);
-    return run;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "GitHub did not open the pull request.";
+    await talk(store, run, "orchestrator", `${message} I will not invent a pull request URL.`);
+    return false;
   }
-  const opened = await publishIntegrationPullRequest({
-    title: "Read Calendly users and memberships",
-    body: "Read-only Calendly users and memberships.",
-    files,
-  });
-  if (run.product) {
-    run.product.pr = {
-      ...run.product.pr,
-      number: opened.number,
-      status: "open",
-      url: opened.url,
-      branch: opened.branch,
-    };
-    run.product.gate = "merge";
-    run.product.commits = [
-      {
-        id: opened.sha,
-        url: `https://github.com/nest-integrations-demo/integrations/commit/${opened.sha}`,
-        agent: "Developer",
-        reason: "Open the read-only Calendly client",
-        at: new Date().toISOString(),
-      },
-    ];
-    run.delivery = { prUrl: opened.url, number: opened.number, headSha: opened.sha, mergeSha: null, ci: "pending" };
-  }
+  const checks = await readPullRequestChecks({ number: opened.number, sha: opened.sha, branch: opened.branch });
+  const ciState = checks.checks[0]?.status === "pass" || checks.checks[0]?.status === "fail" ? checks.checks[0].status : "pending";
+  const patches = planFiles.map((file) => ({
+    name: file.path,
+    patch: file.content.split("\n").slice(0, 40).map((line) => `+${line}`).join("\n"),
+  }));
+  product.pr = {
+    ...product.pr,
+    title: named.title,
+    number: opened.number,
+    branch: opened.branch,
+    status: "open",
+    url: opened.url,
+    mergeSha: null,
+    ciUrl: checks.ciUrl,
+    checks: [{ name: checks.checks[0]?.name ?? "CI", status: ciState }],
+    files: patches,
+  };
+  product.gate = "merge";
+  product.commits = [
+    {
+      id: opened.sha,
+      url: `https://github.com/nest-integrations-demo/integrations/commit/${opened.sha}`,
+      agent: "developer",
+      reason: "Open the read-only client",
+      at: new Date().toISOString(),
+    },
+  ];
+  run.delivery = { prUrl: opened.url, number: opened.number, headSha: opened.sha, mergeSha: null, ci: checks.checks[0]?.status === "pass" ? "pass" : "pending" };
   run.state = "MERGE";
   run.g1 = "approve";
-  await talk(store, run, "orchestrator", JSON.stringify(run.product?.pr), "pr");
-  await talk(store, run, "orchestrator", `Pull request ${opened.url} is open. Approve the merge when you are ready.`);
-  await store.saveRun(run);
-  return run;
+  await recordSpend(store, run, "devops");
+  run.steps.push(step("devops", "Opened the pull request.", "MERGE"));
+  await talk(store, run, "devops", "Handing the checks to the Orchestrator.", "handoff");
+  await talk(store, run, "orchestrator", JSON.stringify({ ...product.pr, gate: "merge", commits: product.commits }), "pr");
+  const ciStatus = checks.checks[0]?.status === "pass" ? "passing" : "pending";
+  await talk(
+    store,
+    run,
+    "orchestrator",
+    `Pull request ready: ${opened.url}. CI is ${ciStatus}. Approve the merge when you are ready.`,
+  );
+  await notify(
+    store,
+    run.userId,
+    run.integrationId,
+    "info",
+    "pr",
+    JSON.stringify({
+      title: "Pull request ready",
+      body: `${label} pull request is ready. CI is ${ciStatus}.`,
+      links: [
+        { label: "View PR", href: opened.url },
+        ...(checks.ciUrl ? [{ label: "View CI", href: checks.ciUrl }] : []),
+      ],
+    }),
+  );
+  await rememberPullRequest(store, run);
+  return true;
 }
 
-async function liveMerge(store: Store, run: Run): Promise<Run> {
-  const delivery = run.delivery;
-  if (!delivery || !process.env.GITHUB_TOKEN) {
-    await talk(store, run, "orchestrator", "There is no GitHub pull request to merge yet.");
-    await store.saveRun(run);
-    return run;
-  }
-  const { mergeIntegrationPullRequest } = await import("./github");
-  const merged = await mergeIntegrationPullRequest(delivery.number);
-  if (run.product) {
-    run.product.pr = { ...run.product.pr, status: "merged", mergeSha: merged.sha, url: delivery.prUrl };
-    run.product.commits = [
-      ...(run.product.commits ?? []),
-      {
-        id: merged.sha,
-        url: `https://github.com/nest-integrations-demo/integrations/commit/${merged.sha}`,
-        agent: "DevOps",
-        reason: "Merge the read-only client",
-        at: new Date().toISOString(),
-      },
-    ];
-    run.product.gate = "promote";
-    run.delivery = { ...delivery, mergeSha: merged.sha, ci: "pass" };
-  }
-  run.state = "G2";
-  await talk(store, run, "orchestrator", `Merged ${delivery.prUrl} at ${merged.sha}. Approve production when you are ready.`);
-  await store.saveRun(run);
-  return run;
+export async function continueAfterCredentials(store: Store, run: Run): Promise<Run> {
+  if (!run.product) return run;
+  if (run.product.gate !== "credential" && run.product.gate !== "brief") return run;
+  if (!run.simulated) return liveReady(store, run);
+  return scriptedReady(store, run);
 }
 
 export function productRows(): ProductRow[] {

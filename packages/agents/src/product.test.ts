@@ -9,8 +9,12 @@ const source = {
   text: "Calendly API\nGET /users/me\nGET /organization_memberships",
 };
 
+async function saveKey(store: ReturnType<typeof resetMemoryStore>) {
+  await store.saveSecret(userId, "api.calendly.com", "cipher", "••••2210");
+}
+
 describe("product flow", () => {
-  it("auto approves through merge, data, and alerts", async () => {
+  it("asks for the documented key, then stops without inventing a pull request", async () => {
     const store = resetMemoryStore();
     const started = await startProductRun(store, {
       userId,
@@ -22,30 +26,34 @@ describe("product flow", () => {
     });
     expect(started.state).toBe("INTAKE");
     expect(started.product?.gate).toBe("brief");
-    const run = await decideProduct(store, started, "ready", "Tester");
-    expect(run.state).toBe("MONITOR");
+    const messages = await store.listMessages(userId, started.id);
+    expect(messages.some((message) => message.kind === "pr")).toBe(false);
+    const waiting = await decideProduct(store, started, "ready", "Tester");
+    expect(waiting.state).toBe("NEEDS_TOKEN");
+    expect(waiting.product?.gate).toBe("credential");
+    const asked = await store.listMessages(userId, waiting.id);
+    expect(asked.some((message) => message.body.includes("Calendly API key, used to read users and memberships"))).toBe(true);
+    expect(asked.some((message) => message.kind === "pr")).toBe(false);
+    await saveKey(store);
+    const { continueAfterCredentials } = await import("./product");
+    const run = await continueAfterCredentials(store, waiting);
     expect(run.simulated).toBe(true);
-    expect(run.product?.gate).toBe("done");
+    expect(run.state).toBe("G1");
+    expect(run.product?.gate).toBe("plan");
+    expect(run.product?.pr.url ?? null).toBeNull();
     expect(run.product?.trd).toContain("## Safeguards");
-    expect(run.product?.pr).toMatchObject({
-      status: "merged",
-      number: 0,
-      branch: "nest/calendly-sales-read",
-      url: null,
-    });
-    expect(run.product?.pr?.title).toContain("Calendly sales");
-    expect(run.product?.commits ?? []).toEqual([]);
+    const after = await store.listMessages(userId, run.id);
+    expect(after.some((message) => message.body.includes("GITHUB_TOKEN"))).toBe(true);
+    expect(after.some((message) => message.body.includes("I will not invent a pull request URL."))).toBe(true);
     expect(run.product?.docApproval).toEqual({ trd: "Architect", hld: "Architect", lld: "Architect" });
     const names = (run.plan as { files: Array<{ name: string }> }).files.map((file) => file.name);
     expect(names).toEqual(
       expect.arrayContaining(["client.ts", "auth.ts", "users.ts", "usage.ts", "pagination.ts", "errors.ts", "logging.ts", "users.test.ts"]),
     );
-    expect(run.product?.rows).toHaveLength(6);
-    expect(run.product?.sandboxLogs.some((line) => line.includes("page 2"))).toBe(true);
+    expect(run.product?.rows).toEqual([]);
     const alerts = await store.listAlerts(userId);
-    expect(alerts.map((alert) => alert.kind)).toEqual(expect.arrayContaining(["plan", "pr", "merged", "promoted"]));
+    expect(alerts.map((alert) => alert.kind)).toEqual(expect.arrayContaining(["plan"]));
     expect(alerts.map((alert) => alert.kind)).not.toEqual(expect.arrayContaining(["sync", "token"]));
-    expect(alerts.every((alert) => alert.read === false)).toBe(true);
   });
 
   it("creates a second Calendly integration when the name is different", async () => {
@@ -87,26 +95,19 @@ describe("product flow", () => {
       docsUrl: source.label,
     });
     expect(started.state).toBe("INTAKE");
+    await saveKey(store);
     const run = await decideProduct(store, started, "ready", "Tester");
     expect(run.state).toBe("G1");
     expect(run.product?.rows).toEqual([]);
     const planned = await decideProduct(store, run, "approve-plan", "Tester");
-    expect(planned.state).toBe("MERGE");
-    expect(planned.product?.pr.number).toBe(0);
-    expect(planned.product?.pr.url).toBeNull();
-    expect(planned.product?.pr.status).toBe("open");
-    expect(planned.product?.pr.title).toContain("Calendly sales");
+    expect(planned.state).toBe("G1");
+    expect(planned.product?.pr.url ?? null).toBeNull();
     expect(planned.product?.pr.branch).toBe("nest/calendly-sales-read");
-    const merged = await decideProduct(store, planned, "approve-merge", "Tester");
-    expect(merged.state).toBe("G2");
-    expect(merged.product?.pr.status).toBe("merged");
-    expect(merged.product?.pr.url).toBeNull();
-    expect(merged.product?.rows).toEqual([]);
-    const live = await decideProduct(store, merged, "approve-promote", "Tester");
-    expect(live.state).toBe("MONITOR");
-    expect(live.product?.rows).toHaveLength(6);
-    const integration = await store.getIntegration(userId, live.integrationId);
-    expect(integration?.status).toBe("Live");
+    const told = await store.listMessages(userId, planned.id);
+    expect(told.some((message) => message.body.includes("GITHUB_TOKEN"))).toBe(true);
+    expect(planned.product?.rows).toEqual([]);
+    const integration = await store.getIntegration(userId, planned.integrationId);
+    expect(integration?.status).not.toBe("Live");
   });
 
   it("keeps a rejected plan and a change request off production", async () => {
@@ -119,6 +120,7 @@ describe("product flow", () => {
       source: { kind: "text", label: "Pasted documentation", text: source.text },
       docsUrl: source.label,
     });
+    await saveKey(store);
     const run = await decideProduct(store, started, "ready", "Tester");
     const revised = await decideProduct(store, run, "request-changes", "Tester", "Also pull last active date");
     expect(revised.state).toBe("G1");

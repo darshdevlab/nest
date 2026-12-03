@@ -300,14 +300,21 @@ describe("api", () => {
       body: JSON.stringify({ action: "ready" }),
     });
     expect(ready.status).toBe(200);
-    expect((await ready.json()).state).toBe("G1");
+    expect((await ready.json()).state).toBe("NEEDS_TOKEN");
+    const saved = await app.request(`/api/runs/${run.id}/credential`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ token: "calendly-key-2210" }),
+    });
+    expect(saved.status).toBe(200);
+    expect((await saved.json()).run.state).toBe("G1");
     const planned = await app.request(`/api/runs/${run.id}/product`, {
       method: "POST",
       headers,
       body: JSON.stringify({ action: "approve-plan" }),
     });
     expect(planned.status).toBe(200);
-    expect((await planned.json()).state).toBe("MERGE");
+    expect((await planned.json()).state).toBe("G1");
     const detail = await app.request(`/api/integrations/${run.integrationId}`, { headers: { cookie } });
     expect(detail.status).toBe(200);
     const body = (await detail.json()) as { product: { trd: string }; runs: unknown[] };

@@ -210,7 +210,7 @@ export interface RunProduct {
     number: number;
     branch: string;
     status: "open" | "merged";
-    checks: Array<{ name: string; status: "pass" | "fail" }>;
+    checks: Array<{ name: string; status: "pass" | "fail" | "pending" }>;
     files: Array<{ name: string; patch: string }>;
     url?: string | null;
     mergeSha?: string | null;

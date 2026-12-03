@@ -3,6 +3,7 @@ export interface CredentialField {
   label: string;
   hint: string;
   endpoints: string[];
+  purpose: string;
 }
 
 const HINT = "Stored encrypted. Nest never repeats the full value.";
@@ -15,7 +16,9 @@ const RULES: Array<{ id: string; label: string; pattern: RegExp }> = [
   { id: "client-secret", label: "Client secret", pattern: /\bclient[ _-]?secret\b/i },
   { id: "workspace-id", label: "Workspace ID", pattern: /\bworkspace[ _-]?id\b/i },
   { id: "base-url", label: "Base URL", pattern: /\b(base[ _-]?url|subdomain)\b/i },
-  { id: "token", label: "API key", pattern: /\b(personal access token|bearer token|access token)\b/i },
+  { id: "region", label: "Region", pattern: /\bregion\b/i },
+  { id: "personal-access-token", label: "Personal access token", pattern: /\bpersonal access token\b/i },
+  { id: "token", label: "API key", pattern: /\b(?<!personal )access token\b|\bbearer token\b/i },
 ];
 
 function readEndpoints(text: string): string[] {
@@ -54,7 +57,7 @@ function endpointSpecificKeys(text: string): CredentialField[] {
     const id = `api-key-${slug(endpoint)}`;
     if (seen.has(id)) continue;
     seen.add(id);
-    fields.push({ id, label: `${endpoint} API key`, hint: HINT, endpoints: [endpoint] });
+    fields.push({ id, label: `${endpoint} API key`, hint: HINT, purpose: "", endpoints: [endpoint] });
   }
   if (fields.length) return fields;
   if (/\b(each endpoint|own key|separate key|per endpoint)\b/i.test(text)) {
@@ -62,6 +65,7 @@ function endpointSpecificKeys(text: string): CredentialField[] {
       id: `api-key-${slug(endpoint)}`,
       label: `${endpoint} API key`,
       hint: HINT,
+      purpose: "",
       endpoints: [endpoint],
     }));
   }
@@ -81,7 +85,7 @@ function namedApiKeys(text: string, endpoints: string[]): CredentialField[] {
     seen.add(id);
     const sentence = text.slice(Math.max(0, (match.index ?? 0) - 80), (match.index ?? 0) + match[0].length + 80);
     const local = readEndpoints(sentence);
-    fields.push({ id, label, hint: HINT, endpoints: local.length ? local : endpoints });
+    fields.push({ id, label, hint: HINT, purpose: "", endpoints: local.length ? local : endpoints });
   }
   return fields.length >= 2 ? fields : [];
 }
@@ -96,7 +100,7 @@ export function credentialFieldsFromDocs(text: string): CredentialField[] {
     if ((rule.id === "api-key" || rule.id === "token") && (named.length || perEndpoint.length)) continue;
     if (!rule.pattern.test(text)) continue;
     if (fields.some((field) => field.id === rule.id)) continue;
-    fields.push({ id: rule.id, label: rule.label, hint: HINT, endpoints });
+    fields.push({ id: rule.id, label: rule.label, hint: HINT, purpose: "", endpoints });
   }
   const service = serviceName(text);
   const keyed = fields.map((field) => {
@@ -111,9 +115,37 @@ export function credentialFieldsFromDocs(text: string): CredentialField[] {
     seen.add(field.id);
     return true;
   });
-  if (unique.length) return unique;
+  if (unique.length) return withPurpose(unique);
   const label = service ? `${service} API key` : endpoints.length === 1 ? `${endpoints[0]} API key` : "API key";
-  return [{ id: "api-key", label, hint: HINT, endpoints }];
+  return withPurpose([{ id: "api-key", label, hint: HINT, purpose: "", endpoints }]);
+}
+
+function readPurpose(id: string, endpoints: string[]): string {
+  if (id === "client-id") return "used to identify the OAuth client";
+  if (id === "client-secret") return "used to authenticate the OAuth client";
+  if (id === "base-url") return "used to address this API";
+  if (id === "region") return "used to choose the API region";
+  if (id === "workspace-id") return "used to select the workspace";
+  if (id === "api-secret") return "used to sign requests to this API";
+  const nouns: string[] = [];
+  for (const endpoint of endpoints) {
+    const path = endpoint.replace(/^(GET|POST|PUT|PATCH|DELETE|HEAD)\s+/i, "");
+    if (/membership/i.test(path)) nouns.push("memberships");
+    else if (/users/i.test(path)) nouns.push("users");
+    else if (/event/i.test(path)) nouns.push("events");
+    else {
+      const bit = path.split("/").filter(Boolean).pop()?.replace(/[{}]/g, "") ?? "";
+      if (bit && bit.toLowerCase() !== "me") nouns.push(bit.replace(/[_-]+/g, " "));
+    }
+  }
+  const unique = [...new Set(nouns)];
+  if (!unique.length) return "used to call this API";
+  if (unique.length === 1) return `used to read ${unique[0]}`;
+  return `used to read ${unique.slice(0, -1).join(", ")} and ${unique.at(-1)}`;
+}
+
+function withPurpose(fields: CredentialField[]): CredentialField[] {
+  return fields.map((field) => ({ ...field, purpose: readPurpose(field.id, field.endpoints) }));
 }
 
 export function credentialCardBody(host: string, fields: CredentialField[]): string {

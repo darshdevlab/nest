@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+});
+
 const email = process.env.SEED_ADMIN_EMAIL ?? "";
 const password = process.env.SEED_ADMIN_PASSWORD ?? "";
 
@@ -32,12 +36,13 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   const skipTour = page.getByTestId("tour-skip");
   if (await skipTour.count()) await skipTour.click();
   await page.getByRole("link", { name: "Open" }).click();
+  await page.getByTestId("canvas-tab-github").click();
   await expect(page.getByTestId("pr-link")).toHaveAttribute("href", /\/pull\/1$/);
   await expect(page.getByTestId("chat-pr-link")).toHaveAttribute("href", /\/pull\/1$/);
   await expect(page.getByTestId("ci-link")).toHaveAttribute("href", /actions\/runs\/47067407362$/);
   await expect(page.getByTestId("credential-card")).toContainText("API key");
   await expect(page.getByTestId("credential-card")).toContainText("Workspace ID");
-  await expect(page.getByTestId("credential-add")).toBeVisible();
+  await expect(page.getByTestId("credential-add")).toHaveCount(0);
   await expect(page.getByTestId("pull-request").getByTestId("pr-history")).toContainText("Live");
   await expect(page.getByTestId("run-chat")).toContainText("Doc Reader");
   await expect(page.getByTestId("run-chat")).toContainText("Handoff to the Orchestrator");
@@ -47,8 +52,10 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   await page.getByRole("link", { name: "Settings" }).first().click();
   await expect(page.getByText("No key saved")).toBeVisible();
 
-  await page.goto("/new");
+  await page.getByTestId("integrate-new").first().click();
+  await page.waitForURL("**/new**");
   const create = page.locator("form").filter({ has: page.getByTestId("start-run") });
+  await expect(create.getByTestId("integration-name")).toHaveValue("");
   await expect(create.getByTestId("approval-ask")).toBeChecked();
   await create.getByTestId("integration-name").fill("Calendly sales");
   await create.getByLabel("API docs URL").fill("https://developer.calendly.com/api-docs");
@@ -57,12 +64,20 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   await page.waitForURL("**/integrations/**");
   await expect(page.getByTestId("run-chat")).toContainText("Ready to build", { timeout: 20_000 });
   await page.getByTestId("ready-to-build").click();
-  await expect(page.getByTestId("run-state")).toHaveText("Watching production", { timeout: 20_000 });
+  await expect(page.getByTestId("run-chat")).toContainText("used to read users and memberships", { timeout: 20_000 });
+  await page.getByTestId("credential-input").fill("calendly-key-2210");
+  await page.getByTestId("credential-save").click();
+  await expect(page.getByTestId("run-chat")).toContainText("GITHUB_TOKEN", { timeout: 20_000 });
+  await expect(page.getByTestId("canvas-tab-documents")).toBeVisible();
+  await page.getByTestId("canvas-tab-documents").click();
   await expect(page.getByTestId("trd")).toContainText("Safeguards");
-  await expect(page.getByTestId("uat-proof")).toContainText("ava.patel@cloudeagle.ai");
-  await expect(page.getByTestId("pr-card").last()).toContainText("Merged");
-  await expect(page.getByTestId("pr-card").last()).toContainText("Calendly sales");
+  await page.getByTestId("canvas-tab-github").click();
   await expect(page.getByTestId("pull-request")).not.toContainText("Demo API");
+  await page.getByTestId("integrate-new").first().click();
+  await page.waitForURL("**/new**");
+  const second = page.locator("form").filter({ has: page.getByTestId("start-run") });
+  await expect(second.getByTestId("integration-name")).toHaveValue("");
+  await expect(second.getByLabel("API docs URL")).toHaveValue("");
   await expect(page.getByText("ada@acme.com")).toHaveCount(0);
   await expect(page.locator("header:visible").getByTestId("notification-count")).toBeVisible();
   await page.screenshot({ path: "/opt/cursor/artifacts/run-g1.png" });
@@ -300,6 +315,14 @@ test("a simulated run chats, takes a change, and declines an off-topic question"
   await expect(chat).toContainText("outside this integration");
 });
 
+async function dismissTour(page: import("@playwright/test").Page) {
+  const skip = page.getByTestId("tour-skip");
+  const appeared = await skip.waitFor({ state: "visible", timeout: 2500 }).then(() => true).catch(() => false);
+  if (!appeared) return;
+  await skip.click();
+  await expect(page.getByTestId("tour")).toHaveCount(0);
+}
+
 async function signInAdmin(page: import("@playwright/test").Page) {
   await page.goto("/");
   const signin = page.locator("form").filter({ has: page.getByTestId("sign-in") });
@@ -307,10 +330,11 @@ async function signInAdmin(page: import("@playwright/test").Page) {
   await signin.getByLabel("Password").fill(password);
   await signin.getByTestId("sign-in").click();
   await page.waitForURL("**/integrations");
-  const skip = page.getByTestId("tour-skip");
-  if (await skip.isVisible()) {
-    await skip.click();
-    await expect(page.getByTestId("tour")).toHaveCount(0);
+  await dismissTour(page);
+  const secrets = await page.request.get("/api/secrets");
+  const saved = (await secrets.json()) as Array<{ host: string }>;
+  for (const secret of saved) {
+    await page.request.delete(`/api/secrets/${encodeURIComponent(secret.host)}`);
   }
 }
 
@@ -333,29 +357,25 @@ test("ask mode pauses for the plan, the merge, and promotion", async ({ page }) 
   await create.getByTestId("approval-ask").check();
   await create.getByTestId("start-run").click();
   await page.waitForURL("**/integrations/**");
+  await dismissTour(page);
   await expect(page.getByTestId("run-chat")).toContainText("four questions");
   await page.getByTestId("ready-to-build").click();
-  await expect(page.getByTestId("run-state")).toHaveText("Waiting for spec review");
+  await expect(page.getByTestId("run-state")).toHaveText("Needs an API token");
   await page.getByTestId("credential-input").fill("calendly-pat-secret-value");
   await page.getByTestId("credential-save").click();
   await expect(page.getByTestId("run-chat")).toContainText("Token saved");
   await expect(page.getByText("calendly-pat-secret-value")).toHaveCount(0);
+  await expect(page.getByTestId("run-state")).toHaveText("Waiting for spec review", { timeout: 20_000 });
   await page.getByTestId("change-note").fill("Also pull last active date");
   await page.getByTestId("request-changes").click();
+  await page.getByTestId("canvas-tab-documents").click();
   await expect(page.getByTestId("trd")).toContainText("Also pull last active date");
   await expect(page.getByTestId("run-chat")).toContainText("Also pull last active date");
   await page.getByTestId("approve-plan").click();
-  await expect(page.getByTestId("run-state")).toHaveText("Waiting to merge");
-  await expect(page.getByTestId("pull-request")).toContainText("Calendly ask");
-  await expect(page.getByTestId("pull-request")).toContainText("Open");
+  await expect(page.getByTestId("run-chat")).toContainText("GITHUB_TOKEN", { timeout: 20_000 });
+  await page.getByTestId("canvas-tab-github").click();
   await expect(page.getByTestId("pull-request")).not.toContainText("Demo API");
   await expect(page.getByTestId("pull-request")).not.toContainText("#1");
-  await page.getByTestId("merge-pr").click();
-  await expect(page.getByTestId("run-state")).toHaveText("Waiting to promote");
-  await page.getByTestId("promote-run").click();
-  await expect(page.getByTestId("run-state")).toHaveText("Watching production");
-  await page.getByRole("link", { name: "Data" }).first().click();
-  await expect(page.getByTestId("data-table")).toContainText("leo.nguyen@cloudeagle.ai");
 });
 
 test("a file upload and the error states stay on the form", async ({ page }) => {
@@ -389,8 +409,13 @@ test("a file upload and the error states stay on the form", async ({ page }) => 
   await create.getByTestId("approval-auto").check();
   await create.getByTestId("start-run").click();
   await page.waitForURL("**/integrations/**");
+  await dismissTour(page);
   await page.getByTestId("ready-to-build").click();
-  await expect(page.getByTestId("run-state")).toHaveText("Watching production", { timeout: 20_000 });
+  await expect(page.getByTestId("run-chat")).toContainText("Paste", { timeout: 20_000 });
+  await page.getByTestId("credential-input").fill("calendly-file-key");
+  await page.getByTestId("credential-save").click();
+  await expect(page.getByTestId("run-chat")).toContainText("GITHUB_TOKEN", { timeout: 20_000 });
+  await page.getByTestId("canvas-tab-documents").click();
   await expect(page.getByTestId("docs-panel")).toContainText("calendly.md");
   await page.getByRole("link", { name: "Monitoring" }).first().click();
   await expect(page.getByTestId("monitoring-page")).toBeVisible();
