@@ -71,7 +71,16 @@ describe("api", () => {
     const cookie = await signIn(`ada-${Date.now()}@example.com`);
     const list = await app.request("/api/integrations", { headers: { cookie } });
     expect(list.status).toBe(200);
-    expect(await list.json()).toEqual([]);
+    const rows = (await list.json()) as Array<{ app: string; sample?: boolean }>;
+    expect(rows.map((row) => row.app)).toEqual(["Demo API"]);
+    expect(rows[0]?.sample).toBe(true);
+    await app.request("/api/account/simulation", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+    const live = await app.request("/api/integrations", { headers: { cookie } });
+    expect(await live.json()).toEqual([]);
     const health = await app.request("/api/health");
     expect(await health.json()).toMatchObject({ llm: "mock", database: "pglite" });
   });
@@ -137,7 +146,7 @@ describe("api", () => {
     const hidden = await app.request(`/api/runs/${run.id}`, { headers: { cookie: second } });
     expect(hidden.status).toBe(404);
     const otherList = await app.request("/api/integrations", { headers: { cookie: second } });
-    expect(await otherList.json()).toEqual([]);
+    expect((await otherList.json()) as Array<{ app: string }>).toEqual([expect.objectContaining({ app: "Demo API", sample: true })]);
   });
 
   it("stores a customer token as ciphertext and never returns it", async () => {

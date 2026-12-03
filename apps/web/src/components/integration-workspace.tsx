@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AgentPortrait } from "@/components/agent-portrait";
+import { DocumentList } from "@/components/document-sheet";
+import { InfraGraph } from "@/components/infra-graph";
 import { useToast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -13,6 +15,7 @@ interface ChatMessage {
   agent: string | null;
   body: string;
   kind?: string;
+  createdAt?: string;
 }
 
 interface ProductFile {
@@ -26,6 +29,10 @@ interface ProductState {
   trd: string;
   planSteps: Array<{ agent: string; title: string; detail: string }>;
   source: { label: string; text: string };
+  hld?: string;
+  lld?: string;
+  docApproval?: { trd: string; hld: string; lld: string } | null;
+  commits?: Array<{ id: string; url: string | null; agent: string; reason: string; at: string }>;
   pr: {
     title: string;
     number: number;
@@ -43,8 +50,10 @@ interface Detail {
   versions: Array<{ id: string; tag: string; active: boolean }>;
   product: ProductState | null;
   code: { files?: ProductFile[] } | null;
+  runId: string | null;
   runs: Array<{ id: string; state: string }>;
   chats: ChatMessage[];
+  alerts?: Array<{ id: string; message: string }>;
 }
 
 function parseCard(body: string): Record<string, unknown> | null {
@@ -56,35 +65,6 @@ function parseCard(body: string): Record<string, unknown> | null {
   }
 }
 
-function downloadPdf(title: string, text: string) {
-  const lines = text.split("\n").slice(0, 42).map((line) => line.replace(/[()\\]/g, " ").slice(0, 90));
-  const stream = lines.map((line, index) => `BT /F1 11 Tf 48 ${760 - index * 16} Td (${line || " "}) Tj ET`).join("\n");
-  const objects = [
-    "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
-    "2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj\n",
-    "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n",
-    `4 0 obj << /Length ${stream.length} >> stream\n${stream}\nendstream endobj\n`,
-    "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
-  ];
-  let body = "%PDF-1.4\n";
-  const offsets = [0];
-  for (const object of objects) {
-    offsets.push(body.length);
-    body += object;
-  }
-  const xref = body.length;
-  body += `xref\n0 6\n0000000000 65535 f \n`;
-  for (const offset of offsets.slice(1)) body += `${String(offset).padStart(10, "0")} 00000 n \n`;
-  body += `trailer << /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
-  const blob = new Blob([body], { type: "application/pdf" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${title}.pdf`;
-  link.click();
-  URL.revokeObjectURL(url);
-}
-
 export function IntegrationWorkspace({ id }: { id: string }) {
   const toast = useToast();
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -92,7 +72,6 @@ export function IntegrationWorkspace({ id }: { id: string }) {
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<string | null>(null);
   const [panel, setPanel] = useState(true);
-  const [page, setPage] = useState(0);
   const [optimistic, setOptimistic] = useState<ChatMessage[]>([]);
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -116,7 +95,7 @@ export function IntegrationWorkspace({ id }: { id: string }) {
     };
   }, [id]);
 
-  const run = detail?.runs.at(-1) ?? null;
+  const run = detail?.runs.find((item) => item.id === detail.runId) ?? detail?.runs.at(-1) ?? null;
   const messages = useMemo(() => {
     const server = detail?.chats ?? [];
     const extra = optimistic.filter((item) => !server.some((message) => message.body === item.body && message.role === "user"));
@@ -174,8 +153,6 @@ export function IntegrationWorkspace({ id }: { id: string }) {
   }
 
   const product = detail?.product ?? null;
-  const docs = product?.trd ?? "";
-  const pages = docs ? docs.split("\n\n") : [];
 
   return (
     <div className="flex h-[calc(100vh-4rem)] min-w-0 flex-col" data-testid="integration-workspace">
@@ -265,41 +242,27 @@ export function IntegrationWorkspace({ id }: { id: string }) {
           </form>
         </div>
         {panel ? (
-          <aside className="hidden w-[380px] shrink-0 flex-col gap-4 overflow-y-auto border-l border-border px-4 py-4 lg:flex" data-testid="docs-panel">
+          <aside className="hidden w-[380px] shrink-0 flex-col gap-4 overflow-y-auto border-l border-border px-4 py-4 lg:flex">
             <div>
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold">Documents</h2>
-                <button type="button" className="text-xs font-semibold text-primary" onClick={() => downloadPdf("calendly-trd", product?.trd || "No document yet.")}>
-                  Download PDF
-                </button>
+              <h2 className="text-sm font-semibold">Documents</h2>
+              <div className="mt-3">
+                <DocumentList
+                  docs={[
+                    { id: "trd", title: "TRD", body: product?.trd, approvedBy: product?.docApproval?.trd },
+                    { id: "hld", title: "HLD", body: product?.hld, approvedBy: product?.docApproval?.hld },
+                    { id: "lld", title: "LLD", body: product?.lld, approvedBy: product?.docApproval?.lld },
+                    ...(product?.source.label && product.source.label !== detail?.integration.docsUrl
+                      ? [{ id: "source", title: product.source.label, body: product.source.text }]
+                      : []),
+                    { id: "api", title: "API docs", href: detail?.integration.docsUrl },
+                  ].filter((doc) => doc.href || doc.body)}
+                />
               </div>
-              <p className="mt-2 text-xs text-muted-foreground">{product?.source.label ?? "No source yet"}</p>
-              <div className="mt-2 flex max-h-64 flex-col gap-2 overflow-auto" data-testid="trd">
-                {(pages.length ? pages : ["The TRD appears after the plan is ready."]).map((sheet, index) => (
-                  <pre
-                    key={index}
-                    className={`whitespace-pre-wrap rounded-xl bg-card p-3 text-xs shadow-sm ${index === page ? "ring-2 ring-primary" : "bg-muted"}`}
-                  >
-                    {sheet}
-                  </pre>
-                ))}
-              </div>
-              {pages.length > 1 ? (
-                <div className="mt-2 flex items-center justify-between text-xs">
-                  <button type="button" className="font-semibold text-primary" onClick={() => setPage((value) => Math.max(0, value - 1))}>
-                    Previous
-                  </button>
-                  <span>
-                    {page + 1} / {pages.length}
-                  </span>
-                  <button type="button" className="font-semibold text-primary" onClick={() => setPage((value) => Math.min(pages.length - 1, value + 1))}>
-                    Next
-                  </button>
-                </div>
-              ) : null}
             </div>
             <div>
-              <h2 className="text-sm font-semibold">Versions</h2>
+              <h2 className="font-sans text-sm font-semibold tracking-normal text-foreground" data-testid="versions-heading">
+                Versions
+              </h2>
               {detail?.versions.length ? (
                 <ul className="mt-2 flex flex-col gap-1 text-sm">
                   {detail.versions.map((version) => (
@@ -312,20 +275,58 @@ export function IntegrationWorkspace({ id }: { id: string }) {
                 <p className="mt-2 text-sm text-muted-foreground">Versions appear after production.</p>
               )}
             </div>
-            {product && product.gate !== "brief" ? (
-              <div data-testid="pull-request">
-                <h2 className="text-sm font-semibold">Pull request</h2>
-                <p className="mt-1 text-sm">
-                  #{product.pr.number} · {product.pr.status === "merged" ? "Merged" : "Open"}
-                </p>
-                <p className="text-xs text-muted-foreground">{product.pr.branch}</p>
-                {product.pr.url ? (
-                  <a className="text-xs font-semibold text-primary" href={product.pr.url}>
-                    {product.pr.url}
-                  </a>
-                ) : null}
+            <div data-testid="pull-request">
+              <h2 className="text-sm font-semibold">Pull request</h2>
+              {product?.pr.url ? (
+                <a className="mt-1 block truncate text-sm font-semibold text-primary" href={product.pr.url}>
+                  {product.pr.url}
+                </a>
+              ) : (
+                <p className="mt-1 text-sm text-muted-foreground">No GitHub pull request yet.</p>
+              )}
+              <p className="mt-1 text-xs text-muted-foreground">
+                {product?.gate === "done" ? "Live" : product?.pr.status === "merged" ? "Merged" : product?.gate === "merge" ? "Open" : "Closed"}
+              </p>
+              <h3 className="mt-3 text-sm font-semibold">Commits</h3>
+              {(product?.commits ?? []).length === 0 ? (
+                <p className="mt-1 text-sm text-muted-foreground">Commits appear when GitHub opens a pull request.</p>
+              ) : (
+                <ul className="mt-2 flex flex-col gap-2 text-sm">
+                  {product?.commits?.map((commit) => (
+                    <li key={commit.id}>
+                      {commit.url ? (
+                        <a className="font-semibold text-primary" href={commit.url}>{commit.id.slice(0, 7)}</a>
+                      ) : (
+                        <span className="font-semibold">{commit.id.slice(0, 7)}</span>
+                      )}
+                      <span className="text-muted-foreground"> · {commit.agent}: {commit.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold">Notifications</h2>
+              {(detail?.alerts ?? []).length === 0 ? (
+                <p className="mt-1 text-sm text-muted-foreground">No notifications for this integration.</p>
+              ) : (
+                <ul className="mt-2 flex flex-col gap-1 text-sm">
+                  {detail?.alerts?.map((alert) => (
+                    <li key={alert.id} className="break-words">{alert.message}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold">Infra</h2>
+              <div className="mt-2">
+                <InfraGraph
+                  integration={detail?.integration.app}
+                  moving={Boolean(run && run.state !== "MONITOR")}
+                  active={run?.state === "TEST" || run?.state === "BUILD" ? "sandbox" : run?.state === "MONITOR" ? "neon" : "workflow"}
+                />
               </div>
-            ) : null}
+            </div>
           </aside>
         ) : null}
       </div>
@@ -354,12 +355,16 @@ function MessageCard({
       </div>
     );
   }
-  if (message.kind === "activity" || (message.agent && message.agent !== "orchestrator" && message.kind !== "text")) {
+  if (message.kind === "activity" || message.kind === "handoff" || (message.agent && message.agent !== "orchestrator" && message.kind !== "text")) {
+    const when = message.createdAt ? new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
     return (
       <article className="flex gap-3 rounded-2xl border border-border bg-card px-4 py-3">
         <AgentPortrait agentId={message.agent ?? "orchestrator"} size="step" />
-        <div>
-          <p className="text-sm font-semibold capitalize">{message.agent}</p>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold capitalize">
+            {message.agent} {when ? <span className="font-normal text-muted-foreground">{when}</span> : null}
+          </p>
+          <p className="text-xs font-semibold text-primary">Handoff to the Orchestrator</p>
           <p className="text-sm text-muted-foreground">{message.body}</p>
         </div>
       </article>
@@ -443,21 +448,13 @@ function MessageCard({
     if (!card) return null;
     return (
       <article className="rounded-2xl border border-border bg-card p-4" data-testid="pr-card">
-        <p className="text-sm font-semibold">
-          #{card.number} {card.title}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          {card.branch} · {card.status === "merged" ? "Merged" : "Open"}
-          {card.mergeSha ? ` · ${card.mergeSha}` : ""}
-        </p>
-        <ul className="mt-2 text-sm">
-          {card.checks.map((check) => (
-            <li key={check.name}>
-              {check.status} · {check.name}
-            </li>
-          ))}
-        </ul>
-        <pre className="mt-2 overflow-auto whitespace-pre-wrap rounded-xl bg-muted p-3 text-xs">{card.files.map((file) => file.patch).join("\n")}</pre>
+        <p className="text-sm font-semibold">{card.title || "Pull request"}</p>
+        {card.url ? (
+          <a className="mt-1 block truncate text-sm font-semibold text-primary" href={card.url}>{card.url}</a>
+        ) : (
+          <p className="mt-1 text-sm text-muted-foreground">No GitHub pull request yet.</p>
+        )}
+        <p className="text-xs text-muted-foreground">{card.status === "merged" ? "Merged" : "Open"}</p>
       </article>
     );
   }
@@ -483,10 +480,14 @@ function MessageCard({
   if (message.kind === "lesson") {
     return <p className="text-sm text-primary">{message.body}</p>;
   }
+  const when = message.createdAt ? new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
   return (
     <div className="flex max-w-[85%] gap-3">
       <AgentPortrait agentId="orchestrator" size="step" />
-      <p className="rounded-2xl bg-muted px-4 py-3 text-sm text-foreground">{message.body}</p>
+      <div className="min-w-0">
+        <p className="text-xs font-semibold text-muted-foreground">Orchestrator{when ? ` · ${when}` : ""} · To you</p>
+        <p className="rounded-2xl bg-muted px-4 py-3 text-sm text-foreground">{message.body}</p>
+      </div>
     </div>
   );
 }

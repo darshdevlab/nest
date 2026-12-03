@@ -1,11 +1,23 @@
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { describe, expect, it } from "vitest";
+import { dedupeIntegrations } from "./dedupe";
 import { createDrizzleStore } from "./drizzle-store";
 import { resetMemoryStore } from "./memory";
 import { schemaStatements } from "./sql";
 
 const userId = "user_test";
+
+describe("integration dedupe", () => {
+  it("keeps one Calendly row and prefers Live", () => {
+    const rows = dedupeIntegrations([
+      { id: "b", app: "Calendly", host: "api.calendly.com", status: "Building", lastSync: null },
+      { id: "a", app: "Calendly", host: "api.calendly.com", status: "Live", lastSync: "2026-12-02T10:00:00.000Z" },
+      { id: "c", app: "Other", host: "api.other.test", status: "Building", lastSync: null },
+    ]);
+    expect(rows.map((row) => row.id).sort()).toEqual(["a", "c"]);
+  });
+});
 
 describe("memory store", () => {
   it("starts empty and chains audit hashes", async () => {

@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Activity, Bell, Bot, ClipboardList, Database, FlaskConical, KeyRound, Plug, Server } from "lucide-react";
+import { Activity, Bell, Bot, ClipboardList, Database, KeyRound, Plug, Server } from "lucide-react";
 import { motion } from "motion/react";
 import { cn } from "cn";
 import { NestMark } from "@/components/nest-mark";
@@ -16,14 +16,14 @@ import { CloudEagleWordmark } from "@/components/wordmark";
 import { ApiError, api } from "@/lib/api";
 
 const nav = [
-  { href: "/integrations", label: "Integrations", icon: Plug, tour: "integrations" },
-  { href: "/data", label: "Data", icon: Database, tour: "" },
-  { href: "/monitoring", label: "Monitoring", icon: Activity, tour: "" },
-  { href: "/infra", label: "Infra", icon: Server, tour: "" },
-  { href: "/alerts", label: "Alerts", icon: Bell, tour: "" },
-  { href: "/army", label: "Agent Army", icon: Bot, tour: "army-nav" },
-  { href: "/audit", label: "Audit & spend", icon: ClipboardList, tour: "audit-nav" },
-  { href: "/settings", label: "Settings", icon: KeyRound, tour: "settings-nav" },
+  { href: "/integrations", label: "Integrations", icon: Plug, tour: "tour-integrations" },
+  { href: "/data", label: "Data", icon: Database, tour: "tour-data" },
+  { href: "/monitoring", label: "Monitoring", icon: Activity, tour: "tour-monitoring" },
+  { href: "/infra", label: "Infra", icon: Server, tour: "tour-infra" },
+  { href: "/alerts", label: "Alerts", icon: Bell, tour: "tour-alerts" },
+  { href: "/army", label: "Agent Army", icon: Bot, tour: "tour-army" },
+  { href: "/audit", label: "Audit & spend", icon: ClipboardList, tour: "tour-audit" },
+  { href: "/settings", label: "Settings", icon: KeyRound, tour: "tour-settings" },
 ] as const;
 
 export type NavHref = (typeof nav)[number]["href"];
@@ -97,18 +97,11 @@ export function AppShell({
     }
   }
 
-  const initials = name
-    .split(" ")
-    .map((part) => part[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-
   return (
     <SimulationProvider value={{ ready, simulation, llm, setSimulation: updateSimulation }}>
     <ToastProvider>
-    <div className="flex min-h-screen">
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar pb-52 text-sidebar-foreground md:flex">
+    <div data-mode={simulation ? "test" : "live"} className="flex min-h-screen border-t-[3px] border-primary">
+      <aside className={cn("hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar pb-52 text-sidebar-foreground md:flex", simulation && "shadow-[inset_3px_0_0_var(--primary)]")}>
         <div className="flex h-20 items-center gap-2 border-b border-border px-6">
           <NestMark size={32} />
           <div className="flex min-w-0 flex-col">
@@ -150,16 +143,7 @@ export function AppShell({
             </span>
             <h1 className="text-lg leading-6 font-semibold text-foreground">{title}</h1>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="hidden max-w-48 truncate text-sm leading-5 font-medium text-muted-foreground sm:inline">
-              {email}
-            </span>
-            {simulation ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-xs leading-4 font-semibold text-foreground" data-testid="test-mode-pill">
-                <FlaskConical className="size-3.5 text-primary" aria-hidden="true" />
-                Test mode
-              </span>
-            ) : null}
+          <div className="flex items-center gap-2">
             <Link
               href="/alerts"
               data-testid="notification-bell"
@@ -174,9 +158,6 @@ export function AppShell({
               ) : null}
             </Link>
             <ThemeToggle />
-            <span className="flex size-8 items-center justify-center rounded-full bg-primary text-xs leading-4 font-semibold text-white">
-              {initials || "·"}
-            </span>
           </div>
         </header>
         <nav className="flex gap-2 overflow-x-auto border-b border-border bg-card px-4 py-2 md:hidden" aria-label="Primary mobile">

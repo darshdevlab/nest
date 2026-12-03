@@ -26,7 +26,8 @@ describe("product flow", () => {
     expect(run.simulated).toBe(true);
     expect(run.product?.gate).toBe("done");
     expect(run.product?.trd).toContain("## Safeguards");
-    expect(run.product?.pr).toMatchObject({ number: 128, status: "merged", branch: "nest/calendly-read" });
+    expect(run.product?.pr).toMatchObject({ status: "merged", branch: "nest/calendly-read", url: null });
+    expect(run.product?.docApproval).toEqual({ trd: "Architect", hld: "Architect", lld: "Architect" });
     const names = (run.plan as { files: Array<{ name: string }> }).files.map((file) => file.name);
     expect(names).toEqual(
       expect.arrayContaining(["client.ts", "auth.ts", "users.ts", "usage.ts", "pagination.ts", "errors.ts", "logging.ts", "users.test.ts"]),
@@ -34,10 +35,33 @@ describe("product flow", () => {
     expect(run.product?.rows).toHaveLength(6);
     expect(run.product?.sandboxLogs.some((line) => line.includes("page 2"))).toBe(true);
     const alerts = await store.listAlerts(userId);
-    expect(alerts.map((alert) => alert.kind)).toEqual(
-      expect.arrayContaining(["plan", "pr", "merged", "promoted", "sync", "token"]),
-    );
+    expect(alerts.map((alert) => alert.kind)).toEqual(expect.arrayContaining(["plan", "pr", "merged", "promoted"]));
+    expect(alerts.map((alert) => alert.kind)).not.toEqual(expect.arrayContaining(["sync", "token"]));
     expect(alerts.every((alert) => alert.read === false)).toBe(true);
+  });
+
+  it("reuses the Calendly integration instead of seeding another card", async () => {
+    const store = resetMemoryStore();
+    const first = await startProductRun(store, {
+      userId,
+      owner: "Tester",
+      approval: "auto",
+      source,
+      docsUrl: source.label,
+    });
+    await decideProduct(store, first, "ready", "Tester");
+    const second = await startProductRun(store, {
+      userId,
+      owner: "Tester",
+      approval: "auto",
+      source,
+      docsUrl: source.label,
+    });
+    expect(second.integrationId).toBe(first.integrationId);
+    expect(await store.listIntegrations(userId)).toHaveLength(1);
+    const again = await decideProduct(store, second, "ready", "Tester");
+    expect(again.state).toBe("MONITOR");
+    expect(await store.listVersions(userId, again.integrationId)).toHaveLength(2);
   });
 
   it("asks before the plan, the merge, and promotion", async () => {

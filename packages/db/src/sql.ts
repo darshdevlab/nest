@@ -246,5 +246,38 @@ $$ LANGUAGE plpgsql`,
   created_at text NOT NULL
 )`,
     `ALTER TABLE ctl.run_messages ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'text'`,
+    `ALTER TABLE ctl.integrations ADD COLUMN IF NOT EXISTS sample boolean NOT NULL DEFAULT false`,
+    `CREATE TABLE IF NOT EXISTS ctl.budgets (
+  user_id text PRIMARY KEY,
+  run_cap_micro integer NOT NULL DEFAULT 2500000,
+  agents jsonb NOT NULL DEFAULT '{}'::jsonb
+)`,
+    `DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM ctl.schema_migrations WHERE id = 'purge-calendly-dummy-1') THEN
+    ALTER TABLE ctl.audit_events DISABLE TRIGGER audit_no_update;
+    DELETE FROM ctl.audit_events WHERE decision = 'simulated-run';
+    DELETE FROM ctl.audit_events WHERE run_id IN (
+      SELECT id FROM ctl.runs WHERE integration_id IN (
+        SELECT id FROM ctl.integrations WHERE app = 'Calendly' AND sample = false
+      )
+    );
+    ALTER TABLE ctl.audit_events ENABLE TRIGGER audit_no_update;
+    DELETE FROM ctl.alerts WHERE integration_id IN (SELECT id FROM ctl.integrations WHERE app = 'Calendly' AND sample = false);
+    DELETE FROM ctl.spend_lines WHERE integration_id IN (SELECT id FROM ctl.integrations WHERE app = 'Calendly' AND sample = false);
+    DELETE FROM ctl.run_messages WHERE run_id IN (
+      SELECT id FROM ctl.runs WHERE integration_id IN (SELECT id FROM ctl.integrations WHERE app = 'Calendly' AND sample = false)
+    );
+    DELETE FROM ctl.connector_versions WHERE integration_id IN (SELECT id FROM ctl.integrations WHERE app = 'Calendly' AND sample = false);
+    DELETE FROM ctl.agent_memories WHERE integration_id IN (SELECT id FROM ctl.integrations WHERE app = 'Calendly' AND sample = false);
+    DELETE FROM ctl.agent_lessons WHERE integration_id IN (SELECT id FROM ctl.integrations WHERE app = 'Calendly' AND sample = false);
+    DELETE FROM ctl.agent_decisions WHERE integration_id IN (SELECT id FROM ctl.integrations WHERE app = 'Calendly' AND sample = false);
+    DELETE FROM data.records WHERE integration_id IN (SELECT id FROM ctl.integrations WHERE app = 'Calendly' AND sample = false);
+    DELETE FROM staging.records WHERE integration_id IN (SELECT id FROM ctl.integrations WHERE app = 'Calendly' AND sample = false);
+    DELETE FROM ctl.runs WHERE integration_id IN (SELECT id FROM ctl.integrations WHERE app = 'Calendly' AND sample = false);
+    DELETE FROM ctl.integrations WHERE app = 'Calendly' AND sample = false;
+    INSERT INTO ctl.schema_migrations (id) VALUES ('purge-calendly-dummy-1');
+  END IF;
+END $$`,
   ];
 }

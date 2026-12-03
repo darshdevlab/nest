@@ -23,11 +23,11 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   await signin.getByLabel("Password").fill(password);
   await signin.getByTestId("sign-in").click();
   await page.waitForURL("**/integrations");
-  await expect(page.getByText("Darsh Dave")).toBeVisible();
+  await expect(page.getByTestId("profile-menu")).toContainText("Darsh Dave");
   await expect(page.getByTestId("workspace")).toHaveText("CloudEagle · admin");
   await page.screenshot({ path: "/opt/cursor/artifacts/dashboard-1440.png" });
   await expect(page.getByTestId("ai-mode")).toHaveCount(0);
-  await expect(page.getByText("No integrations yet")).toBeVisible();
+  await expect(page.getByText("Demo API")).toBeVisible();
   await page.screenshot({ path: "/opt/cursor/artifacts/integrations-1440.png" });
 
   await page.getByRole("link", { name: "Settings" }).first().click();
@@ -52,7 +52,7 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
 
   await page.getByRole("link", { name: "Settings" }).first().click();
   await page.getByLabel("OpenRouter API key").fill("sk-or-test-key-1234");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByTestId("provider-key-hint")).toHaveText("••••1234");
   await page.locator("header:visible").getByTestId("theme-toggle").click();
   await page.screenshot({ path: "/opt/cursor/artifacts/settings-dark.png" });
@@ -146,23 +146,24 @@ test("test mode toggles off, survives reload, and toggles on", async ({ page }) 
   await signin.getByTestId("sign-in").click();
   await page.waitForURL("**/integrations");
   await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode");
-  await expect(page.locator("header:visible").getByTestId("test-mode-pill")).toBeVisible();
+  await expect(page.getByTestId("test-mode-badge")).toBeVisible();
+  await expect(page.locator("[data-mode=test]")).toBeVisible();
+  await expect(page.locator("header:visible").getByTestId("test-mode-pill")).toHaveCount(0);
 
   await page.getByTestId("test-mode").click();
   await expect(page.getByTestId("test-mode-state")).toHaveText("Live");
-  await expect(page.locator("header:visible").getByTestId("test-mode-pill")).toHaveCount(0);
+  await expect(page.locator("[data-mode=live]")).toBeVisible();
+  await expect(page.getByTestId("test-mode-badge")).toHaveCount(0);
   await expect(page.getByTestId("live-mode-hint")).toHaveCount(0);
 
   await page.reload();
   await expect(page.getByTestId("test-mode-state")).toHaveText("Live");
-  await expect(page.locator("header:visible").getByTestId("test-mode-pill")).toHaveCount(0);
 
   await page.goto("/settings");
-  await expect(page.getByTestId("simulation-toggle")).toHaveText("Live");
-  await page.getByTestId("simulation-toggle").click();
+  await expect(page.getByTestId("run-cap")).toHaveValue("2.50");
+  await expect(page.getByTestId("test-mode-state")).toHaveText("Live");
+  await page.getByTestId("test-mode").click();
   await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode");
-  await expect(page.locator("header:visible").getByTestId("test-mode-pill")).toBeVisible();
-  await expect(page.getByTestId("simulation-toggle")).toHaveText("Test mode");
 });
 
 test("the tour and a simulated gate failure", async ({ page }) => {
@@ -177,8 +178,8 @@ test("the tour and a simulated gate failure", async ({ page }) => {
   await expect(page.getByTestId("tour-progress")).toHaveText("Step 1 of 8");
   await expect(page.getByTestId("tour-highlight")).toBeVisible();
   await page.getByTestId("tour-next").click();
-  await expect(page.getByTestId("tour-title")).toHaveText("Paste the API docs");
-  await expect(page).toHaveURL(/\/new$/);
+  await expect(page.getByTestId("tour-title")).toHaveText("Data");
+  await expect(page).toHaveURL(/\/data$/);
   await page.getByTestId("tour-back").click();
   await expect(page.getByTestId("tour-title")).toHaveText("Integrations");
   await page.getByTestId("tour-skip").click();
@@ -193,10 +194,10 @@ test("the tour and a simulated gate failure", async ({ page }) => {
   await page.goto("/army");
   await expect(page.getByRole("heading", { name: "Doc Reader" })).toBeVisible();
   await expect(page.getByRole("img", { name: "Doc Reader agent" })).toBeVisible();
-  await expect(page.getByText("Spend cap $1")).toBeVisible();
-  await expect(page.getByTestId("run-cost-estimate")).toHaveText(
-    "About $1.96 per Calendly run. About $1.30 with caching. This is an estimate.",
-  );
+  await page.getByTestId("agent-card-developer").click();
+  await expect(page.getByTestId("agent-modal")).toContainText("Model and why");
+  await page.getByTestId("agent-close").click();
+  await expect(page.getByTestId("agent-modal")).toHaveCount(0);
   const armyCard = (name: string) =>
     page.locator(".rounded-2xl").filter({ has: page.getByRole("heading", { name, exact: true }) });
   await expect(armyCard("Orchestrator")).toContainText("openai/gpt-6.1-terra");
@@ -225,7 +226,7 @@ test("the tour and a simulated gate failure", async ({ page }) => {
   await page.goto("/new");
   await page.getByTestId("demo-gate").click();
   await page.waitForURL("**/runs/**");
-  await expect(page.locator("header:visible").getByTestId("test-mode-pill")).toBeVisible();
+  await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode");
   await expect(page.getByTestId("run-state")).toHaveText("Waiting to promote");
   await expect(page.getByTestId("guardrail-spend")).toContainText("Needs a person");
   await expect(page.getByText("Sample output")).toBeVisible();

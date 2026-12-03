@@ -7,7 +7,7 @@ import { KeyRound, ShieldCheck, Workflow } from "lucide-react";
 
 const points = [
   { icon: Workflow, title: "Seven agents, one run", body: "Doc Reader through Monitor, each step visible as it happens." },
-  { icon: ShieldCheck, title: "Checks first, people when it matters", body: "Automatic review unless a gate fails, spend crosses $1, or you turn review on." },
+  { icon: ShieldCheck, title: "Checks first, people when it matters", body: "Automatic review unless a gate fails, spend crosses $2.50, or you turn review on." },
   { icon: KeyRound, title: "Tokens stay in the gateway", body: "Customer API keys are encrypted. The model never sees them." },
 ];
 

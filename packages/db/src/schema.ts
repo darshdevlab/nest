@@ -81,6 +81,7 @@ export const integrations = ctl.table("integrations", {
   lastSync: text("last_sync"),
   host: text("host").notNull(),
   activeVersionId: text("active_version_id"),
+  sample: boolean("sample").notNull().default(false),
 });
 
 export const runMessages = ctl.table("run_messages", {

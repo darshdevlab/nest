@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Alert, ProductRow, Run, RunProduct, Store } from "@nest/db";
+import { dedupeIntegrations, type Alert, type ProductRow, type Run, type RunProduct, type Store } from "@nest/db";
 import { GatewayError } from "@nest/gateway";
 import { ROSTER } from "./roster";
 import { simulationPlan } from "./simulate";
@@ -59,6 +59,39 @@ Retry a 429 once, then stop the page loop.
 Egress is api.calendly.com only. GET only. Sandbox before production. A person approves when Ask mode is on.
 `;
 
+const HLD = `# Calendly read connector
+
+## Browser
+The person works in Nest.
+
+## Nest
+The Orchestrator runs the agents. The Tool Gateway holds the token.
+
+## Sandbox
+GET calls to api.calendly.com run in the Vercel Sandbox.
+
+## Data
+Rows land in Neon.
+`;
+
+const LLD = `# Calendly read connector
+
+## Client
+Typed functions for GET /users/me and GET /organization_memberships.
+
+## Auth
+Authorization Bearer, read from the Tool Gateway.
+
+## Pagination
+Follow next_page_token until it is empty. Page size 20.
+
+## Errors
+401 stops the run. 429 retries once.
+
+## Logs
+Method, path, status, and latency. The token is redacted.
+`;
+
 function logs(): string[] {
   return [
     "2026-12-02T10:00:01.102Z GET https://api.calendly.com/users/me 200 84ms",
@@ -97,7 +130,7 @@ function planSteps(): RunProduct["planSteps"] {
 function pull(status: "open" | "merged"): RunProduct["pr"] {
   return {
     title: "Read Calendly users and memberships",
-    number: 128,
+    number: 0,
     branch: "nest/calendly-read",
     status,
     url: null,
@@ -161,6 +194,10 @@ function buildProduct(approval: "auto" | "ask", source: RunProduct["source"], ga
     pagination: "Cursor pages, count 20",
     fields: ["email", "seat", "role", "last active", "logins", "events"],
     risk: "Read only. No POST, PUT, PATCH, or DELETE.",
+    hld: HLD,
+    lld: LLD,
+    docApproval: null,
+    commits: [],
     pr: pull(gate === "done" || gate === "promote" ? "merged" : "open"),
     monitor: gate === "done" ? liveMonitor(new Date().toISOString()) : quietMonitor(),
     rows: gate === "done" ? ROWS : [],
@@ -228,6 +265,17 @@ async function recordSpend(store: Store, run: Run, agent: string) {
     costUsd: line.usd,
     simulated: run.simulated,
   });
+  const model = ROSTER.find((item) => item.id === agent)?.model ?? null;
+  await store.appendAudit({
+    userId: run.userId,
+    runId: run.id,
+    agent,
+    model,
+    tool: "record_spend",
+    args: { durationMs: line.ms, tokensIn: line.tokensIn, tokensOut: line.tokensOut },
+    decision: `${agent} recorded spend`,
+    costUsd: line.usd,
+  });
   await store.addMemory({
     userId: run.userId,
     agent,
@@ -249,7 +297,10 @@ export async function startProductRun(
   },
 ): Promise<Run> {
   const halted = await store.halt(input.userId);
-  const integrationId = randomUUID();
+  const existing = dedupeIntegrations(await store.listIntegrations(input.userId)).find(
+    (row) => row.app.toLowerCase() === "calendly" && row.host === "api.calendly.com",
+  );
+  const integrationId = existing?.id ?? randomUUID();
   const product = buildProduct(input.approval, input.source, "brief");
   const plan = simulationPlan("demo-happy");
   plan.files.push({ name: "usage.ts", body: USAGE, simulated: true });
@@ -292,9 +343,9 @@ export async function startProductRun(
     docsUrl: input.docsUrl,
     status: halted ? "Halted" : "Building",
     owner: input.owner,
-    lastSync: null,
+    lastSync: existing?.lastSync ?? null,
     host: "api.calendly.com",
-    activeVersionId: null,
+    activeVersionId: existing?.activeVersionId ?? null,
   });
   await store.saveRun(run);
   if (halted) {
@@ -357,6 +408,11 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
     integration.status = "Waiting approval";
     await store.saveIntegration(integration);
   }
+  if (run.product) {
+    run.product.hld = HLD;
+    run.product.lld = LLD;
+    run.product.docApproval = { trd: "Architect", hld: "Architect", lld: "Architect" };
+  }
   await notify(store, run.userId, run.integrationId, "info", "plan", "Plan ready for Calendly.");
   if (product.approval === "auto") return scriptedBuild(store, run, true);
   await talk(store, run, "orchestrator", "Approve the plan to build, or tell me what to change.");
@@ -411,10 +467,11 @@ async function scriptedBuild(store: Store, run: Run, automatic: boolean): Promis
   product.gate = "merge";
   run.state = "MERGE";
   run.g1 = "approve";
-  run.steps.push(step("devops", "Pull request #128 is open on nest/calendly-read. Checks passed.", "MERGE"));
+  run.steps.push(step("devops", "Checks passed. Test mode does not open a GitHub pull request.", "MERGE"));
+  await talk(store, run, "devops", "Handing the checks to the Orchestrator. Test mode does not open a GitHub pull request.", "handoff");
   await talk(store, run, "orchestrator", JSON.stringify(product.pr), "pr");
-  await talk(store, run, "orchestrator", "Pull request #128 is open on nest/calendly-read. Checks passed. Approve the merge when you are ready.");
-  await notify(store, run.userId, run.integrationId, "info", "pr", "PR ready: Read Calendly users and memberships.");
+  await talk(store, run, "orchestrator", "Checks passed. Test mode does not open a GitHub pull request. Approve the merge when you are ready.");
+  await notify(store, run.userId, run.integrationId, "info", "pr", "Checks passed. No GitHub pull request in test mode.");
   if (automatic) return scriptedMerge(store, run, true);
   await store.saveRun(run);
   return run;
@@ -427,10 +484,11 @@ async function scriptedMerge(store: Store, run: Run, automatic: boolean): Promis
   product.gate = "promote";
   run.state = "G2";
   run.product = product;
-  run.steps.push(step("devops", "Merged pull request #128. Production still needs approval.", "G2"));
+  run.steps.push(step("devops", "Merge approved on Nest. Production still needs approval.", "G2"));
+  await talk(store, run, "devops", "Handing the merge approval to the Orchestrator.", "handoff");
   await talk(store, run, "orchestrator", JSON.stringify(product.pr), "pr");
-  await talk(store, run, "orchestrator", "Pull request #128 is merged. Approve production to publish version 2 and start the hourly sync.");
-  await notify(store, run.userId, run.integrationId, "info", "merged", "PR 128 merged.");
+  await talk(store, run, "orchestrator", "Merge approved on Nest. Approve production to publish version 2 and start the hourly sync.");
+  await notify(store, run.userId, run.integrationId, "info", "merged", "Merge approved on Nest.");
   if (automatic) return scriptedPromote(store, run);
   await notify(store, run.userId, run.integrationId, "warning", "approval", "Run needs approval before production.");
   await store.saveRun(run);
@@ -460,8 +518,6 @@ async function scriptedPromote(store: Store, run: Run): Promise<Run> {
     "Version 2 is live. Ask me about sync health, row counts, or why a row looks wrong. I can also start a change from here.",
   );
   await notify(store, run.userId, run.integrationId, "info", "promoted", "Calendly promoted to production.");
-  await notify(store, run.userId, run.integrationId, "warning", "sync", "A Calendly sync failed, then the next sync succeeded.");
-  await notify(store, run.userId, run.integrationId, "warning", "token", "The Calendly token expires in 12 days.");
   await store.saveRun(run);
   return run;
 }
@@ -497,8 +553,9 @@ async function publish(store: Store, run: Run) {
       usage: row.logins,
     })),
   );
-  const previous = randomUUID();
-  const current = randomUUID();
+  const versions = await store.listVersions(run.userId, run.integrationId);
+  const previous = versions.find((version) => version.tag === "v1")?.id ?? randomUUID();
+  const current = versions.find((version) => version.tag === "v2")?.id ?? randomUUID();
   await store.saveVersion({ id: previous, integrationId: run.integrationId, tag: "v1", active: false, plan: run.plan });
   await store.saveVersion({ id: current, integrationId: run.integrationId, tag: "v2", active: true, plan: run.plan });
   await store.activateVersion(run.userId, run.integrationId, current);
@@ -620,7 +677,12 @@ async function liveReady(store: Store, run: Run): Promise<Run> {
     return run;
   }
   await talk(store, run, "orchestrator", "Ready to build. I have the OpenRouter key and the Calendly token.");
-  if (run.product) run.product.gate = "plan";
+  if (run.product) {
+    run.product.hld = HLD;
+    run.product.lld = LLD;
+    run.product.docApproval = { trd: "Architect", hld: "Architect", lld: "Architect" };
+    run.product.gate = "plan";
+  }
   run.state = "G1";
   await talk(store, run, "orchestrator", "Approve the plan to build, or tell me what to change.");
   await store.saveRun(run);
@@ -673,6 +735,15 @@ async function liveBuild(store: Store, run: Run): Promise<Run> {
       branch: opened.branch,
     };
     run.product.gate = "merge";
+    run.product.commits = [
+      {
+        id: opened.sha,
+        url: `https://github.com/nest-integrations-demo/integrations/commit/${opened.sha}`,
+        agent: "Developer",
+        reason: "Open the read-only Calendly client",
+        at: new Date().toISOString(),
+      },
+    ];
     run.delivery = { prUrl: opened.url, number: opened.number, headSha: opened.sha, mergeSha: null, ci: "pending" };
   }
   run.state = "MERGE";
@@ -694,6 +765,16 @@ async function liveMerge(store: Store, run: Run): Promise<Run> {
   const merged = await mergeIntegrationPullRequest(delivery.number);
   if (run.product) {
     run.product.pr = { ...run.product.pr, status: "merged", mergeSha: merged.sha, url: delivery.prUrl };
+    run.product.commits = [
+      ...(run.product.commits ?? []),
+      {
+        id: merged.sha,
+        url: `https://github.com/nest-integrations-demo/integrations/commit/${merged.sha}`,
+        agent: "DevOps",
+        reason: "Merge the read-only client",
+        at: new Date().toISOString(),
+      },
+    ];
     run.product.gate = "promote";
     run.delivery = { ...delivery, mergeSha: merged.sha, ci: "pass" };
   }

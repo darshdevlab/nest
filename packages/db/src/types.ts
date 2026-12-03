@@ -35,6 +35,7 @@ export interface Integration {
   lastSync: string | null;
   host: string;
   activeVersionId: string | null;
+  sample?: boolean;
 }
 
 export interface RunStep {
@@ -198,6 +199,10 @@ export interface RunProduct {
   pagination: string;
   fields: string[];
   risk: string;
+  hld: string;
+  lld: string;
+  docApproval: { trd: string; hld: string; lld: string } | null;
+  commits: Array<{ id: string; url: string | null; agent: string; reason: string; at: string }>;
   pr: {
     title: string;
     number: number;

@@ -111,7 +111,7 @@ async function bill(store: Store, run: Run, costUsd: number, tokensIn: number, t
   }
 }
 
-const RISK_USD = 1;
+const RISK_USD = 2.5;
 
 function humanSpec(run: Run): string | null {
   if (run.mode === "manual") return "This account reviews every run.";
@@ -119,13 +119,13 @@ function humanSpec(run: Run): string | null {
   const write = endpoints.find((endpoint) => endpoint.method && endpoint.method !== "GET" && endpoint.method !== "HEAD");
   if (write) return `Spec includes ${write.method}, so a person has to approve it.`;
   if (run.steps.some((step) => step.message.includes("Injection"))) return "Injection-like text was flagged.";
-  if (run.costUsd >= RISK_USD) return "Spend crossed the $1 review threshold.";
+  if (run.costUsd >= RISK_USD) return "Spend crossed the $2.50 review line.";
   return null;
 }
 
 function humanPromote(run: Run): string | null {
   if (run.mode === "manual") return "This account reviews every run.";
-  if (run.costUsd >= RISK_USD) return "Spend crossed the $1 review threshold.";
+  if (run.costUsd >= RISK_USD) return "Spend crossed the $2.50 review line.";
   return null;
 }
 

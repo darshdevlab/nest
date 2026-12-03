@@ -6,15 +6,26 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/toast";
 import { api } from "@/lib/api";
-import { useSimulation } from "@/components/simulation-context";
+
+const AGENT_LABELS: Record<string, string> = {
+  orchestrator: "Orchestrator",
+  "doc-reader": "Doc Reader",
+  architect: "Architect",
+  developer: "Developer",
+  tester: "Tester",
+  qa: "QA",
+  devops: "DevOps",
+  monitor: "Monitor",
+};
 
 export function SettingsView() {
   const toast = useToast();
-  const { simulation, setSimulation } = useSimulation();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [review, setReview] = useState<"auto" | "always">("always");
   const [hint, setHint] = useState<string | null>(null);
+  const [runCap, setRunCap] = useState("2.50");
+  const [agents, setAgents] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
 
@@ -23,12 +34,15 @@ export function SettingsView() {
       api<{ name: string; email: string }>("/api/session"),
       api<{ review: "auto" | "always" }>("/api/system/halt"),
       api<{ hint: string | null }>("/api/provider-key"),
+      api<{ runCapUsd: number; agents: Record<string, number> }>("/api/budgets"),
     ])
-      .then(([session, flags, key]) => {
+      .then(([session, flags, key, budgets]) => {
         setName(session.name);
         setEmail(session.email);
         setReview(flags.review);
         setHint(key.hint);
+        setRunCap(budgets.runCapUsd.toFixed(2));
+        setAgents(Object.fromEntries(Object.entries(budgets.agents).map(([id, value]) => [id, value.toFixed(2)])));
       })
       .catch((reason: Error) => setError(reason.message));
   }, []);
@@ -98,7 +112,7 @@ export function SettingsView() {
   }
 
   return (
-    <div className="grid w-full gap-4 xl:grid-cols-2">
+    <div className="grid w-full gap-4 xl:grid-cols-2" data-tour="tour-settings">
       <Card className="gap-3 rounded-2xl border border-border p-5 ring-0">
         <h2 className="text-base font-semibold">Profile</h2>
         <p className="text-sm">{name}</p>
@@ -144,16 +158,36 @@ export function SettingsView() {
             Automatic
           </Button>
         </div>
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            data-testid="simulation-toggle"
-            onClick={() => void setSimulation(!simulation)}
-            className="rounded-full border border-border px-3 py-1 text-sm font-semibold"
-          >
-            {simulation ? "Test mode" : "Live"}
-          </button>
-        </div>
+      </Card>
+      <Card className="gap-3 rounded-2xl border border-border p-5 ring-0 xl:col-span-2">
+        <h2 className="text-base font-semibold">Spend</h2>
+        <p className="text-sm text-muted-foreground">Default per run is $2.50 so a normal Calendly run is not blocked. The gateway still stops at $5.</p>
+        <form
+          className="grid gap-3 sm:grid-cols-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setPending("budget");
+            const nextAgents = Object.fromEntries(Object.entries(agents).map(([id, value]) => [id, Number(value)]));
+            api("/api/budgets", { method: "POST", body: JSON.stringify({ runCapUsd: Number(runCap), agents: nextAgents }) })
+              .then(() => toast("Spend caps saved"))
+              .catch((reason: Error) => setError(reason.message))
+              .finally(() => setPending(null));
+          }}
+        >
+          <label className="text-sm font-medium">
+            Per run cap (USD)
+            <Input className="mt-1" inputMode="decimal" value={runCap} onChange={(event) => setRunCap(event.target.value)} data-testid="run-cap" />
+          </label>
+          {Object.entries(agents).map(([id, value]) => (
+            <label key={id} className="text-sm font-medium">
+              {AGENT_LABELS[id] ?? id}
+              <Input className="mt-1" inputMode="decimal" value={value} onChange={(event) => setAgents((current) => ({ ...current, [id]: event.target.value }))} />
+            </label>
+          ))}
+          <div className="sm:col-span-2">
+            <Button type="submit" disabled={pending === "budget"}>{pending === "budget" ? "Saving" : "Save spend caps"}</Button>
+          </div>
+        </form>
       </Card>
       {error ? <p className="text-sm text-error-text xl:col-span-2">{error}</p> : null}
     </div>

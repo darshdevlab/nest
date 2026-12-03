@@ -1,13 +1,13 @@
 "use client";
 
-import Link from "next/link";
+import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
+import { AgentDialog } from "@/components/agent-dialog";
 import { AgentPortrait } from "@/components/agent-portrait";
+import { InfraGraph } from "@/components/infra-graph";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/empty-state";
-import { useIntegrationList } from "@/components/use-integrations";
 import { api } from "@/lib/api";
-import { CALENDLY_RUN_ESTIMATE } from "@nest/agents/roster";
 
 const kinds: Record<string, string> = {
   approval: "Run needs approval",
@@ -37,7 +37,7 @@ export function AlertsView() {
   }
 
   return (
-    <div className="flex w-full flex-col gap-3">
+    <div className="flex w-full flex-col gap-3" data-tour="tour-alerts">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">Runs write alerts for approvals, plans, pull requests, syncs, tokens, and the spend cap.</p>
         {alerts && alerts.some((alert) => alert.read === false) ? (
@@ -68,8 +68,9 @@ const order = ["Orchestrator", "Doc Reader", "Architect", "Developer", "Tester",
 
 export function ArmyView() {
   const [agents, setAgents] = useState<
-    Array<{ id: string; name: string; model: string; responsibility: string; tools: string; fallbacks: string[] }>
+    Array<{ id: string; name: string; model: string; why?: string; fit?: string; responsibility: string; tools: string; fallbacks: string[] }>
   >([]);
+  const [open, setOpen] = useState<(typeof agents)[number] | null>(null);
   useEffect(() => {
     api<typeof agents>("/api/agents")
       .then(setAgents)
@@ -77,13 +78,8 @@ export function ArmyView() {
   }, []);
   const roster = [...agents].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
   return (
-    <div className="flex w-full flex-col gap-4">
-      <p className="text-sm text-muted-foreground">
-        Eight roles, one run. Open a card to see the model, why it was chosen, memory, and lessons.
-      </p>
-      <p className="text-sm font-medium text-foreground" data-testid="run-cost-estimate">
-        {CALENDLY_RUN_ESTIMATE}
-      </p>
+    <div className="flex w-full flex-col gap-4" data-tour="tour-army">
+      <p className="text-sm text-muted-foreground">Eight roles, one run. Open a card to see the model, context, memory, and lessons.</p>
       <ol className="flex flex-wrap gap-2" data-tour="timeline">
         {order.map((name, index) => (
           <li key={name} className="rounded-full bg-tint px-3 py-1 text-sm font-medium text-foreground">
@@ -91,79 +87,118 @@ export function ArmyView() {
           </li>
         ))}
       </ol>
-      <ul className="grid gap-2 md:grid-cols-2" data-tour="guardrails">
-        {[
-          ["Egress allowlist", "Only the spec host can be called."],
-          ["GET only", "Write calls never leave the sandbox."],
-          ["Secret isolation", "Tokens stay in the Tool Gateway."],
-          ["Spend cap $1", "Crossing $1 asks a person."],
-          ["Risk threshold", "A non read-only spec asks a person."],
-          ["Sandbox before production", "Nothing is promoted first."],
-          ["Human review", "Optional, or required when a gate fails."],
-        ].map(([name, why]) => (
-          <li key={name} className="rounded-xl border border-border bg-card px-3 py-3 text-sm text-foreground">
-            <span className="font-semibold">{name}.</span> <span className="text-muted-foreground">{why}</span>
-          </li>
-        ))}
-      </ul>
       <div className="grid gap-3 md:grid-cols-2" data-tour="army">
         {roster.map((agent) => (
-          <Card key={agent.id} className="rounded-2xl border border-border bg-card px-4 py-4 ring-0">
-            <Link href={`/army/${agent.id}`} className="block">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-3">
-                <AgentPortrait agentId={agent.id} size="card" />
-                <h2 className="truncate text-base font-semibold text-foreground">{agent.name}</h2>
+          <Card key={agent.id} className="rounded-2xl border border-border bg-card ring-0">
+            <button type="button" className="block w-full px-4 py-4 text-left" onClick={() => setOpen(agent)} data-testid={`agent-card-${agent.id}`}>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <AgentPortrait agentId={agent.id} size="card" />
+                  <h2 className="truncate text-base font-semibold text-foreground">{agent.name}</h2>
+                </div>
+                <span className="shrink-0 rounded-full bg-tint px-2 py-1 text-xs font-semibold text-primary">Ready</span>
               </div>
-              <span className="rounded-full bg-tint px-2 py-1 text-xs font-semibold text-primary">Ready</span>
-            </div>
-            <p className="text-xs text-primary">{agent.model}</p>
-            <p className="mt-2 text-sm text-muted-foreground">{agent.responsibility}</p>
-            <p className="mt-2 text-xs text-muted-foreground">
-              Tools: {agent.tools === "none" ? "none" : "Tool Gateway"}. Fallback: {agent.fallbacks[0]}
-            </p>
-            </Link>
+              <p className="mt-2 truncate text-xs text-primary">{agent.model}</p>
+              <p className="mt-2 text-sm text-muted-foreground">{agent.responsibility}</p>
+            </button>
           </Card>
         ))}
       </div>
+      {open ? <AgentDialog agent={open} onClose={() => setOpen(null)} /> : null}
     </div>
   );
 }
 
-export function InfraView() {
-  const { rows, error } = useIntegrationList();
+interface InfraPayload {
+  functions: { name: string; runtime: string; region: string; detail: string };
+  database: { name: string; project: string; database: string; driver: string; connected: boolean; detail: string };
+  workflow: { name: string; mode: string; detail: string };
+  sandboxes: Array<{ id: string; name: string; status: string; cpu: string; memory: string; egress: string; calls: string }>;
+  pipelines: Array<{ name: string; status: string; detail: string }>;
+  integrations: Array<{ id: string; app: string; status: string; stage: string; state: string | null }>;
+}
+
+function PlatformCard({ title, testId, children }: { title: string; testId?: string; children: ReactNode }) {
   return (
-    <div className="grid w-full gap-4 xl:grid-cols-2" data-testid="infra-page">
-      <Card className="rounded-2xl border border-border p-4 ring-0">
-        <h2 className="font-semibold">Pipelines</h2>
-        <p className="mt-2 text-sm text-muted-foreground">Existing CloudEagle ETL and sync jobs stay in place. A new integration adds a read-only sync beside them.</p>
-      </Card>
-      <Card className="rounded-2xl border border-border p-4 ring-0">
-        <h2 className="font-semibold">Vercel</h2>
-        <p className="mt-2 text-sm text-muted-foreground">Functions on the Nest project. Sandbox limit is 1 vCPU, 2048 MB, 10 minutes. Egress allowlist is api.calendly.com. Calls are GET or HEAD.</p>
-      </Card>
-      <Card className="rounded-2xl border border-border p-4 ring-0" data-testid="infra-neon">
-        <h2 className="font-semibold">Neon</h2>
-        <p className="mt-2 text-sm text-muted-foreground">Project darsh-ops. Branches include production and the nest preview branch. The app database is nest.</p>
-      </Card>
-      <Card className="rounded-2xl border border-border p-4 ring-0">
-        <h2 className="font-semibold">Sandboxes</h2>
-        <p className="mt-2 text-sm text-muted-foreground">No sandbox is running right now. A build shows the id, integration, stage, start time, CPU, memory, and egress allowlist here.</p>
-      </Card>
-      <Card className="rounded-2xl border border-border p-4 ring-0 xl:col-span-2">
-        <h2 className="font-semibold">Integrations</h2>
-        {error ? <p className="mt-2 text-sm text-error-text">{error}</p> : null}
-        {rows === null && !error ? <div className="mt-3 h-16 animate-pulse rounded-xl bg-muted" /> : null}
-        {rows && rows.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">No integration is building yet.</p> : null}
-        <ul className="mt-3 grid gap-2 md:grid-cols-2">
-          {rows?.map((row) => (
-            <li key={row.id} className="rounded-xl border border-border px-3 py-3 text-sm" data-testid="infra-status">
-              <span className="font-semibold">{row.app}</span>
-              <span className="mt-1 block text-muted-foreground">{row.status}</span>
+    <section className="overflow-hidden rounded-2xl border border-[#1c2433] bg-white text-[#142033]" data-testid={testId}>
+      <h2 className="bg-[#142033] px-4 py-2.5 text-sm font-semibold text-white">{title}</h2>
+      <div className="px-4 py-3 text-sm leading-6 text-[#142033]">{children}</div>
+    </section>
+  );
+}
+
+export function InfraView() {
+  const [payload, setPayload] = useState<InfraPayload | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api<InfraPayload>("/api/infra")
+      .then(setPayload)
+      .catch((reason: Error) => setError(reason.message));
+  }, []);
+  return (
+    <div className="grid w-full gap-4 xl:grid-cols-2" data-testid="infra-page" data-tour="tour-infra">
+      <div className="xl:col-span-2">
+        <InfraGraph
+          moving={Boolean(payload?.integrations.some((row) => row.stage === "Running" || row.stage === "Sandbox"))}
+          active={payload?.integrations.some((row) => row.stage === "Sandbox") ? "sandbox" : payload ? "functions" : null}
+          integration={payload?.integrations[0]?.app ?? null}
+        />
+      </div>
+      <PlatformCard title="Vercel Functions">
+        <p className="font-semibold">{payload?.functions.name ?? "Vercel Functions"}</p>
+        <p>Runtime {payload?.functions.runtime ?? "Node 22"} · Region {payload?.functions.region ?? "iad1"}</p>
+        <p>{payload?.functions.detail ?? "API routes run as Vercel Functions."}</p>
+      </PlatformCard>
+      <PlatformCard title="Neon" testId="infra-neon">
+        <p className="font-semibold">{payload?.database.connected ? "Connected" : "Checking"}</p>
+        <p>Project {payload?.database.project ?? "darsh-ops"} · Database {payload?.database.driver === "neon" ? payload.database.database : "nest"}</p>
+        <p>
+          {payload?.database.driver === "pglite"
+            ? "This process uses a local database. The preview connects to Neon, database nest."
+            : (payload?.database.detail ?? "Accounts, runs, spend, memory, and lessons live here.")}
+        </p>
+      </PlatformCard>
+      <PlatformCard title="Vercel Workflow">
+        <p className="font-semibold">{payload?.workflow.mode === "inline" ? "Inline runner" : "Workflow hooks"}</p>
+        <p>{payload?.workflow.detail ?? "Approval gates use Vercel Workflow."}</p>
+      </PlatformCard>
+      <PlatformCard title="Sandboxes">
+        <ul className="flex flex-col gap-2">
+          {(payload?.sandboxes ?? [{ id: "sandbox-capacity", name: "Vercel Sandbox", status: "Idle", cpu: "1 vCPU", memory: "2048 MB", egress: "api.calendly.com", calls: "GET or HEAD" }]).map((row) => (
+            <li key={row.id} className="rounded-lg border border-[#1c2433]/15 px-3 py-2">
+              <span className="font-semibold">{row.name}</span> · {row.status}
+              <span className="mt-1 block">
+                {row.cpu} · {row.memory} · {row.egress} · {row.calls}
+              </span>
             </li>
           ))}
         </ul>
-      </Card>
+      </PlatformCard>
+      <PlatformCard title="Pipelines">
+        <ul className="flex flex-col gap-2">
+          {(payload?.pipelines ?? [
+            { name: "CloudEagle ETL", status: "In place", detail: "Existing sync jobs stay beside Nest." },
+            { name: "Nest read sync", status: "Ready", detail: "One read-only sync for each integration." },
+          ]).map((row) => (
+            <li key={row.name}>
+              <span className="font-semibold">{row.name}</span> · {row.status}. {row.detail}
+            </li>
+          ))}
+        </ul>
+      </PlatformCard>
+      <PlatformCard title="Integrations">
+        {error ? <p className="text-[#9b2c2c]">{error}</p> : null}
+        {payload && payload.integrations.length === 0 ? <p>No integration is in production, running, or a sandbox yet.</p> : null}
+        <ul className="flex flex-col gap-2">
+          {payload?.integrations.map((row) => (
+            <li key={row.id} className="flex items-center justify-between gap-3 rounded-lg border border-[#1c2433]/15 px-3 py-2" data-testid="infra-status">
+              <span className="font-semibold">{row.app}</span>
+              <span className="rounded-full bg-[#142033] px-2 py-0.5 text-xs font-semibold text-white">{row.stage}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-2 text-xs">Each integration is Production, Running, or Sandbox.</p>
+      </PlatformCard>
     </div>
   );
 }

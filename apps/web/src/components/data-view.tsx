@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { EmptyState } from "@/components/empty-state";
+import { SelectField } from "@/components/select-field";
 import { api } from "@/lib/api";
 
 interface RecordRow {
@@ -58,14 +59,13 @@ export function DataView() {
   ];
 
   return (
-    <div className="flex w-full flex-col gap-4" data-testid="data-page">
+    <div className="flex w-full flex-col gap-4" data-testid="data-page" data-tour="tour-data">
       <div className="flex flex-wrap items-center gap-3">
         <label className="text-sm font-medium" htmlFor="data-integration">
           Integration
         </label>
-        <select
+        <SelectField
           id="data-integration"
-          className="h-10 rounded-lg border border-border bg-card px-3 text-sm"
           value={selected}
           onChange={(event) => {
             setPage(0);
@@ -77,7 +77,7 @@ export function DataView() {
               {item.app}
             </option>
           ))}
-        </select>
+        </SelectField>
         <input
           className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-card px-3 text-sm"
           placeholder="Search users"

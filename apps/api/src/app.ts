@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { ROSTER, advanceUntilGate, decide, decideProduct, openChat, respondToRun, rollback, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
-import type { Store } from "@nest/db";
+import { dedupeIntegrations, integrationKey, type Store } from "@nest/db";
 import {
   DOCS_MAX_CHARS,
   GatewayError,
@@ -101,6 +101,7 @@ export function createApp(hooks?: AppHooks) {
     c.set("userId", session.user.id);
     c.set("email", session.user.email);
     c.set("name", session.user.name);
+    await ensureSample(store, session.user.id, session.user.name);
     return next();
   });
 
@@ -133,7 +134,7 @@ export function createApp(hooks?: AppHooks) {
   });
 
   app.get("/integrations", async (c) => {
-    return c.json(await c.get("store").listIntegrations(c.get("userId")));
+    return c.json(await visibleIntegrations(c.get("store"), c.get("userId")));
   });
 
   app.post("/integrations", async (c) => {
@@ -213,12 +214,18 @@ export function createApp(hooks?: AppHooks) {
     const userId = c.get("userId");
     const integration = await store.getIntegration(userId, c.req.param("id"));
     if (!integration) return c.json({ error: "Integration not found." }, 404);
+    const simulation = await store.simulationEnabled(userId);
+    if (!simulation && integration.sample) return c.json({ error: "Integration not found." }, 404);
     const [versions, records, runs] = await Promise.all([
       store.listVersions(userId, integration.id),
       store.listRecords(userId, integration.id, "data"),
       store.listRuns(userId, integration.id),
     ]);
+    if (!simulation && runs.length > 0 && runs.every((run) => run.simulated)) {
+      return c.json({ error: "Integration not found." }, 404);
+    }
     const productRun = [...runs].reverse().find((run) => run.product) ?? null;
+    const alerts = (await visibleAlerts(store, userId)).filter((alert) => alert.integrationId === integration.id);
     const chats = (
       await Promise.all(runs.map((run) => store.listMessages(userId, run.id)))
     ).flat();
@@ -226,9 +233,11 @@ export function createApp(hooks?: AppHooks) {
       integration,
       versions,
       records,
+      runId: productRun?.id ?? runs.at(-1)?.id ?? null,
       runs: runs.map((run) => ({ id: run.id, state: run.state, scenario: run.scenario })),
       product: productRun?.product ?? null,
       code: productRun?.plan ?? null,
+      alerts,
       chats,
     });
   });
@@ -329,18 +338,25 @@ export function createApp(hooks?: AppHooks) {
     return c.json(decided);
   });
 
-  app.get("/audit", async (c) => c.json(await c.get("store").listAudit(c.get("userId"))));
+  app.get("/audit", async (c) => {
+    const store = c.get("store");
+    const events = (await store.listAudit(c.get("userId"))).filter((event) => event.decision !== "simulated-run");
+    if (await store.simulationEnabled(c.get("userId"))) return c.json(events);
+    const runs = await store.listRuns(c.get("userId"));
+    const hidden = new Set(runs.filter((run) => run.simulated).map((run) => run.id));
+    return c.json(events.filter((event) => !event.runId || !hidden.has(event.runId)));
+  });
 
-  app.get("/alerts", async (c) => c.json(await c.get("store").listAlerts(c.get("userId"))));
+  app.get("/alerts", async (c) => c.json(await visibleAlerts(c.get("store"), c.get("userId"))));
 
   app.post("/alerts/read", async (c) => {
     await c.get("store").markAlertsRead(c.get("userId"));
-    return c.json(await c.get("store").listAlerts(c.get("userId")));
+    return c.json(await visibleAlerts(c.get("store"), c.get("userId")));
   });
 
   app.post("/alerts/:id/read", async (c) => {
     await c.get("store").markAlertRead(c.get("userId"), c.req.param("id"));
-    return c.json(await c.get("store").listAlerts(c.get("userId")));
+    return c.json(await visibleAlerts(c.get("store"), c.get("userId")));
   });
 
   app.get("/cost", async (c) => {
@@ -464,7 +480,15 @@ export function createApp(hooks?: AppHooks) {
   });
 
   app.get("/spend", async (c) => {
-    return c.json(await c.get("store").listSpend(c.get("userId")));
+    const store = c.get("store");
+    const userId = c.get("userId");
+    const [lines, integrations] = await Promise.all([store.listSpend(userId), visibleIntegrations(store, userId)]);
+    const names = new Map(integrations.map((row) => [row.id, row.app]));
+    return c.json(
+      lines
+        .filter((line) => names.has(line.integrationId))
+        .map((line) => ({ ...line, app: names.get(line.integrationId) ?? "Integration" })),
+    );
   });
 
   app.get("/agents/:id", async (c) => {
@@ -483,22 +507,121 @@ export function createApp(hooks?: AppHooks) {
   app.get("/data", async (c) => {
     const store = c.get("store");
     const userId = c.get("userId");
-    const integrations = await store.listIntegrations(userId);
-    const selected = c.req.query("integration") || integrations[0]?.id || "";
-    const records = selected ? await store.listRecords(userId, selected, "data") : [];
-    return c.json({ integrations, selected, records });
+    const all = await visibleIntegrations(store, userId);
+    const integrations = all;
+    const requested = c.req.query("integration") || integrations[0]?.id || "";
+    const chosen = all.find((row) => row.id === requested) ?? integrations[0];
+    const family = chosen ? all.filter((row) => integrationKey(row) === integrationKey(chosen)) : [];
+    let records: Awaited<ReturnType<Store["listRecords"]>> = [];
+    for (const row of family) {
+      const found = await store.listRecords(userId, row.id, "data");
+      if (found.length >= records.length) records = found;
+    }
+    return c.json({ integrations, selected: chosen?.id ?? "", records });
   });
 
   app.get("/monitoring", async (c) => {
     const store = c.get("store");
     const userId = c.get("userId");
-    const integrations = await store.listIntegrations(userId);
+    const all = await visibleIntegrations(store, userId);
+    const integrations = all;
     const runs = await store.listRuns(userId);
     const rows = integrations.map((integration) => {
-      const run = [...runs].reverse().find((item) => item.integrationId === integration.id && item.product);
+      const ids = new Set(all.filter((row) => integrationKey(row) === integrationKey(integration)).map((row) => row.id));
+      const family = [...runs].reverse().filter((item) => ids.has(item.integrationId) && item.product);
+      const run = family.find((item) => item.product?.monitor && item.state === "MONITOR") ?? family[0];
       return { integration, monitor: run?.product?.monitor ?? null, state: run?.state ?? null };
     });
     return c.json(rows);
+  });
+
+  app.get("/infra", async (c) => {
+    const store = c.get("store");
+    const userId = c.get("userId");
+    const backend = await getBackend();
+    const probed = await backend.probe().catch(() => ({ database: "nest" }));
+    const all = await visibleIntegrations(store, userId);
+    const integrations = all;
+    const runs = await store.listRuns(userId);
+    const workflow = process.env.NEST_WORKFLOW === "inline" ? "inline" : "vercel";
+    const cards = integrations.map((integration) => {
+      const ids = new Set(all.filter((row) => integrationKey(row) === integrationKey(integration)).map((row) => row.id));
+      const run = [...runs].reverse().find((item) => ids.has(item.integrationId));
+      const stage = integration.status === "Live" || run?.state === "MONITOR" ? "Production" : run?.state === "TEST" || run?.state === "G2" || run?.state === "REVIEW" ? "Sandbox" : "Running";
+      return { id: integration.id, app: integration.app, status: integration.status, stage, state: run?.state ?? null };
+    });
+    const liveSandboxes = runs
+      .filter((run) => run.state === "TEST" || run.state === "BUILD")
+      .map((run) => ({
+        id: run.id,
+        name: run.spec && typeof run.spec === "object" && "app" in run.spec ? String((run.spec as { app?: string }).app ?? "Sandbox") : "Sandbox",
+        status: "Running",
+        cpu: "1 vCPU",
+        memory: "2048 MB",
+        egress: "api.calendly.com",
+        calls: "GET or HEAD",
+      }));
+    return c.json({
+      functions: {
+        name: "Vercel Functions",
+        runtime: "Node 22",
+        region: "iad1",
+        detail: "Nest API routes run as Vercel Functions on this project.",
+      },
+      database: {
+        name: "Neon",
+        project: "darsh-ops",
+        database: probed.database,
+        driver: backend.driver,
+        connected: true,
+        detail: "The nest database holds accounts, runs, spend, memory, and lessons.",
+      },
+      workflow: {
+        name: "Vercel Workflow",
+        mode: workflow,
+        detail: workflow === "inline" ? "The inline runner is active for this process. Vercel Workflow hooks are installed for preview deploys." : "Approval gates use Vercel Workflow hooks.",
+      },
+      sandboxes: [
+        {
+          id: "sandbox-capacity",
+          name: "Vercel Sandbox",
+          status: liveSandboxes.length ? "Running" : "Idle",
+          cpu: "1 vCPU",
+          memory: "2048 MB",
+          egress: "api.calendly.com",
+          calls: "GET or HEAD",
+        },
+        ...liveSandboxes,
+      ],
+      pipelines: [
+        { name: "CloudEagle ETL", status: "In place", detail: "Existing sync jobs stay beside Nest." },
+        { name: "Nest read sync", status: cards.length ? "Attached" : "Ready", detail: "One read-only sync for each integration." },
+      ],
+      integrations: cards,
+    });
+  });
+
+  app.get("/budgets", async (c) => c.json(await readBudgets(c.get("userId"))));
+
+  app.post("/budgets", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const runCapUsd = Math.min(5, Math.max(0.5, Number(body.runCapUsd) || 2.5));
+    const defaults = defaultAgentBudgets();
+    const incoming = body.agents && typeof body.agents === "object" ? (body.agents as Record<string, unknown>) : {};
+    const agents: Record<string, number> = { ...defaults };
+    for (const [id, value] of Object.entries(incoming)) {
+      if (!(id in defaults)) continue;
+      const amount = Number(value);
+      if (Number.isFinite(amount) && amount >= 0 && amount <= 5) agents[id] = amount;
+    }
+    const backend = await getBackend();
+    await backend.query(
+      `insert into ctl.budgets (user_id, run_cap_micro, agents)
+       values ($1, $2, $3::jsonb)
+       on conflict (user_id) do update set run_cap_micro = excluded.run_cap_micro, agents = excluded.agents`,
+      [c.get("userId"), Math.round(runCapUsd * 1_000_000), JSON.stringify(agents)],
+    );
+    return c.json({ runCapUsd, agents });
   });
 
   app.post("/system/halt", async (c) => {
@@ -508,6 +631,123 @@ export function createApp(hooks?: AppHooks) {
   });
 
   return app;
+}
+
+function defaultAgentBudgets(): Record<string, number> {
+  return Object.fromEntries(ROSTER.map((agent) => [agent.id, agent.budgetUsd]));
+}
+
+async function readBudgets(userId: string) {
+  const defaults = defaultAgentBudgets();
+  const backend = await getBackend();
+  const rows = await backend
+    .query("select run_cap_micro, agents from ctl.budgets where user_id = $1", [userId])
+    .catch(() => []);
+  const row = rows[0];
+  const stored = row?.agents && typeof row.agents === "object" ? (row.agents as Record<string, number>) : {};
+  const runCapUsd = Number(row?.run_cap_micro ?? 2_500_000) / 1_000_000;
+  return { runCapUsd, agents: { ...defaults, ...stored } };
+}
+
+async function visibleIntegrations(store: Store, userId: string) {
+  const rows = dedupeIntegrations(await store.listIntegrations(userId)).sort(
+    (a, b) => Number(Boolean(a.sample)) - Number(Boolean(b.sample)),
+  );
+  if (await store.simulationEnabled(userId)) return rows;
+  const runs = await store.listRuns(userId);
+  return rows.filter((row) => {
+    if (row.sample) return false;
+    const own = runs.filter((run) => run.integrationId === row.id);
+    return own.some((run) => !run.simulated);
+  });
+}
+
+async function visibleAlerts(store: Store, userId: string) {
+  const alerts = await store.listAlerts(userId);
+  if (await store.simulationEnabled(userId)) return alerts;
+  const shown = new Set((await visibleIntegrations(store, userId)).map((row) => row.id));
+  return alerts.filter((alert) => !alert.integrationId || shown.has(alert.integrationId));
+}
+
+async function ensureSample(store: Store, userId: string, owner: string) {
+  if (!(await store.simulationEnabled(userId))) return;
+  const rows = await store.listIntegrations(userId);
+  if (rows.some((row) => row.sample)) return;
+  const id = `demo_${userId}`;
+  const now = new Date().toISOString();
+  await store.saveIntegration({
+    id,
+    userId,
+    app: "Demo API",
+    docsUrl: "https://example.com/demo-api",
+    status: "Live",
+    owner,
+    lastSync: now,
+    host: "api.demo.nest",
+    activeVersionId: null,
+    sample: true,
+  });
+  await store.replaceRecords(userId, id, "data", [
+    { id: `demo_row_1_${userId}`, integrationId: id, schema: "data", app: "Demo API", user: "sample.one@example.com", licence: "Sample · viewer", lastActive: now, usage: 4 },
+    { id: `demo_row_2_${userId}`, integrationId: id, schema: "data", app: "Demo API", user: "sample.two@example.com", licence: "Sample · viewer", lastActive: now, usage: 2 },
+  ]);
+  const key = process.env.TOKEN_ENCRYPTION_KEY ?? "";
+  if (key) await store.saveSecret(userId, "api.demo.nest", encryptToken("demo-sample-key", key), "••••demo");
+  const runId = `demo_run_${userId}`;
+  await store.saveRun({
+    id: runId,
+    userId,
+    integrationId: id,
+    state: "MONITOR",
+    scenario: "product",
+    mode: "manual",
+    spec: { app: "Demo API" },
+    design: null,
+    plan: null,
+    sandbox: null,
+    records: [],
+    costUsd: 0,
+    tokensIn: 0,
+    tokensOut: 0,
+    testLoops: 0,
+    qaLoops: 0,
+    toolCalls: 0,
+    g1: null,
+    g2: null,
+    error: null,
+    simulated: true,
+    steps: [],
+    product: {
+      approval: "ask",
+      gate: "done",
+      source: { kind: "url", label: "https://example.com/demo-api", text: "Demo API. GET /v1/items. Dummy key." },
+      trd: "# Demo API\n\nThis is sample data for Test mode. The endpoint is GET https://api.demo.nest/v1/items. The key is a dummy and is not a live credential.\n\n## Safeguards\nRead only. No live vendor.",
+      hld: "# Demo API\n\n## Nest\nThe sample stays inside Nest. Nothing calls a live vendor.",
+      lld: "# Demo API\n\n## Client\nGET /v1/items on api.demo.nest. The key is the dummy value stored as a hint only.",
+      planSteps: [],
+      endpoints: [{ method: "GET", path: "/v1/items" }],
+      auth: "Dummy key, Test mode only.",
+      pagination: "None.",
+      fields: ["name"],
+      risk: "Sample only.",
+      docApproval: { trd: "Architect", hld: "Architect", lld: "Architect" },
+      commits: [],
+      pr: { title: "Demo API", number: 0, branch: "", status: "open", checks: [], files: [], url: null, mergeSha: null },
+      monitor: { lastSync: now, successRate: 1, latencyP95: 0, recordsSynced: 2, errorRate: 0, nextSync: "Sample only", history: [], series: [2, 2] },
+      rows: [],
+      samples: [],
+      sandboxLogs: [],
+    },
+  });
+  await store.addMessage({
+    runId,
+    userId,
+    role: "agent",
+    agent: "orchestrator",
+    kind: "text",
+    simulated: true,
+    body: "This is the sample Demo API. It is visible only in Test mode. The endpoint is GET https://api.demo.nest/v1/items and the key is a dummy. Live mode shows none of this.",
+  });
 }
 
 export const app = createApp();

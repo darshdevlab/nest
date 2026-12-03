@@ -77,7 +77,8 @@ export function createDrizzleStore(db: Db): Store {
       return row && row.userId === userId ? row : null;
     },
     async saveIntegration(row) {
-      await db.insert(integrations).values(row).onConflictDoUpdate({ target: integrations.id, set: row });
+      const value = { ...row, sample: row.sample ?? false };
+      await db.insert(integrations).values(value).onConflictDoUpdate({ target: integrations.id, set: value });
     },
     async listRuns(userId, integrationId) {
       const rows = as<{ payload: Run }>(await db.select().from(runs));

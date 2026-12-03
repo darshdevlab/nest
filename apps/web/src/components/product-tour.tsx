@@ -6,53 +6,57 @@ import { api } from "@/lib/api";
 const steps = [
   {
     href: "/integrations",
-    target: "integrations",
+    target: "tour-integrations",
     title: "Integrations",
-    body: "Each API you connect shows up here. A new account starts empty.",
+    body: "Each API you connect is one chat. Open it to talk with the Orchestrator.",
   },
   {
-    href: "/new",
-    target: "docs-url",
-    title: "Paste the API docs",
-    body: "Start a run from the https URL of the API docs. Nest reads that page.",
+    href: "/data",
+    target: "tour-data",
+    title: "Data",
+    body: "Synced users, licences, and a chart of who is active.",
+  },
+  {
+    href: "/monitoring",
+    target: "tour-monitoring",
+    title: "Monitoring",
+    body: "Last sync, success rate, latency, records, and the next sync.",
+  },
+  {
+    href: "/infra",
+    target: "tour-infra",
+    title: "Infra",
+    body: "Functions, the database, workflow, sandboxes, and pipelines.",
+  },
+  {
+    href: "/alerts",
+    target: "tour-alerts",
+    title: "Alerts",
+    body: "Approvals, pull requests, syncs, and token warnings land here.",
   },
   {
     href: "/army",
-    target: "army",
+    target: "tour-army",
     title: "Agent Army",
-    body: "Orchestrator plus Doc Reader, Architect, Developer, Tester, QA, DevOps, and Monitor.",
-  },
-  {
-    href: "/army",
-    target: "timeline",
-    title: "Run timeline",
-    body: "Every agent posts a step as the run moves from docs to production.",
-  },
-  {
-    href: "/army",
-    target: "guardrails",
-    title: "Guardrail gates",
-    body: "Egress, GET only, secret isolation, the $1 spend cap, risk, sandbox, and review.",
+    body: "Open a role for its model, why it was chosen, memory, and lessons.",
   },
   {
     href: "/audit",
-    target: "audit",
+    target: "tour-audit",
     title: "Audit and spend",
-    body: "Total spend comes first, then each integration, then each agent on a run.",
+    body: "Total spend, then each integration, then each run and agent.",
   },
   {
     href: "/settings",
-    target: "token",
-    title: "OpenRouter key",
-    body: "The OpenRouter key is saved here, encrypted, and shown as the last 4 characters.",
-  },
-  {
-    href: "/settings",
-    target: "review",
-    title: "Review mode",
-    body: "User review is the default. You can switch a run to automatic.",
+    target: "tour-settings",
+    title: "Settings",
+    body: "Profile, password, the OpenRouter key, review policy, and test mode.",
   },
 ] as const;
+
+function stepForPath(path: string): number {
+  return steps.findIndex((step) => path === step.href || path.startsWith(`${step.href}/`));
+}
 
 export function ProductTour({ ready, completed }: { ready: boolean; completed: boolean }) {
   const [open, setOpen] = useState(false);
@@ -62,15 +66,18 @@ export function ProductTour({ ready, completed }: { ready: boolean; completed: b
   useEffect(() => {
     if (!ready) return;
     const mode = sessionStorage.getItem("nest-tour");
+    const pathIndex = stepForPath(window.location.pathname);
+    const here = pathIndex >= 0 ? pathIndex : 0;
     if (mode === "active") {
-      setIndex(Number(sessionStorage.getItem("nest-tour-step") ?? "0") || 0);
+      setIndex(here);
+      sessionStorage.setItem("nest-tour-step", String(here));
       setOpen(true);
       return;
     }
     if (!completed && mode !== "done") {
       sessionStorage.setItem("nest-tour", "active");
-      sessionStorage.setItem("nest-tour-step", "0");
-      setIndex(0);
+      sessionStorage.setItem("nest-tour-step", String(here));
+      setIndex(here);
       setOpen(true);
     }
   }, [ready, completed]);
@@ -78,12 +85,14 @@ export function ProductTour({ ready, completed }: { ready: boolean; completed: b
   useEffect(() => {
     if (!open) return;
     const step = steps[index] ?? steps[0];
-    const nodes = [...document.querySelectorAll(`[data-tour="${step.target}"]`)];
-    const visible = nodes.find((node) => (node as HTMLElement).getBoundingClientRect().width > 0) ?? nodes[0];
+    function pick(nodes: Element[]) {
+      const visible = nodes.filter((node) => (node as HTMLElement).getBoundingClientRect().width > 0);
+      return visible.find((node) => node.closest("nav")) ?? visible[0] ?? nodes[0];
+    }
+    const visible = pick([...document.querySelectorAll(`[data-tour="${step.target}"]`)]);
     if (visible) visible.scrollIntoView({ block: "nearest", inline: "nearest" });
     function measure() {
-      const current = [...document.querySelectorAll(`[data-tour="${step.target}"]`)];
-      const node = current.find((item) => (item as HTMLElement).getBoundingClientRect().width > 0) ?? current[0];
+      const node = pick([...document.querySelectorAll(`[data-tour="${step.target}"]`)]);
       if (!node) {
         setBox(null);
         return;
@@ -127,7 +136,7 @@ export function ProductTour({ ready, completed }: { ready: boolean; completed: b
         />
       ) : null}
       <div
-        className="fixed right-4 bottom-52 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-2xl border border-border bg-card p-4 text-foreground shadow-[0_18px_50px_rgba(17,27,49,0.16)]"
+        className="fixed bottom-28 left-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-2xl border border-border bg-card p-4 text-foreground shadow-[0_18px_50px_rgba(17,27,49,0.16)] md:left-72"
         data-testid="tour"
         role="dialog"
         aria-label="Product tour"

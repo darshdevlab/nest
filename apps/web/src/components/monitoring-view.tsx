@@ -37,7 +37,7 @@ export function MonitoringView() {
   }, []);
 
   return (
-    <div className="flex w-full flex-col gap-4" data-testid="monitoring-page">
+    <div className="flex w-full flex-col gap-4" data-testid="monitoring-page" data-tour="tour-monitoring">
       {error ? <p className="text-sm text-error-text">{error}</p> : null}
       {rows === null && !error ? <div className="h-32 animate-pulse rounded-2xl bg-muted" /> : null}
       {rows && rows.length === 0 ? <EmptyState title="No integrations to watch" body="Start an integration and its health shows up here." /> : null}
