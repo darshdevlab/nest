@@ -1380,7 +1380,7 @@ async function liveVerify(store: Store, run: Run, ciphertext: string, deadline: 
   });
   const liveError = report.error ?? report.checks.filter((check) => !check.pass).map((check) => check.detail).join(", ");
   // A 401 means the token is wrong. Anything else that the real API returned is a code problem the Developer can fix.
-  const codeProblem = !report.ok && !/HTTP 401|did not start|Token leaked|Sandbox failed|Status code \d+ is not ok|injection rule|network policy/i.test(liveError) && state.loops < 5 && !overCap(run);
+  const codeProblem = !report.ok && Boolean(report.error) && !/HTTP 401|did not start|Token leaked|Sandbox failed|Status code \d+ is not ok|injection rule|network policy/i.test(liveError) && state.loops < 5 && !overCap(run);
   if (codeProblem) {
     state.liveFailure = `${liveError}. Recent requests: ${report.logs.slice(-8).join(" | ")}`.slice(0, 1200);
     state.contract = { ...(state.contract ?? report), ok: false };
@@ -1392,7 +1392,10 @@ async function liveVerify(store: Store, run: Run, ciphertext: string, deadline: 
     product.gate = "credential";
     run.state = "NEEDS_TOKEN";
     await store.saveRun(run);
-    return liveStop(store, run, `The live read in Vercel Sandbox failed: ${report.error ?? report.checks.filter((check) => !check.pass).map((check) => check.detail).join(", ")}. Check the token and press Ready to build again.`);
+    if (!report.error) {
+      return liveStop(store, run, `The live read worked but this token can see no records (${Object.entries(report.counts).map(([key, value]) => `${value} ${key}`).join(", ") || "0 users"}). Use a token for an account that has data, then press Ready to build again.`);
+    }
+    return liveStop(store, run, `The live read in Vercel Sandbox failed: ${report.error}. Check the token and press Ready to build again.`);
   }
   state.liveFailure = undefined;
   // Count usage per user id, and per email only when the API gave one, so blank emails never pool everyone's usage.
