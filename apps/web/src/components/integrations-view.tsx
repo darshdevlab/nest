@@ -51,7 +51,7 @@ export function IntegrationsView() {
               disabled={restoring}
               onClick={() => void restore()}
             >
-              {restoring ? "Restoring sample" : "Restore sample"}
+              {restoring ? "Restoring Demo API" : "Restore Demo API"}
             </button>
           ) : null}
           <Link href="/new" className={cn(buttonVariants())}>
@@ -98,7 +98,7 @@ export function IntegrationsView() {
           </Card>
           <EmptyState
             title="No integrations yet"
-            body="Start one from an API docs URL. Nest does not ship sample apps."
+            body="Start one from an API docs URL."
           />
         </>
       ) : null}

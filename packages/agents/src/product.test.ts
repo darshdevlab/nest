@@ -27,7 +27,12 @@ describe("product flow", () => {
     expect(run.simulated).toBe(true);
     expect(run.product?.gate).toBe("done");
     expect(run.product?.trd).toContain("## Safeguards");
-    expect(run.product?.pr).toMatchObject({ status: "merged", branch: "nest/calendly-read", url: null });
+    expect(run.product?.pr).toMatchObject({
+      status: "merged",
+      number: 1,
+      branch: "nest/demo-api-read",
+      url: "https://github.com/nest-integrations-demo/integrations/pull/1",
+    });
     expect(run.product?.docApproval).toEqual({ trd: "Architect", hld: "Architect", lld: "Architect" });
     const names = (run.plan as { files: Array<{ name: string }> }).files.map((file) => file.name);
     expect(names).toEqual(
@@ -85,7 +90,8 @@ describe("product flow", () => {
     expect(run.product?.rows).toEqual([]);
     const planned = await decideProduct(store, run, "approve-plan", "Tester");
     expect(planned.state).toBe("MERGE");
-    expect(planned.product?.pr.status).toBe("open");
+    expect(planned.product?.pr.number).toBe(1);
+    expect(planned.product?.pr.url).toBe("https://github.com/nest-integrations-demo/integrations/pull/1");
     const merged = await decideProduct(store, planned, "approve-merge", "Tester");
     expect(merged.state).toBe("G2");
     expect(merged.product?.pr.status).toBe("merged");

@@ -329,6 +329,18 @@ export function createDrizzleStore(db: Db): Store {
     async clearMessages(userId, runId) {
       await db.delete(runMessages).where(and(eq(runMessages.userId, userId), eq(runMessages.runId, runId)));
     },
+    async updateMessageBody(userId, id, body) {
+      const rows = as<RunMessage>(await db.select().from(runMessages));
+      const owned = rows.find((message) => message.id === id && message.userId === userId);
+      if (!owned) return;
+      await db.update(runMessages).set({ body }).where(eq(runMessages.id, id));
+    },
+    async updateAlertMessage(userId, id, message) {
+      const rows = as<Alert>(await db.select().from(alerts));
+      const owned = rows.find((alert) => alert.id === id && alert.userId === userId);
+      if (!owned) return;
+      await db.update(alerts).set({ message }).where(eq(alerts.id, id));
+    },
     async addMessage(message) {
       const row: RunMessage = {
         ...message,

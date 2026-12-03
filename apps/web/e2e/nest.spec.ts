@@ -167,8 +167,8 @@ test("test mode toggles off, survives reload, and toggles on", async ({ page }) 
   await expect(page.locator("[data-mode=test]")).toBeVisible();
   await expect(page.locator("header:visible").getByTestId("test-mode-pill")).toHaveCount(0);
 
-  await page.getByTestId("account-menu").click();
-  await page.getByTestId("test-mode").click();
+  await page.getByTestId("mode-live").click();
+  await page.getByTestId("confirm-live").click();
   await expect(page.getByTestId("test-mode-state")).toHaveText("Live");
   await expect(page.locator("[data-mode=live]")).toBeVisible();
   await expect(page.getByText("Demo API")).toHaveCount(0);
@@ -181,8 +181,7 @@ test("test mode toggles off, survives reload, and toggles on", async ({ page }) 
   await page.goto("/settings");
   await expect(page.getByTestId("run-cap")).toHaveValue("2.50");
   await expect(page.getByTestId("test-mode-state")).toHaveText("Live");
-  await page.getByTestId("account-menu").click();
-  await page.getByTestId("test-mode").click();
+  await page.getByTestId("mode-test").click();
   await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode");
 });
 
@@ -254,7 +253,7 @@ test("the tour and a simulated gate failure", async ({ page }) => {
   await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode");
   await expect(page.getByTestId("run-state")).toHaveText("Waiting to promote");
   await expect(page.getByTestId("guardrail-spend")).toContainText("Needs a person");
-  await expect(page.getByText("Sample output")).toBeVisible();
+  await expect(page.getByText("Generated output")).toBeVisible();
   await expect(page.getByTestId("run-timeline")).toContainText("orchestrator");
   await expect(page.getByTestId("run-timeline").getByRole("img", { name: "Orchestrator agent" }).first()).toBeVisible();
   await page.getByTestId("approve-g2").click();
@@ -340,7 +339,8 @@ test("ask mode pauses for the plan, the merge, and promotion", async ({ page }) 
   await expect(page.getByTestId("run-chat")).toContainText("Also pull last active date");
   await page.getByTestId("approve-plan").click();
   await expect(page.getByTestId("run-state")).toHaveText("Waiting to merge");
-  await expect(page.getByTestId("pull-request")).toContainText("Open");
+  await expect(page.getByTestId("pull-request")).toContainText("Merged");
+  await expect(page.getByTestId("pull-request")).toContainText("#1");
   await page.getByTestId("merge-pr").click();
   await expect(page.getByTestId("run-state")).toHaveText("Waiting to promote");
   await page.getByTestId("promote-run").click();

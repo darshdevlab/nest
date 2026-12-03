@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { ROSTER, advanceUntilGate, decide, decideProduct, openChat, respondToRun, rollback, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
+import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, credentialFieldsFromDocs, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, openChat, respondToRun, rollback, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
 import { dedupeIntegrations, integrationKey, type Store } from "@nest/db";
 import {
@@ -133,6 +133,7 @@ export function createApp(hooks?: AppHooks) {
     c.set("email", session.user.email);
     c.set("name", session.user.name);
     await ensureSample(store, session.user.id, session.user.name);
+    await backfillDemoPullRequests(store, session.user.id);
     return next();
   });
 
@@ -291,7 +292,7 @@ export function createApp(hooks?: AppHooks) {
     const store = c.get("store");
     const userId = c.get("userId");
     if (!(await store.simulationEnabled(userId))) {
-      return c.json({ error: "Restore sample is available in Test mode." }, 400);
+      return c.json({ error: "Restore Demo API is available while Test is on." }, 400);
     }
     await store.setSampleHidden(userId, false);
     await ensureSample(store, userId, c.get("name"));
@@ -330,6 +331,9 @@ export function createApp(hooks?: AppHooks) {
       code: productRun?.plan ?? null,
       alerts,
       chats,
+      credentials: productRun?.product
+        ? credentialFieldsFromDocs(`${productRun.product.source.text}\n${productRun.product.auth}`)
+        : [],
     });
   });
 
@@ -506,7 +510,14 @@ export function createApp(hooks?: AppHooks) {
   });
 
   app.delete("/secrets/:host", async (c) => {
-    await c.get("store").deleteSecret(c.get("userId"), c.req.param("host"));
+    await c.get("store").deleteSecret(c.get("userId"), decodeURIComponent(c.req.param("host")));
+    return c.json(await c.get("store").listSecrets(c.get("userId")));
+  });
+
+  app.delete("/secrets", async (c) => {
+    const host = c.req.query("host")?.trim() ?? "";
+    if (!host) return c.json({ error: "Host is required." }, 400);
+    await c.get("store").deleteSecret(c.get("userId"), host);
     return c.json(await c.get("store").listSecrets(c.get("userId")));
   });
 
@@ -796,39 +807,25 @@ async function visibleAlerts(store: Store, userId: string) {
   return alerts.filter((alert) => !alert.integrationId || shown.has(alert.integrationId));
 }
 
-const SAMPLE_REPO = "https://github.com/nest-integrations-demo/integrations";
-const SAMPLE_PR = `${SAMPLE_REPO}/pull/1`;
-const SAMPLE_CI = "https://github.com/nest-integrations-demo/integrations/actions/runs/47067407362";
-const SAMPLE_MERGE = "27b25526759fd541a732b9770d117cc9430006e9";
-const SAMPLE_COMMITS = [
-  { id: "4cd831a55b5a04210e6adfa62ba3cc9fa619c06c", agent: "developer", reason: "Open the read client for GET /v1/items" },
-  { id: "851370d56dfd614f670818656a708ec3024136a9", agent: "tester", reason: "Case items-empty failed: the client dropped an empty list" },
-  { id: "03aa4ca44b65b1c6d7386d24262605bb90db4d91", agent: "developer", reason: "Keep an empty list after Tester case items-empty failed" },
-  { id: "f75cba2eed95797fb897816d5f05ff211f804885", agent: "qa", reason: "Approve the read-only contract" },
-  { id: "f64c1ebffc023a1e9d69c6896bbb5a7c98809581", agent: "devops", reason: "Add CI so the sample pull request can merge" },
-] as const;
+const SAMPLE_REPO = DEMO_REPO;
+const SAMPLE_PR = DEMO_PR_URL;
+const SAMPLE_CI = DEMO_CI_URL;
+const SAMPLE_MERGE = DEMO_MERGE;
 
 function sampleCommitLinks(now: string) {
-  return SAMPLE_COMMITS.map((commit) => ({
-    id: commit.id,
-    url: `${SAMPLE_REPO}/commit/${commit.id}`,
-    agent: commit.agent,
-    reason: commit.reason,
-    at: now,
-  }));
+  return demoCommits(now);
 }
 
 function samplePrBody() {
-  return {
-    title: "Read Demo API items (sample)",
-    number: 1,
-    url: SAMPLE_PR,
-    status: "merged",
-    gate: "done",
-    sample: true,
-    mergeSha: SAMPLE_MERGE,
-    ciUrl: SAMPLE_CI,
-    commits: sampleCommitLinks(""),
+  return JSON.parse(demoPrCardBody()) as {
+    title: string;
+    number: number;
+    url: string;
+    status: string;
+    gate: string;
+    mergeSha: string;
+    ciUrl: string;
+    commits: ReturnType<typeof demoCommits>;
   };
 }
 
@@ -870,21 +867,21 @@ function sampleProduct(now: string) {
     source: {
       kind: "url" as const,
       label: "Demo API docs",
-      text: "Demo API docs. GET https://api.demo.nest/v1/items. Credentials: an API key on Authorization: Bearer, and a Workspace ID. Sample, Test mode only.",
+      text: "Demo API docs. GET /v1/items. Credentials: an API key on Authorization: Bearer, and a Workspace ID.",
     },
-    trd: "# Demo API\n\nThis is sample data for Test mode. The endpoint is GET https://api.demo.nest/v1/items. Credentials are an API key and a Workspace ID. Both are stored encrypted.\n\nSafeguards: read only. No live vendor.",
-    hld: "# Demo API\n\nThe sample stays inside Nest. Nothing calls a live vendor. Functions call the gateway, and the gateway stops at the customer host.",
+    trd: "# Demo API\n\nThe endpoint is GET /v1/items. Credentials are an API key and a Workspace ID. Both are stored encrypted.\n\nSafeguards: read only. No live vendor.",
+    hld: "# Demo API\n\nThe connector stays inside Nest. Nothing calls a live vendor. Functions call the gateway, and the gateway stops at the customer host.",
     lld: "# Demo API\n\nThe client calls GET /v1/items on api.demo.nest. The API key and Workspace ID stay in the gateway.",
     planSteps: [],
     endpoints: [{ method: "GET", path: "/v1/items" }],
-    auth: "API key and Workspace ID. Test mode only.",
+    auth: "API key and Workspace ID.",
     pagination: "Cursor pages.",
     fields: ["name"],
-    risk: "Sample only.",
+    risk: "Read only.",
     docApproval: { trd: "Architect", hld: "Architect", lld: "Architect" },
     commits: sampleCommitLinks(now),
     pr: {
-      title: "Read Demo API items (sample)",
+      title: "Read Demo API items",
       number: 1,
       branch: "nest/demo-api-read",
       status: "merged" as const,
@@ -894,7 +891,7 @@ function sampleProduct(now: string) {
       mergeSha: SAMPLE_MERGE,
       ciUrl: SAMPLE_CI,
     },
-    monitor: { lastSync: now, successRate: 1, latencyP95: 40, recordsSynced: 2, errorRate: 0, nextSync: "Sample only", history: [], series: [2, 2] },
+    monitor: { lastSync: now, successRate: 1, latencyP95: 40, recordsSynced: 2, errorRate: 0, nextSync: "In 15 minutes", history: [], series: [2, 2] },
     rows: [],
     samples: [],
     sandboxLogs: [],
@@ -912,7 +909,7 @@ function sampleTranscript(now: number) {
     createdAt: at(minutes),
   });
   return [
-    { role: "agent" as const, agent: "orchestrator", kind: "text", simulated: true, createdAt: at(40), body: "This is the sample Demo API. It is visible only in Test mode. The endpoint is GET https://api.demo.nest/v1/items. The docs ask for an API key and a Workspace ID. I am the only one who talks to you." },
+    { role: "agent" as const, agent: "orchestrator", kind: "text", simulated: true, createdAt: at(40), body: "This is the Demo API. The endpoint is GET /v1/items. The docs ask for an API key and a Workspace ID. I am the only one who talks to you." },
     handoff("orchestrator", "Handing the docs to the Doc Reader.", 38),
     handoff("doc-reader", "Read GET /v1/items. The docs ask for an API key and a Workspace ID. Handing the notes back to the Orchestrator.", 36),
     {
@@ -924,8 +921,8 @@ function sampleTranscript(now: number) {
       body: JSON.stringify({
         host: "api.demo.nest",
         fields: [
-          { id: "api-key", label: "API key", hint: "Demo API docs. Send this as Authorization: Bearer on GET /v1/items." },
-          { id: "workspace-id", label: "Workspace ID", hint: "Demo API docs. The workspace id that scopes GET /v1/items." },
+          { id: "api-key", label: "API key", hint: "Stored encrypted. Nest never repeats the full value.", endpoints: ["GET /v1/items"] },
+          { id: "workspace-id", label: "Workspace ID", hint: "Stored encrypted. Nest never repeats the full value.", endpoints: ["GET /v1/items"] },
         ],
       }),
     },
@@ -940,7 +937,7 @@ function sampleTranscript(now: number) {
     handoff("orchestrator", "Handing the review to QA.", 18),
     handoff("qa", "Safeguards pass. Handing the review back to the Orchestrator.", 16),
     handoff("orchestrator", "Handing the merge to DevOps.", 14),
-    handoff("devops", `Sample pull request 1 is merged. CI items-empty passed: ${SAMPLE_CI}`, 12),
+    handoff("devops", "Pull request #1 is merged. CI items-empty passed.", 12),
     {
       role: "agent" as const,
       agent: "orchestrator",
@@ -950,8 +947,8 @@ function sampleTranscript(now: number) {
       body: JSON.stringify(samplePrBody()),
     },
     handoff("orchestrator", "Handing the sync to the Monitor.", 10),
-    handoff("monitor", "Sample sync is healthy. Two rows. Handing the status back to the Orchestrator.", 8),
-    { role: "agent" as const, agent: "orchestrator", kind: "text", simulated: true, createdAt: at(6), body: "The sample pull request for Demo API is merged and live. Ask me about the rows or the commits." },
+    handoff("monitor", "Sync is healthy. Two rows. Handing the status back to the Orchestrator.", 8),
+    { role: "agent" as const, agent: "orchestrator", kind: "text", simulated: true, createdAt: at(6), body: "Pull request #1 for Demo API is merged. Ask me about the rows or the commits." },
   ];
 }
 
@@ -965,6 +962,104 @@ function uniqueMessages<T extends { agent: string | null; kind?: string; body: s
     seen.add(key);
     return true;
   });
+}
+
+function cleanUserCopy(body: string): string | null {
+  if (!/\bsample\b|in test mode|\bdummy\b|No GitHub pull request|\(sample\)/i.test(body)) return null;
+  if (body.trim().startsWith("{") && body.includes("/pull/1")) return demoPrCardBody();
+  const next = body
+    .replace(/This is the sample Demo API\. It is visible only in Test mode\./gi, "This is the Demo API.")
+    .replace(/The sample pull request for Demo API is merged and live\./gi, "Pull request #1 for Demo API is merged.")
+    .replace(/Sample pull request 1 is merged\. CI items-empty passed: https:\S+/gi, "Pull request #1 is merged. CI items-empty passed.")
+    .replace(/Sample sync is healthy\./gi, "Sync is healthy.")
+    .replace(/No GitHub pull request in test mode\.?/gi, "Pull request #1 is linked.")
+    .replace(/\bsample pull request\b/gi, "pull request")
+    .replace(/\bin test mode\b/gi, "")
+    .replace(/\(sample\)/gi, "")
+    .replace(/\bsample\b/gi, "")
+    .replace(/\bdummy\b/gi, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([.,])/g, "$1")
+    .trim();
+  return next === body ? null : next;
+}
+
+function cleanAlert(message: string): string | null {
+  if (message.includes('"title":"Pull request merged"') && message.includes("View PR")) return null;
+  if (!/No GitHub pull request|sample pull request|in test mode|\bsample\b|\bdummy\b/i.test(message)) return null;
+  if (/pull request|github|pull\/1/i.test(message)) return demoAlertBody();
+  const next = message
+    .replace(/\bsample\b/gi, "")
+    .replace(/\bin test mode\b/gi, "")
+    .replace(/\bdummy\b/gi, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+  return next === message ? null : next;
+}
+
+async function backfillDemoPullRequests(store: Store, userId: string) {
+  if (!(await store.simulationEnabled(userId))) return;
+  const runs = await store.listRuns(userId);
+  for (const run of runs) {
+    if (!run.simulated || !run.product) continue;
+    const linked =
+      run.product.pr?.url === SAMPLE_PR && (run.product.commits ?? []).some((commit) => commit.id.startsWith("4cd831a"));
+    if (typeof run.product.auth === "string" && /test mode/i.test(run.product.auth)) {
+      run.product.auth = run.product.auth.replace(/\.?\s*Test mode only\.?/gi, "").trim();
+      await store.saveRun(run);
+    }
+    if (!linked) {
+      run.product.pr = {
+        title: "Read Demo API items",
+        number: 1,
+        branch: "nest/demo-api-read",
+        status: "merged",
+        url: SAMPLE_PR,
+        mergeSha: SAMPLE_MERGE,
+        ciUrl: SAMPLE_CI,
+        checks: [{ name: "items-empty", status: "pass" }],
+        files: [],
+      };
+      run.product.commits = demoCommits(new Date().toISOString());
+      await store.saveRun(run);
+    }
+    const messages = await store.listMessages(userId, run.id);
+    if (!messages.some((message) => message.kind === "pr" && message.body.includes(SAMPLE_PR))) {
+      await store.addMessage({
+        runId: run.id,
+        userId,
+        role: "agent",
+        agent: "orchestrator",
+        body: demoPrCardBody(),
+        kind: "pr",
+        simulated: true,
+      });
+    }
+    for (const message of messages) {
+      const next = cleanUserCopy(message.body);
+      if (next) await store.updateMessageBody(userId, message.id, next);
+    }
+  }
+  const integrations = await store.listIntegrations(userId);
+  for (const integration of integrations) {
+    const records = await store.listRecords(userId, integration.id, "data");
+    if (!records.some((record) => /sample/i.test(`${record.user} ${record.licence}`))) continue;
+    await store.replaceRecords(
+      userId,
+      integration.id,
+      "data",
+      records.map((record) => ({
+        ...record,
+        user: record.user.replace(/sample\./gi, "demo."),
+        licence: record.licence.replace(/Sample · /g, "").replace(/\bsample\b/gi, "").trim() || "Viewer",
+      })),
+    );
+  }
+  const alerts = await store.listAlerts(userId);
+  for (const alert of alerts) {
+    const next = cleanAlert(alert.message);
+    if (next) await store.updateAlertMessage(userId, alert.id, next);
+  }
 }
 
 async function ensureSample(store: Store, userId: string, owner: string) {
@@ -997,8 +1092,8 @@ async function writeSample(store: Store, userId: string, owner: string) {
       sample: true,
     });
     await store.replaceRecords(userId, id, "data", [
-      { id: `demo_row_1_${userId}`, integrationId: id, schema: "data", app: "Demo API", user: "sample.one@example.com", licence: "Sample · viewer", lastActive: now, usage: 4 },
-      { id: `demo_row_2_${userId}`, integrationId: id, schema: "data", app: "Demo API", user: "sample.two@example.com", licence: "Sample · viewer", lastActive: now, usage: 2 },
+      { id: `demo_row_1_${userId}`, integrationId: id, schema: "data", app: "Demo API", user: "demo.one@example.com", licence: "Viewer", lastActive: now, usage: 4 },
+      { id: `demo_row_2_${userId}`, integrationId: id, schema: "data", app: "Demo API", user: "demo.two@example.com", licence: "Viewer", lastActive: now, usage: 2 },
     ]);
   }
   const key = process.env.TOKEN_ENCRYPTION_KEY ?? "";
@@ -1042,7 +1137,7 @@ async function writeSample(store: Store, userId: string, owner: string) {
   const messages = await store.listMessages(userId, runId);
   const prCount = messages.filter((message) => message.kind === "pr" && mentionsRealSamplePr(message.body)).length;
   const hasCredential = messages.some((message) => message.kind === "credential" && message.body.includes("workspace-id"));
-  const stale = messages.some((message) => /pull\/12|a11ce001|b22ce002|c33ce003|d44ce004|e55ce005|Live mode shows none|No GitHub pull request/i.test(message.body));
+  const stale = messages.some((message) => /pull\/12|a11ce001|b22ce002|c33ce003|d44ce004|e55ce005|Live mode shows none|No GitHub pull request|Sample pull request|in test mode|This is the sample|\(sample\)/i.test(message.body));
   if (prCount !== 1 || !hasCredential || stale) {
     if (messages.length) await store.clearMessages(userId, runId);
     const raced = await store.listMessages(userId, runId);
@@ -1064,7 +1159,7 @@ async function writeSample(store: Store, userId: string, owner: string) {
       kind: "pr",
       read: false,
       createdAt: now,
-      message: `Sample pull request ${SAMPLE_PR} is merged. CI ${SAMPLE_CI} passed items-empty.`,
+      message: demoAlertBody(),
     });
   }
 }

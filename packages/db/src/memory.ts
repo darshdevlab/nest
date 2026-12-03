@@ -249,6 +249,14 @@ export function createMemoryStore(seed: Memory = empty()): Store {
     async clearMessages(userId, runId) {
       db.messages = db.messages.filter((message) => !(message.userId === userId && message.runId === runId));
     },
+    async updateMessageBody(userId, id, body) {
+      const message = db.messages.find((item) => item.id === id && item.userId === userId);
+      if (message) message.body = body;
+    },
+    async updateAlertMessage(userId, id, message) {
+      const alert = db.alerts.find((item) => item.id === id && item.userId === userId);
+      if (alert) alert.message = message;
+    },
     async addMessage(message) {
       const row: RunMessage = {
         ...message,

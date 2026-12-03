@@ -84,6 +84,7 @@ export function AppShell({
   }, []);
 
   async function updateSimulation(enabled: boolean) {
+    setSimulation(enabled);
     try {
       const body = await api<{ enabled: boolean }>("/api/account/simulation", {
         method: "POST",
@@ -102,7 +103,7 @@ export function AppShell({
     <SimulationProvider value={{ ready, simulation, llm, setSimulation: updateSimulation }}>
     <ToastProvider>
     <div data-mode={simulation ? "test" : "live"} className="flex min-h-screen border-t-[3px] border-primary">
-      <aside className={cn("hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar pb-52 text-sidebar-foreground md:flex", simulation && "shadow-[inset_3px_0_0_var(--primary)]")}>
+      <aside className={cn("hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar pb-72 text-sidebar-foreground md:flex", simulation && "shadow-[inset_3px_0_0_var(--primary)]")}>
         <div className="flex h-20 items-center gap-2 border-b border-border px-6">
           <NestMark size={32} />
           <div className="flex min-w-0 flex-col">
@@ -181,7 +182,7 @@ export function AppShell({
           })}
         </nav>
         <motion.div
-          className={bleed ? "flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden" : "w-full min-w-0 overflow-x-hidden px-4 pt-6 pb-52 md:px-8 md:pt-8 md:pb-16"}
+          className={bleed ? "flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden" : "w-full min-w-0 overflow-x-hidden px-4 pt-6 pb-72 md:px-8 md:pt-8 md:pb-16"}
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.28 }}
@@ -190,12 +191,7 @@ export function AppShell({
         </motion.div>
       </div>
       <div className="fixed bottom-0 left-0 z-20 w-full border-t border-border bg-sidebar px-4 py-3 md:w-64 md:border-r md:border-sidebar-border">
-        {organization ? (
-          <p className="truncate px-2 pb-2 text-xs leading-4 text-muted-foreground" data-testid="workspace">
-            {organization} · {role}
-          </p>
-        ) : null}
-        <ProfileMenu name={name} email={email} ready={ready && Boolean(name)} />
+        <ProfileMenu name={name} email={email} organization={organization} role={role} ready={ready && Boolean(name)} />
       </div>
       <ProductTour ready={ready} completed={tourCompleted} />
     </div>

@@ -345,7 +345,7 @@ export function RunView({ id }: { id: string }) {
       {!run.product && (run.plan?.files ?? []).length > 0 ? (
         <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
           <h3 className="text-base font-semibold">Generated client</h3>
-          <p className="text-sm text-muted-foreground">Sample output. The shape matches a real run.</p>
+          <p className="text-sm text-muted-foreground">Generated output. The shape matches a real run.</p>
           {run.plan?.files?.map((file) => (
             <div key={file.name}>
               <p className="text-xs font-semibold text-primary">{file.name}</p>

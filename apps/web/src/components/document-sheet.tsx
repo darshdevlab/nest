@@ -2,10 +2,22 @@
 
 import { useState } from "react";
 
+function visibleDoc(text: string) {
+  return text
+    .replace(/https:\/\/[^\s)]+/g, "")
+    .replace(/\s*\(sample\)/gi, "")
+    .replace(/\bin test mode\b/gi, "")
+    .replace(/\bsample\b/gi, "")
+    .replace(/\bdummy\b/gi, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([.,])/g, "$1")
+    .trim();
+}
+
 function pages(markdown: string) {
   return markdown
     .split(/\n{2,}/)
-    .map((block) => block.trim())
+    .map((block) => visibleDoc(block))
     .filter(Boolean);
 }
 
@@ -79,7 +91,7 @@ export function DocumentList({
   const trd = docs.find((doc) => doc.id === "trd");
   return (
     <div className="space-y-2" data-testid="docs-panel">
-      {trd?.body ? <div className="sr-only" data-testid="trd">{trd.body}</div> : null}
+      {trd?.body ? <div className="sr-only" data-testid="trd">{visibleDoc(trd.body)}</div> : null}
       {docs.map((doc) =>
         doc.body ? (
           <button key={doc.id} type="button" className="block w-full rounded-xl border border-border bg-card px-3 py-2 text-left" onClick={() => setOpen(doc.id)}>

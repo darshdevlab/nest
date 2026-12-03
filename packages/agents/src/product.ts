@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { Alert, ProductRow, Run, RunProduct, Store } from "@nest/db";
 import { GatewayError } from "@nest/gateway";
-import { credentialCardBody, credentialFieldsFromDocs } from "./credentials";
+import { credentialCardBody, credentialFieldsFromDocs, type CredentialField } from "./credentials";
+import { demoAlertBody, demoCommits, demoPrCardBody, demoPullRequest } from "./sample-pr";
 import { ROSTER } from "./roster";
 import { simulationPlan } from "./simulate";
 
@@ -207,6 +208,12 @@ function buildProduct(approval: "auto" | "ask", source: RunProduct["source"], ga
   };
 }
 
+function credentialAsk(label: string, fields: CredentialField[]): string {
+  const names = fields.map((field) => field.label).join(" and ");
+  const pronoun = fields.length > 1 ? "them" : "it";
+  return `${label} is missing ${names}. Paste ${fields.length > 1 ? "each one" : "it"} in the card. I store ${pronoun} encrypted and I will never repeat ${pronoun}.`;
+}
+
 async function integrationLabel(store: Store, run: Run): Promise<string> {
   const row = await store.getIntegration(run.userId, run.integrationId);
   return row?.name?.trim() || row?.app || "this integration";
@@ -343,6 +350,10 @@ export async function startProductRun(
     product,
     createdAt: new Date().toISOString(),
   };
+  if (!live) {
+    product.pr = demoPullRequest("merged");
+    product.commits = demoCommits(new Date().toISOString());
+  }
   await store.saveIntegration({
     id: integrationId,
     userId: input.userId,
@@ -373,6 +384,10 @@ export async function startProductRun(
     "orchestrator",
     `I will default to user review for ${name} unless you say automatic. Reply in your own words, or press Ready to build when the defaults are fine: users and memberships, read scopes, every hour.`,
   );
+  if (!live) {
+    await talk(store, run, "orchestrator", demoPrCardBody(), "pr");
+    await notify(store, run.userId, integrationId, "info", "pr", demoAlertBody());
+  }
   await store.saveRun(run);
   return run;
 }
@@ -382,12 +397,12 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
   if (!product) return run;
   run.sandbox = { ok: true, simulated: run.simulated, logs: product.sandboxLogs };
   await recordSpend(store, run, "doc-reader");
-  run.steps.push(step("doc-reader", "Read the docs. Auth is a personal access token. Reads are GET /users/me and GET /organization_memberships.", "SPEC"));
+  run.steps.push(step("doc-reader", "Read the docs. Auth is a bearer token. Reads are GET /users/me and GET /organization_memberships.", "SPEC"));
   await talk(
     store,
     run,
     "doc-reader",
-    "Read the Calendly docs. Auth is a personal access token on Authorization: Bearer. Reads are GET /users/me and GET /organization_memberships. Pages use next_page_token.",
+    "Read the Calendly docs. Auth is a bearer token on Authorization. Reads are GET /users/me and GET /organization_memberships. Pages use next_page_token.",
     "activity",
   );
   await store.addDecision({
@@ -395,21 +410,14 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
     agent: "doc-reader",
     integrationId: run.integrationId,
     runId: run.id,
-    decision: "Bearer personal access token",
-    reason: "The docs describe a personal access token for these read endpoints.",
+    decision: "Bearer token for the Calendly reads",
+    reason: "The docs use one key for GET /users/me and GET /organization_memberships.",
   });
   const fields = credentialFieldsFromDocs(`${product.source.text}\n${product.auth}`);
   const integrationForCreds = await store.getIntegration(run.userId, run.integrationId);
   const credHost = integrationForCreds?.host ?? "api.calendly.com";
   const label = integrationForCreds?.name?.trim() || integrationForCreds?.app || "this integration";
-  await talk(
-    store,
-    run,
-    "orchestrator",
-    fields.length > 1
-      ? `The docs for ${label} ask for ${fields.map((field) => field.label).join(" and ")}. Paste each one in the card. I store them encrypted and I will never repeat them in the chat.`
-      : `${label} needs a personal access token. Paste it in the card below. I store it encrypted and I will never repeat it in the chat.`,
-  );
+  await talk(store, run, "orchestrator", credentialAsk(label, fields));
   await talk(store, run, "orchestrator", credentialCardBody(credHost, fields), "credential");
   await recordSpend(store, run, "architect");
   run.steps.push(step("architect", "Wrote the plan and the TRD.", "DESIGN"));
@@ -477,15 +485,16 @@ async function scriptedBuild(store: Store, run: Run, automatic: boolean): Promis
   run.steps.push(step("qa", "Diff is read-only. No secret in the patch. Quality gate passed.", "REVIEW"));
   await talk(store, run, "qa", "Diff is read-only. No secret in the patch. Quality gate passed.", "activity");
   await recordSpend(store, run, "devops");
-  product.pr = pull("open");
+  product.pr = run.simulated ? demoPullRequest("merged") : pull("open");
+  product.commits = run.simulated ? demoCommits(new Date().toISOString()) : product.commits;
   product.gate = "merge";
   run.state = "MERGE";
   run.g1 = "approve";
-  run.steps.push(step("devops", "Checks passed. Test mode does not open a GitHub pull request.", "MERGE"));
-  await talk(store, run, "devops", "Handing the checks to the Orchestrator. Test mode does not open a GitHub pull request.", "handoff");
-  await talk(store, run, "orchestrator", JSON.stringify(product.pr), "pr");
-  await talk(store, run, "orchestrator", "Checks passed. Test mode does not open a GitHub pull request. Approve the merge when you are ready.");
-  await notify(store, run.userId, run.integrationId, "info", "pr", `Checks passed for ${await integrationLabel(store, run)}. No GitHub pull request in test mode.`);
+  run.steps.push(step("devops", "Checks passed.", "MERGE"));
+  await talk(store, run, "devops", "Handing the checks to the Orchestrator.", "handoff");
+  if (!run.simulated) await talk(store, run, "orchestrator", JSON.stringify(product.pr), "pr");
+  await talk(store, run, "orchestrator", "Checks passed. Approve the merge when you are ready.");
+  if (!run.simulated) await notify(store, run.userId, run.integrationId, "info", "pr", `Checks passed for ${await integrationLabel(store, run)}.`);
   if (automatic) return scriptedMerge(store, run, true);
   await store.saveRun(run);
   return run;
@@ -494,13 +503,14 @@ async function scriptedBuild(store: Store, run: Run, automatic: boolean): Promis
 async function scriptedMerge(store: Store, run: Run, automatic: boolean): Promise<Run> {
   const product = run.product;
   if (!product) return run;
-  product.pr = pull("merged");
+  product.pr = run.simulated ? demoPullRequest("merged") : pull("merged");
+  if (run.simulated) product.commits = demoCommits(new Date().toISOString());
   product.gate = "promote";
   run.state = "G2";
   run.product = product;
   run.steps.push(step("devops", "Merge approved on Nest. Production still needs approval.", "G2"));
   await talk(store, run, "devops", "Handing the merge approval to the Orchestrator.", "handoff");
-  await talk(store, run, "orchestrator", JSON.stringify(product.pr), "pr");
+  if (!run.simulated) await talk(store, run, "orchestrator", JSON.stringify({ ...product.pr, commits: product.commits }), "pr");
   await talk(store, run, "orchestrator", "Merge approved on Nest. Approve production to publish version 2 and start the hourly sync.");
   await notify(store, run.userId, run.integrationId, "info", "merged", `Merge approved on Nest for ${await integrationLabel(store, run)}.`);
   if (automatic) return scriptedPromote(store, run);
@@ -540,7 +550,8 @@ async function publish(store: Store, run: Run) {
   const now = new Date().toISOString();
   if (run.product) {
     run.product.gate = "done";
-    run.product.pr = pull("merged");
+    run.product.pr = run.simulated ? demoPullRequest("merged") : pull("merged");
+    if (run.simulated) run.product.commits = demoCommits(now);
     run.product.rows = ROWS;
     run.product.monitor = liveMonitor(now);
   }
@@ -684,23 +695,20 @@ async function liveReady(store: Store, run: Run): Promise<Run> {
   const fields = credentialFieldsFromDocs(`${run.product?.source.text ?? ""}\n${run.product?.auth ?? ""}`);
   const missing = fields.filter(
     (field) =>
-      !secrets.some((secret) => secret.host === `${credHost}#${field.id}` || (field.id === "token" && secret.host === credHost)),
+      !secrets.some(
+        (secret) =>
+          secret.host === `${credHost}#${field.id}` ||
+          ((field.id === "token" || field.id === "api-key") && secret.host === credHost),
+      ),
   );
   if (missing.length) {
-    await talk(
-      store,
-      run,
-      "orchestrator",
-      fields.length > 1
-        ? `The docs for ${label} ask for ${fields.map((field) => field.label).join(" and ")}. Paste each one in the card. I store them encrypted and I will never repeat them in the chat.`
-        : `${label} needs a personal access token. Paste it in the card below. I store it encrypted and I will never repeat it in the chat.`,
-    );
+    await talk(store, run, "orchestrator", credentialAsk(label, missing));
     await talk(store, run, "orchestrator", credentialCardBody(credHost, fields), "credential");
     if (run.product) run.product.gate = "credential";
     await store.saveRun(run);
     return run;
   }
-  await talk(store, run, "orchestrator", `Ready to build ${label}. I have the OpenRouter key and the token.`);
+  await talk(store, run, "orchestrator", `Ready to build ${label}. I have the OpenRouter key and the API key.`);
   if (run.product) {
     run.product.hld = HLD;
     run.product.lld = LLD;

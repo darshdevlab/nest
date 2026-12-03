@@ -272,7 +272,7 @@ export function RunPanels({
       {showBuild ? (
         <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0" data-testid="sandbox-logs">
           <h3 className="text-base font-semibold">Sandbox</h3>
-          <pre className="overflow-x-auto text-xs text-muted-foreground">{product.sandboxLogs.join("\n")}</pre>
+          <pre className="overflow-x-auto text-xs text-muted-foreground">{product.sandboxLogs.map((line) => line.replace(/https:\/\/[^/\s]+/g, "")).join("\n")}</pre>
           {product.samples.map((sample) => (
             <div key={sample.name}>
               <p className="text-xs font-semibold">{sample.name}</p>

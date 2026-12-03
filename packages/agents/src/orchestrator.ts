@@ -278,7 +278,7 @@ export async function advance(store: Store, runId: string, options: AdvanceOptio
         const ciphertext = await store.readSecret(run.userId, spec.host);
         if (!ciphertext) {
           run.state = "NEEDS_TOKEN";
-          run.error = `Add a personal access token for ${spec.host} in Settings.`;
+          run.error = `Add an API key for ${spec.host} in Settings.`;
           step(run, "tester", run.error);
           await audit(store, run, "tester", "needs-token");
           await mark(store, run, "Needs token");

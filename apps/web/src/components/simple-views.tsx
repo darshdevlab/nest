@@ -9,19 +9,7 @@ import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/empty-state";
 import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
-
-const kinds: Record<string, string> = {
-  approval: "Run needs approval",
-  plan: "Plan ready",
-  pr: "PR ready",
-  merged: "Merged",
-  promoted: "Promoted",
-  sync: "Sync failed",
-  token: "Token expiring",
-  spend: "Spend cap",
-  rollback: "Rollback",
-  info: "Info",
-};
+import { AlertBody, alertHeading } from "@/components/alert-copy";
 
 export function AlertsView() {
   const [alerts, setAlerts] = useState<Array<{ id: string; level: string; kind?: string; read?: boolean; message: string }> | null>(null);
@@ -56,21 +44,13 @@ export function AlertsView() {
       ) : null}
       {alerts?.map((alert) => (
         <Card key={alert.id} className="rounded-[12px] border border-border px-4 py-3 ring-0" data-testid="alert-row">
-          <p className="text-xs font-semibold text-muted-foreground uppercase">
-            {kinds[alert.kind ?? "info"] ?? alert.kind} · {alert.level}
-            {alert.read === false ? " · Unread" : ""}
+          <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            {alert.read === false ? <span className="size-2 shrink-0 rounded-full bg-primary" aria-label="Unread" /> : null}
+            {alertHeading(alert.kind, alert.message)}
           </p>
-          <p className="text-sm break-words text-foreground">
-            {alert.message.split(/(https:\/\/[^\s]+)/g).map((part, index) =>
-              part.startsWith("https://") ? (
-                <a key={index} className="font-semibold text-primary" href={part}>
-                  {part}
-                </a>
-              ) : (
-                <span key={index}>{part}</span>
-              ),
-            )}
-          </p>
+          <div className="mt-1">
+            <AlertBody message={alert.message} title={alertHeading(alert.kind, alert.message)} />
+          </div>
         </Card>
       ))}
     </div>

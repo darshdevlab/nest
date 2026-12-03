@@ -8,7 +8,7 @@ const steps = [
     href: "/integrations",
     target: "tour-integrations",
     title: "Integrations",
-    body: "Each API you connect is one row. Test mode keeps one sample app. Live mode hides it.",
+    body: "Each API you connect is one row. It stays while Test is on. Live hides it.",
   },
   {
     href: "/integrations",
@@ -56,7 +56,7 @@ const steps = [
     href: "/settings",
     target: "tour-settings",
     title: "Settings",
-    body: "Profile, password, the OpenRouter key, review policy, and the spend cap. Test mode is the account menu in the sidebar.",
+    body: "Profile, password, the OpenRouter key, review policy, and the spend cap. Test and Live sit in the sidebar.",
   },
 ] as const;
 

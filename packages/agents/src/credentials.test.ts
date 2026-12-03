@@ -2,14 +2,16 @@ import { describe, expect, it } from "vitest";
 import { credentialFieldsFromDocs } from "./credentials";
 
 describe("credentialFieldsFromDocs", () => {
-  it("asks for one token when the docs do not name a credential", () => {
+  it("names one key for the service and the endpoints in the docs", () => {
     const fields = credentialFieldsFromDocs("Calendly API documentation for GET /users/me.");
-    expect(fields.map((field) => field.label)).toEqual(["API token"]);
+    expect(fields.map((field) => field.label)).toEqual(["Calendly API key"]);
+    expect(fields[0]?.endpoints).toEqual(["GET /users/me"]);
   });
 
-  it("reads a personal access token from the docs", () => {
+  it("does not use a generic token title", () => {
     const fields = credentialFieldsFromDocs("Auth is a personal access token on Authorization: Bearer.");
-    expect(fields.map((field) => field.id)).toEqual(["token"]);
+    expect(fields.map((field) => field.label)).toEqual(["API key"]);
+    expect(fields.map((field) => field.id)).toEqual(["api-key"]);
   });
 
   it("reads an API key and a secret as separate fields", () => {
@@ -25,5 +27,16 @@ describe("credentialFieldsFromDocs", () => {
   it("gives each named API its own key", () => {
     const fields = credentialFieldsFromDocs("Billing API key for invoices. CRM API key for contacts.");
     expect(fields.map((field) => field.label)).toEqual(["Billing API key", "CRM API key"]);
+  });
+
+  it("uses one field per endpoint when each endpoint needs its own key", () => {
+    const fields = credentialFieldsFromDocs("Each endpoint needs its own key. GET /users and GET /events.");
+    expect(fields.map((field) => field.label)).toEqual(["GET /users API key", "GET /events API key"]);
+  });
+
+  it("covers the Calendly read group with one key", () => {
+    const fields = credentialFieldsFromDocs("Calendly API\nGET /users/me\nGET /organization_memberships\nBearer token in the Tool Gateway");
+    expect(fields.map((field) => field.label)).toEqual(["Calendly API key"]);
+    expect(fields[0]?.endpoints).toEqual(["GET /users/me", "GET /organization_memberships"]);
   });
 });

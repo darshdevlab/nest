@@ -317,6 +317,8 @@ export interface Store {
   membership(userId: string): Promise<Membership | null>;
   listMessages(userId: string, runId: string): Promise<RunMessage[]>;
   clearMessages(userId: string, runId: string): Promise<void>;
+  updateMessageBody(userId: string, id: string, body: string): Promise<void>;
+  updateAlertMessage(userId: string, id: string, message: string): Promise<void>;
   addMessage(message: Omit<RunMessage, "id" | "createdAt" | "kind"> & { kind?: string; createdAt?: string }): Promise<RunMessage>;
   listSpend(userId: string): Promise<SpendLine[]>;
   addSpend(line: Omit<SpendLine, "id" | "createdAt">): Promise<SpendLine>;
