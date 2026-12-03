@@ -173,26 +173,24 @@ export function ChatStream({
   const reduce = useReducedMotion();
   const history = useRef<Set<string> | null>(null);
   const [shown, setShown] = useState<string[]>([]);
+  const ids = messages.map((message) => message.id);
+  if (history.current === null && ids.length > 0) history.current = new Set(ids);
+  const nextId = history.current ? ids.find((id) => !history.current?.has(id) && !shown.includes(id)) ?? null : null;
+  const signature = ids.join("\n");
   useEffect(() => {
-    if (!messages.length) return;
-    const ids = messages.map((message) => message.id);
-    if (history.current === null) {
-      history.current = new Set(ids);
-      setShown(ids);
-      return;
-    }
+    if (!signature || !history.current) return;
     if (reduce) {
-      setShown((current) => (current.length === ids.length && ids.every((id, index) => current[index] === id) ? current : ids));
+      const every = signature.split("\n");
+      setShown((current) => (current.length === every.length && every.every((id, index) => current[index] === id) ? current : every));
       return;
     }
-    const unseen = ids.filter((id) => !shown.includes(id) && !history.current?.has(id));
-    if (!unseen.length) return;
+    if (!nextId) return;
     const timer = window.setTimeout(() => {
-      setShown((current) => (current.includes(unseen[0]) ? current : [...current, unseen[0]]));
+      setShown((current) => (current.includes(nextId) ? current : [...current, nextId]));
     }, 2200);
     return () => window.clearTimeout(timer);
-  }, [messages, reduce, shown]);
-  const visible = messages.filter((message) => (history.current ? shown.includes(message.id) || history.current.has(message.id) : false));
+  }, [signature, nextId, reduce]);
+  const visible = messages.filter((message) => Boolean(history.current?.has(message.id) || shown.includes(message.id)));
 
   const nodes: ReactNode[] = [];
   let buffer: Step[] = [];
