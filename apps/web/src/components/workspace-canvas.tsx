@@ -63,7 +63,7 @@ export function WorkspaceCanvas({
 
   useEffect(() => {
     setLayout(readLayout());
-    const media = window.matchMedia("(min-width: 768px)");
+    const media = window.matchMedia("(min-width: 1024px)");
     const apply = () => setDesktop(media.matches);
     apply();
     media.addEventListener("change", apply);
