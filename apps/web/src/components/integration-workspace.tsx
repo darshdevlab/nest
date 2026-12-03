@@ -834,7 +834,13 @@ function SideCredentials({
   const [loaded, setLoaded] = useState(false);
   const [replacing, setReplacing] = useState<string | null>(null);
   const [value, setValue] = useState("");
+  const signature = `${host}|${fields.map((field) => field.id).join(",")}`;
   useEffect(() => {
+    setLoaded(false);
+    setHints({});
+  }, [signature]);
+  useEffect(() => {
+    if (!fields.length) return;
     let stop = false;
     api<Array<{ host: string; hint: string }>>("/api/secrets")
       .then((rows) => {
@@ -855,7 +861,7 @@ function SideCredentials({
     return () => {
       stop = true;
     };
-  }, [fields, host, pending]);
+  }, [signature, pending]);
   if (!fields.length) return null;
   return (
     <div data-testid="side-credentials">
@@ -937,9 +943,13 @@ function CredentialCard({
   const [hints, setHints] = useState<Record<string, string>>({});
   const [shown, setShown] = useState<Record<string, boolean>>({});
   const [replacing, setReplacing] = useState<Record<string, boolean>>({});
+  const [known, setKnown] = useState(false);
   useEffect(() => {
+    let stop = false;
+    setKnown(false);
     api<Array<{ host: string; hint: string }>>("/api/secrets")
       .then((rows) => {
+        if (stop) return;
         const next: Record<string, string> = {};
         for (const field of spec.fields) {
           const row = rows.find((item) => matchesSecret(spec.host, field.id, item.host));
@@ -947,7 +957,15 @@ function CredentialCard({
         }
         setHints(next);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!stop) setHints({});
+      })
+      .finally(() => {
+        if (!stop) setKnown(true);
+      });
+    return () => {
+      stop = true;
+    };
   }, [message.body, spec.host, pending]);
   const editing = (id: string) => !hints[id] || replacing[id];
   const ready =
@@ -987,7 +1005,7 @@ function CredentialCard({
           <div key={field.id} className="flex flex-col gap-1">
             <label className="text-sm font-semibold" htmlFor={`credential-${field.id}`}>{field.label}</label>
             {field.endpoints?.length ? <p className="text-xs text-muted-foreground">{field.endpoints.join(", ")}</p> : null}
-            {hints[field.id] && !replacing[field.id] ? (
+            {!known ? null : hints[field.id] && !replacing[field.id] ? (
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-muted px-2 py-1 font-mono text-sm" data-testid={`credential-hint-${field.id}`}>{maskHint(hints[field.id] ?? "")}</span>
                 <button type="button" className="text-sm font-semibold text-primary" onClick={() => setReplacing((current) => ({ ...current, [field.id]: true }))}>Replace</button>
