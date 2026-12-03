@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { callModel, contractBaseUrl, emptyReadDetail, fetchInputUrl, gatherDocs, normaliseSpec, paginationContractTest, paginationFixtureResponse, parseFiles, sanitiseGeneratedFiles, staticReview } from "./live";
+import { callModel, contractBaseUrl, contractListPath, contractPageMethod, emptyReadDetail, fetchInputUrl, gatherDocs, normaliseSpec, paginationContractTest, paginationFixtureResponse, parseFiles, sanitiseGeneratedFiles, staticReview } from "./live";
 
 const execFileAsync = promisify(execFile);
 
@@ -222,6 +222,40 @@ describe("pagination contract harness", () => {
     expect(source).toContain('rel="next"');
     expect(source).toContain("{ id: 3 }");
     expect(source).toContain("[{ id: 1 }, { id: 2 }, { id: 3 }]");
+    expect(source).toContain('paginate("/users")');
+    expect(source).not.toContain('paginate("/items")');
+  });
+
+  it("picks an allowed list path from the generated client instead of /items", () => {
+    const clientSource = `
+export class ApiClient {
+  validateUrl(path: string) {
+    const allowed = ["/users", "/user", "/orgs/{org}/members"];
+    if (!allowed.some((item) => path === item || path.startsWith(item + "/"))) {
+      throw new TypeError("Path is not an approved endpoint");
+    }
+  }
+  paginate<T>(path: string): Promise<T[]> { return Promise.resolve([]); }
+}
+`;
+    expect(contractListPath("https://api.github.com", { clientSource })).toBe("/users");
+    expect(paginationContractTest("https://api.github.com", { clientSource })).toContain('paginate("/users")');
+    expect(paginationContractTest("https://api.github.com", { clientSource })).not.toContain('paginate("/items")');
+    expect(contractListPath("https://api.github.com", {
+      clientSource: `validateUrl(path: string) { const allowed = ["/user", "/orgs/{org}/members"]; }`,
+    })).toBe("/orgs/acme/members");
+    expect(contractListPath("https://api.calendly.com", {
+      endpoints: [
+        { path: "/users/me", list: false, method: "GET" },
+        { path: "/organization_memberships", list: true, method: "GET" },
+      ],
+    })).toBe("/organization_memberships");
+    expect(contractPageMethod(`export class ApiClient {
+  collect<T>(path: string): Promise<T[]> { return Promise.resolve([]); }
+}`)).toBe("collect");
+    expect(contractPageMethod(`export class ApiClient {
+  paginate<T>(path: string): Promise<T[]> { return Promise.resolve([]); }
+}`)).toBe("paginate");
   });
 
   it("serves a Link header on page 1 and a third item on page 2", async () => {
@@ -236,23 +270,72 @@ describe("pagination contract harness", () => {
     const dir = await mkdtemp(join(tmpdir(), "nest-pagination-"));
     try {
       const client = `export class ApiClient {
+  private readonly baseUrl: string;
+  private readonly fetchImpl: typeof fetch;
   constructor(options: { token: string; baseUrl?: string; fetch?: typeof fetch; maxRetries?: number; sleep?: (ms: number) => Promise<void> }) {
     if (options.baseUrl && options.baseUrl !== "https://api.github.com") {
       throw new Error("Base URL must be https://api.github.com");
     }
+    this.baseUrl = options.baseUrl ?? "https://api.github.com";
+    this.fetchImpl = options.fetch ?? fetch;
   }
-  paginate<T>(_path: string): Promise<T[]> { return Promise.resolve([]); }
+  buildUrl(path: string): string {
+    if (/^https?:\\/\\//i.test(path)) return path;
+    return new URL(path.replace(/^\\//, ""), this.baseUrl + "/").toString();
+  }
+  validateUrl(path: string): string {
+    const href = this.buildUrl(path);
+    const pathname = new URL(href).pathname;
+    const allowed = ["/users", "/user", "/orgs/{org}/members"];
+    const ok = allowed.some((pattern) => {
+      if (pathname === pattern) return true;
+      if (!pattern.includes("{") && pathname.startsWith(pattern + "/")) return true;
+      const wildcarded = pattern.replace(/\\{[^}]+\\}/g, "\\u0000");
+      const escaped = wildcarded.replace(/[.*+?^\${}()|[\\]\\\\]/g, "\\\\$&").replace(/\\u0000/g, "[^/]+");
+      return new RegExp("^" + escaped + "$").test(pathname);
+    });
+    if (!ok) throw new TypeError("Path is not an approved endpoint");
+    return href;
+  }
+  async paginate<T>(path: string): Promise<T[]> {
+    const items: T[] = [];
+    let next: string | null = this.validateUrl(path);
+    while (next) {
+      const response = await this.fetchImpl(next);
+      const body = (await response.json()) as T[];
+      items.push(...body);
+      const link = response.headers.get("link") ?? "";
+      const match = link.match(/<([^>]+)>;\\s*rel="next"/);
+      next = match?.[1] ?? null;
+      if (next) this.validateUrl(next);
+    }
+    return items;
+  }
 }
 `;
+      expect(contractListPath("https://api.github.com", { clientSource: client })).toBe("/users");
       await writeFile(join(dir, "package.json"), "{\"type\":\"module\",\"private\":true}");
       await writeFile(join(dir, "client.ts"), client);
-      await writeFile(join(dir, "pagination.test.ts"), paginationContractTest("https://api.github.com"));
+      await writeFile(join(dir, "pagination.test.ts"), paginationContractTest("https://api.github.com", { clientSource: client }));
+      await writeFile(
+        join(dir, "allowlist.test.ts"),
+        `import { describe, expect, it } from "vitest";
+import { ApiClient } from "./client.ts";
+
+describe("validateUrl", () => {
+  it("rejects a path that is not an approved endpoint", async () => {
+    const client = new ApiClient({ token: "t", baseUrl: "https://api.github.com", fetch: async () => new Response("[]"), maxRetries: 0, sleep: async () => {} });
+    await expect(client.paginate("/items")).rejects.toThrow(/Path is not an approved endpoint/);
+  });
+});
+`,
+      );
       await writeFile(
         join(dir, "vitest-shim.d.ts"),
         `declare module "vitest" {
   export const describe: (name: string, fn: () => void) => void;
   export const it: (name: string, fn: () => void | Promise<void>) => void;
-  export const expect: { <T>(value: T): { resolves: { toEqual: (expected: unknown) => Promise<void> } } };
+  export const expect: { <T>(value: T): { resolves: { toEqual: (expected: unknown) => Promise<void> }; rejects: { toThrow: (expected: unknown) => Promise<void> } } };
 }
 `,
       );
@@ -273,6 +356,18 @@ describe("pagination contract harness", () => {
       const tsc = join(process.cwd(), "node_modules/typescript/bin/tsc");
       try {
         await execFileAsync(tsc, ["-p", "tsconfig.json", "--pretty", "false"], { cwd: dir });
+      } catch (error) {
+        const result = error as { stdout?: string | Buffer; stderr?: string | Buffer; message: string };
+        const out = `${result.stdout?.toString() ?? ""}\n${result.stderr?.toString() ?? ""}`.trim();
+        throw new Error(out || result.message);
+      }
+      await symlink(join(process.cwd(), "node_modules"), join(dir, "node_modules"));
+      const vitest = join(process.cwd(), "node_modules/vitest/vitest.mjs");
+      try {
+        await execFileAsync(process.execPath, [vitest, "run", "--root", dir, "pagination.test.ts", "allowlist.test.ts", "--reporter=dot"], {
+          cwd: dir,
+          env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" },
+        });
       } catch (error) {
         const result = error as { stdout?: string | Buffer; stderr?: string | Buffer; message: string };
         const out = `${result.stdout?.toString() ?? ""}\n${result.stderr?.toString() ?? ""}`.trim();

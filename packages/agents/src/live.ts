@@ -298,9 +298,150 @@ export function paginationFixtureResponse(input: RequestInfo | URL): Response {
   });
 }
 
-/** Harness-injected pagination test. Uses the documented base URL so a strict client will construct. */
-export function paginationContractTest(baseUrl: string): string {
+export interface PaginationContractOptions {
+  clientSource?: string;
+  resourcesSource?: string;
+  endpoints?: Array<{ path: string; list?: boolean; method?: string }>;
+}
+
+const PATH_LITERAL =
+  /["'`](\/(?:[A-Za-z0-9._~-]+|\{[A-Za-z0-9_]+})(?:\/(?:[A-Za-z0-9._~-]+|\{[A-Za-z0-9_]+}))*\/?)["'`]/g;
+const PATH_TEMPLATE =
+  /`(\/(?:\$\{[^}]+\}|[A-Za-z0-9._~-]+)(?:\/(?:\$\{[^}]+\}|[A-Za-z0-9._~-]+))*\/?)`/g;
+
+function normaliseExtractedPath(raw: string): string {
+  return raw.replace(/\$\{([^}]+)\}/g, "{$1}").replace(/\/$/, "") || "/";
+}
+
+function extractPathLiterals(source: string): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  const add = (raw: string) => {
+    const path = normaliseExtractedPath(raw);
+    if (path === "/" || seen.has(path)) return;
+    if (/^\/(vercel|usr|home|tmp|gen|node_modules)\b/.test(path)) return;
+    if (!/[A-Za-z]/.test(path)) return;
+    seen.add(path);
+    found.push(path);
+  };
+  for (const match of source.matchAll(PATH_LITERAL)) add(match[1]);
+  for (const match of source.matchAll(PATH_TEMPLATE)) add(match[1]);
+  return found;
+}
+
+function allowlistHaystack(source: string): string {
+  const marks = [
+    /validateUrl\b/,
+    /\bapproved endpoint\b/i,
+    /\ballowedPaths\b/,
+    /\bALLOWED_[A-Z0-9_]+\b/,
+    /\ballowlist\b/i,
+    /\bisAllowed(?:Path|Url)?\b/,
+  ];
+  let start = -1;
+  for (const mark of marks) {
+    const match = mark.exec(source);
+    if (match && (start < 0 || match.index < start)) start = match.index;
+  }
+  if (start < 0) return source;
+  return source.slice(start, start + 2500);
+}
+
+/** Paths the generated client's validateUrl (or similar allowlist) already accepts. */
+export function allowedPathsFromClient(clientSource: string): string[] {
+  if (!clientSource) return [];
+  const section = allowlistHaystack(clientSource);
+  const fromSection = extractPathLiterals(section);
+  return fromSection.length ? fromSection : extractPathLiterals(clientSource);
+}
+
+function endpointPaths(endpoints: PaginationContractOptions["endpoints"]): string[] {
+  const list: string[] = [];
+  const other: string[] = [];
+  for (const item of endpoints ?? []) {
+    if (item.method && item.method.toUpperCase() !== "GET") continue;
+    const path = item.path.startsWith("/") ? item.path : `/${item.path}`;
+    if (item.list) list.push(path);
+    else other.push(path);
+  }
+  return [...list, ...other];
+}
+
+function pathnameOf(path: string): string {
+  if (/^https?:\/\//i.test(path)) {
+    try {
+      return new URL(path).pathname.replace(/\/$/, "") || "/";
+    } catch {
+      return path.split("?")[0] || path;
+    }
+  }
+  return (path.split("?")[0] || path).replace(/\/$/, "") || "/";
+}
+
+export function pathMatchesApproved(path: string, allowed: string[]): boolean {
+  if (!allowed.length) return true;
+  const pathname = pathnameOf(path);
+  return allowed.some((pattern) => {
+    const base = pattern.replace(/\/$/, "") || "/";
+    if (pathname === base) return true;
+    if (!base.includes("{") && pathname.startsWith(`${base}/`)) return true;
+    const wildcarded = base.replace(/\{[^}]+\}/g, "\u0000");
+    const escaped = wildcarded.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\u0000/g, "[^/]+");
+    return new RegExp(`^${escaped}$`).test(pathname);
+  });
+}
+
+function concretizePath(path: string): string {
+  return path.replace(/\{[^}]+\}/g, "acme");
+}
+
+function listLikeScore(path: string): number {
+  const pathname = pathnameOf(path);
+  const singleton = /\/(me|user)$/i.test(pathname) && !/users$/i.test(pathname);
+  if (singleton) return 0;
+  if (/users|members|memberships|organizations|\borgs\b|events|activity|audit|people|accounts/i.test(pathname)) return 2;
+  if (!/\{/.test(pathname)) return 1;
+  return 0;
+}
+
+/** A list path the generated client will accept. Never hardcode /items. */
+export function contractListPath(baseUrl: string, options: PaginationContractOptions = {}): string {
+  const allowed = allowedPathsFromClient(options.clientSource ?? "");
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  for (const path of [...allowed, ...extractPathLiterals(options.resourcesSource ?? ""), ...endpointPaths(options.endpoints)]) {
+    if (seen.has(path)) continue;
+    seen.add(path);
+    candidates.push(path);
+  }
+  const usable = candidates
+    .map((path) => (/\{/.test(path) ? concretizePath(path) : path))
+    .filter((path) => pathMatchesApproved(path, allowed));
+  usable.sort((a, b) => {
+    const score = listLikeScore(b) - listLikeScore(a);
+    if (score) return score;
+    return a.length - b.length;
+  });
+  if (usable[0]) return usable[0];
   const origin = contractBaseUrl(baseUrl);
+  if (/api\.github\.com$/i.test(origin)) return "/users";
+  return "/users";
+}
+
+/** Call the method the generator actually emits. The documented API is paginate(path). */
+export function contractPageMethod(clientSource?: string): string {
+  const source = clientSource ?? "";
+  if (!source || /\bpaginate\s*[<(]/.test(source)) return "paginate";
+  const withPath = source.match(/^\s+(?:async\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*[<(][^;]*\bpath\s*:/m);
+  if (withPath && !["constructor", "get", "validateUrl", "buildUrl"].includes(withPath[1])) return withPath[1];
+  return "paginate";
+}
+
+/** Harness-injected pagination test. Uses the documented base URL and a path the generated client already allows. */
+export function paginationContractTest(baseUrl: string, options: PaginationContractOptions = {}): string {
+  const origin = contractBaseUrl(baseUrl);
+  const path = contractListPath(baseUrl, options);
+  const method = contractPageMethod(options.clientSource);
   return `import { describe, expect, it } from "vitest";
 import { ApiClient } from "./client.ts";
 
@@ -325,7 +466,7 @@ describe("pagination fixture", () => {
       });
     };
     const client = new ApiClient({ token: "t", baseUrl: ${JSON.stringify(origin)}, fetch: fetchImpl, maxRetries: 0, sleep: async () => {} });
-    await expect(client.paginate("/items")).resolves.toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+    await expect(client.${method}(${JSON.stringify(path)})).resolves.toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
   });
 });
 `;
@@ -780,7 +921,11 @@ export async function runInSandbox(input: {
     box = await Sandbox.create({ timeout: 5 * 60 * 1000, resources: { vcpus: 1 }, persistent: false, networkPolicy: networkPolicy as never });
     const writes = [
       ...input.files.map((file) => ({ path: `/vercel/sandbox/gen/${file.name}`, content: Buffer.from(file.body) })),
-      ...(input.mode === "contract" ? [{ path: "/vercel/sandbox/gen/pagination.test.ts", content: Buffer.from(paginationContractTest(input.spec.baseUrl)) }] : []),
+      ...(input.mode === "contract" ? [{ path: "/vercel/sandbox/gen/pagination.test.ts", content: Buffer.from(paginationContractTest(input.spec.baseUrl, {
+          clientSource: input.files.find((file) => file.name === "client.ts")?.body,
+          resourcesSource: input.files.find((file) => file.name === "resources.ts")?.body,
+          endpoints: input.spec.endpoints,
+        })) }] : []),
       { path: "/vercel/sandbox/harness.mjs", content: Buffer.from(sandboxHarness(input.spec, input.mode)) },
       { path: "/vercel/sandbox/package.json", content: Buffer.from('{"type":"module","private":true}') },
       { path: "/vercel/sandbox/tsconfig.json", content: Buffer.from(SANDBOX_TSCONFIG) },
