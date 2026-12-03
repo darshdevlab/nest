@@ -87,6 +87,53 @@ test("sign-in, kill switch, and layouts from 375 to 3840", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Integrations" })).toBeVisible();
 });
 
+test("sign out from the profile menu returns to login", async ({ page }) => {
+  async function signIn() {
+    await page.goto("/");
+    const signin = page.locator("form").filter({ has: page.getByTestId("sign-in") });
+    await signin.getByLabel("Work email").fill(email);
+    await signin.getByLabel("Password").fill(password);
+    await signin.getByTestId("sign-in").click();
+    await page.waitForURL("**/integrations");
+  }
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn();
+  await page.locator("[data-testid=profile-menu]:visible").click();
+  const desktopMenu = page.locator("[data-testid=profile-menu-panel]:visible");
+  await expect(desktopMenu).toContainText("Darsh Dave");
+  await expect(desktopMenu).toContainText(email);
+  await expect(desktopMenu.getByTestId("sign-out")).toHaveRole("menuitem");
+  await expect(page).toHaveURL(/\/integrations$/);
+
+  const signedOut = page.waitForResponse(
+    (response) => response.url().includes("/api/auth/sign-out") && response.request().method() === "POST",
+  );
+  await desktopMenu.getByTestId("sign-out").click();
+  expect((await signedOut).status()).toBe(200);
+  await expect(page.getByRole("heading", { name: "Sign in to Nest" })).toBeVisible();
+  await expect(page).toHaveURL("/");
+
+  await page.goto("/integrations");
+  await expect(page).toHaveURL("/");
+  await expect(page.getByRole("heading", { name: "Sign in to Nest" })).toBeVisible();
+  await page.goto("/settings");
+  await expect(page).toHaveURL("/");
+  const session = await page.request.get("/api/session");
+  expect(session.status()).toBe(401);
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await signIn();
+  await page.locator("[data-testid=profile-menu]:visible").click();
+  const mobileMenu = page.locator("[data-testid=profile-menu-panel]:visible");
+  await expect(mobileMenu).toContainText("Darsh Dave");
+  await expect(mobileMenu).toContainText(email);
+  await mobileMenu.getByTestId("sign-out").click();
+  await expect(page.getByRole("heading", { name: "Sign in to Nest" })).toBeVisible();
+  await page.goto("/runs/missing");
+  await expect(page).toHaveURL("/");
+});
+
 test("email and password is the only sign-in", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Continue with SSO" })).toHaveCount(0);

@@ -43,6 +43,7 @@ async function create(): Promise<Auth> {
     baseURL,
     basePath: "/api/auth",
     emailAndPassword: { enabled: true, disableSignUp: true, minPasswordLength: 8 },
+    rateLimit: { enabled: process.env.NEST_DB !== "pglite" },
     trustedOrigins: [
       baseURL,
       "http://127.0.0.1:3210",
