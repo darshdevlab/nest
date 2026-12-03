@@ -163,6 +163,30 @@ export function createDrizzleStore(db: Db): Store {
         .values({ id: userId, review })
         .onConflictDoUpdate({ target: systemFlags.id, set: { review } });
     },
+    async tourCompleted(userId) {
+      const rows = as<{ tourCompleted: boolean }>(
+        await db.select().from(systemFlags).where(eq(systemFlags.id, userId)),
+      );
+      return rows[0]?.tourCompleted ?? false;
+    },
+    async setTourCompleted(userId, completed) {
+      await db
+        .insert(systemFlags)
+        .values({ id: userId, tourCompleted: completed })
+        .onConflictDoUpdate({ target: systemFlags.id, set: { tourCompleted: completed } });
+    },
+    async simulationEnabled(userId) {
+      const rows = as<{ simulation: boolean }>(
+        await db.select().from(systemFlags).where(eq(systemFlags.id, userId)),
+      );
+      return rows[0]?.simulation ?? true;
+    },
+    async setSimulation(userId, enabled) {
+      await db
+        .insert(systemFlags)
+        .values({ id: userId, simulation: enabled })
+        .onConflictDoUpdate({ target: systemFlags.id, set: { simulation: enabled } });
+    },
     async listAlerts(userId) {
       const rows = as<Alert>(await db.select().from(alerts));
       return rows.filter((alert) => alert.userId === userId);

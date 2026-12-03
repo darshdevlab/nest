@@ -179,5 +179,7 @@ $$ LANGUAGE plpgsql`,
   BEFORE UPDATE OR DELETE ON ctl.audit_events
   FOR EACH ROW EXECUTE FUNCTION ctl.audit_no_mutate()`,
     `ALTER TABLE ctl.system_flags ADD COLUMN IF NOT EXISTS review text NOT NULL DEFAULT 'auto'`,
+    `ALTER TABLE ctl.system_flags ADD COLUMN IF NOT EXISTS tour_completed boolean NOT NULL DEFAULT false`,
+    `ALTER TABLE ctl.system_flags ADD COLUMN IF NOT EXISTS simulation boolean NOT NULL DEFAULT true`,
   ];
 }

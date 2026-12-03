@@ -66,6 +66,8 @@ export const systemFlags = ctl.table("system_flags", {
   id: text("id").primaryKey(),
   halt: boolean("halt").notNull().default(false),
   review: text("review").notNull().default("auto"),
+  tourCompleted: boolean("tour_completed").notNull().default(false),
+  simulation: boolean("simulation").notNull().default(true),
 });
 
 export const integrations = ctl.table("integrations", {

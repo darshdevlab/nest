@@ -31,6 +31,8 @@ export function AlertsView() {
   );
 }
 
+const order = ["Orchestrator", "Doc Reader", "Architect", "Developer", "Tester", "QA", "DevOps", "Monitor"];
+
 export function ArmyView() {
   const [agents, setAgents] = useState<
     Array<{ id: string; name: string; model: string; responsibility: string; tools: string; fallbacks: string[] }>
@@ -40,20 +42,48 @@ export function ArmyView() {
       .then(setAgents)
       .catch(() => setAgents([]));
   }, []);
+  const roster = [...agents].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
   return (
     <div className="flex w-full max-w-[1040px] flex-col gap-4">
-      <p className="text-sm text-muted-foreground">AI: simulated until key added. This roster is configuration, not a live call.</p>
-      <div className="grid gap-3 md:grid-cols-2">
-        {agents.map((agent) => (
+      <p className="text-sm text-muted-foreground">
+        Eight roles, one run. With no model key, or with simulation on, they still walk the same path and mark every line simulated.
+      </p>
+      <ol className="flex flex-wrap gap-2" data-tour="timeline">
+        {order.map((name, index) => (
+          <li key={name} className="rounded-full bg-tint px-3 py-1 text-sm font-medium text-foreground">
+            {index + 1}. {name}
+          </li>
+        ))}
+      </ol>
+      <ul className="grid gap-2 md:grid-cols-2" data-tour="guardrails">
+        {[
+          ["Egress allowlist", "Only the spec host can be called."],
+          ["GET only", "Write calls never leave the sandbox."],
+          ["Secret isolation", "Tokens stay in the Tool Gateway."],
+          ["Spend cap $1", "Crossing $1 asks a person."],
+          ["Risk threshold", "A non read-only spec asks a person."],
+          ["Sandbox before production", "Nothing is promoted first."],
+          ["Human review", "Optional, or required when a gate fails."],
+        ].map(([name, why]) => (
+          <li key={name} className="rounded-xl border border-border bg-card px-3 py-3 text-sm text-foreground">
+            <span className="font-semibold">{name}.</span> <span className="text-muted-foreground">{why}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="grid gap-3 md:grid-cols-2" data-tour="army">
+        {roster.map((agent) => (
           <Card key={agent.id} className="rounded-2xl border border-border bg-card px-4 py-4 ring-0">
-            <div className="flex items-center gap-2">
-              {agent.name === "Monitor" ? <Radar className="size-4 text-primary" /> : agent.name === "Developer" ? <Wrench className="size-4 text-primary" /> : agent.name === "QA" ? <Shield className="size-4 text-primary" /> : <Bot className="size-4 text-primary" />}
-              <h2 className="text-base font-semibold text-foreground">{agent.name}</h2>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {agent.name === "Monitor" ? <Radar className="size-4 text-primary" /> : agent.name === "Developer" ? <Wrench className="size-4 text-primary" /> : agent.name === "QA" ? <Shield className="size-4 text-primary" /> : <Bot className="size-4 text-primary" />}
+                <h2 className="text-base font-semibold text-foreground">{agent.name}</h2>
+              </div>
+              <span className="rounded-full bg-tint px-2 py-1 text-xs font-semibold text-primary">Ready</span>
             </div>
             <p className="text-xs text-primary">{agent.model}</p>
             <p className="mt-2 text-sm text-muted-foreground">{agent.responsibility}</p>
             <p className="mt-2 text-xs text-muted-foreground">
-              Tools: {agent.tools === "none" ? "none" : "Tool Gateway"} · fallback {agent.fallbacks[0]}
+              Tools: {agent.tools === "none" ? "none" : "Tool Gateway"}. Fallback: {agent.fallbacks[0]}
             </p>
           </Card>
         ))}

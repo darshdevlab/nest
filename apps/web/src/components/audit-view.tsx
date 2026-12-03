@@ -52,7 +52,7 @@ export function AuditView() {
   }
 
   return (
-    <div className="flex w-full max-w-[1040px] flex-col gap-6">
+    <div className="flex w-full max-w-[1040px] flex-col gap-6" data-tour="audit">
       <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
         <p className="text-sm text-muted-foreground" data-testid="cost-meter">
           {simulated ? "Simulated model cost " : "Model cost "}

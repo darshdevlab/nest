@@ -22,6 +22,8 @@ interface Memory {
   records: DataRecord[];
   halt: Map<string, boolean>;
   review: Map<string, "auto" | "always">;
+  tour: Map<string, boolean>;
+  simulation: Map<string, boolean>;
   secrets: Map<string, { ciphertext: string; hint: string }>;
 }
 
@@ -36,6 +38,8 @@ function empty(): Memory {
     records: [],
     halt: new Map(),
     review: new Map(),
+    tour: new Map(),
+    simulation: new Map(),
     secrets: new Map(),
   };
 }
@@ -127,6 +131,18 @@ export function createMemoryStore(seed: Memory = empty()): Store {
     },
     async setReviewPolicy(userId, review) {
       db.review.set(userId, review);
+    },
+    async tourCompleted(userId) {
+      return db.tour.get(userId) ?? false;
+    },
+    async setTourCompleted(userId, completed) {
+      db.tour.set(userId, completed);
+    },
+    async simulationEnabled(userId) {
+      return db.simulation.get(userId) ?? true;
+    },
+    async setSimulation(userId, enabled) {
+      db.simulation.set(userId, enabled);
     },
     async listAlerts(userId) {
       return db.alerts.filter((alert) => alert.userId === userId);

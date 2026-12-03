@@ -4,7 +4,7 @@ Unit tests start from an empty database, except the one that sets the seed env a
 
 ## Unit (vitest)
 
-71 tests across gateway, sandbox, orchestrator, Calendly, database, and API.
+75 tests across gateway, sandbox, orchestrator, Calendly, database, simulation, and API.
 
 - Gateway allowlist, canary, budget, docs URL rejection, redirect following, markdown and OpenAPI condensation, AES-GCM token round trip, missing encryption key
 - Pagination, 401/403, 429, GET-only proxy, unknown field dropped, concurrency cap
@@ -16,12 +16,13 @@ Unit tests start from an empty database, except the one that sets the seed env a
 
 ## Playwright
 
-4 tests against `next start` with `NEST_DB=pglite` and `NEST_WORKFLOW=inline`.
+5 tests against `next start` with `NEST_DB=pglite` and `NEST_WORKFLOW=inline`.
 
 - Seeded admin, no sign-up link, `/sign-up` is 404, sign-up API is 400, empty integrations, first-time admin steps, live fetch of `https://developer.calendly.com/api-docs`, automatic checks stop for a token, token save (hint only), continue, sandbox reports missing credentials, no invented rows
 - Sign-in, kill switch, simulated cost against the $5 cap, 375 / 1440 / 3840
 - The sign-in form has email and password only. There is no SSO button
 - Profile menu on the desktop sidebar and the mobile bar shows the name and email, posts to `/api/auth/sign-out`, and returns to login. `/integrations`, `/settings`, and `/runs/missing` redirect to login afterward
+- Product tour on first sign-in, Next, Back, Skip, and Take the tour from the profile menu. A simulated gate failure shows the spend gate, then approval promotes the run
 
 ## Real on the preview
 

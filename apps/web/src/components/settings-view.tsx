@@ -16,15 +16,17 @@ export function SettingsView() {
   const [secrets, setSecrets] = useState<Secret[]>([]);
   const [halt, setHalt] = useState(false);
   const [review, setReview] = useState<"auto" | "always">("auto");
+  const [simulation, setSimulation] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([api<Secret[]>("/api/secrets"), api<{ halt: boolean; review: "auto" | "always" }>("/api/system/halt")])
+    Promise.all([api<Secret[]>("/api/secrets"), api<{ halt: boolean; review: "auto" | "always"; simulation: boolean }>("/api/system/halt")])
       .then(([rows, flags]) => {
         setSecrets(rows);
         setHalt(flags.halt);
         setReview(flags.review);
+        setSimulation(flags.simulation);
       })
       .catch((reason: Error) => setError(reason.message));
   }, []);
@@ -63,7 +65,7 @@ export function SettingsView() {
 
   return (
     <div className="flex w-full max-w-[720px] flex-col gap-6">
-      <Card className="gap-4 rounded-[12px] border border-border px-4 py-4 ring-0">
+      <Card className="gap-4 rounded-[12px] border border-border px-4 py-4 ring-0" data-tour="token">
         <h2 className="text-base font-semibold">Customer API tokens</h2>
         <p className="text-sm text-muted-foreground">
           Paste the token for the API you are connecting. It is encrypted at rest. Models never see it.
@@ -101,6 +103,26 @@ export function SettingsView() {
         </ul>
       )}
       <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
+        <h2 className="text-base font-semibold">Simulation mode</h2>
+        <p className="text-sm text-muted-foreground">
+          On, or whenever no model key is set, Nest can run a full simulated pipeline. Every simulated output is marked simulated. The screens match a real run.
+        </p>
+        <Button
+          type="button"
+          variant={simulation ? "default" : "outline"}
+          data-testid="simulation-toggle"
+          onClick={() => {
+            const next = !simulation;
+            void api<{ enabled: boolean }>("/api/account/simulation", {
+              method: "POST",
+              body: JSON.stringify({ enabled: next }),
+            }).then((body) => setSimulation(body.enabled));
+          }}
+        >
+          {simulation ? "Simulation on" : "Simulation off"}
+        </Button>
+      </Card>
+      <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0" data-tour="review">
         <h2 className="text-base font-semibold">Review policy</h2>
         <p className="text-sm text-muted-foreground">
           Automatic checks decide the next run. A person is pulled in when a gate fails, the spec is not read-only, spend crosses $1, or you require review.

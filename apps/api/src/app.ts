@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { ROSTER, advanceUntilGate, decide, rollback, startRun } from "@nest/agents";
+import { ROSTER, advanceUntilGate, decide, rollback, settleSimulation, startRun, startSimulation } from "@nest/agents";
 import type { Store } from "@nest/db";
 import {
   DOCS_MAX_CHARS,
@@ -91,13 +91,30 @@ export function createApp(hooks?: AppHooks) {
 
   app.get("/session", async (c) => {
     const membership = await c.get("store").membership(c.get("userId"));
+    const store = c.get("store");
     return c.json({
       email: c.get("email"),
       name: c.get("name"),
       organization: membership?.organization ?? null,
       role: membership?.role ?? null,
       llm: usingOpenRouter() ? "openrouter" : "mock",
+      tourCompleted: await store.tourCompleted(c.get("userId")),
+      simulation: await store.simulationEnabled(c.get("userId")),
     });
+  });
+
+  app.post("/account/tour", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const completed = body.completed !== false;
+    await c.get("store").setTourCompleted(c.get("userId"), completed);
+    return c.json({ completed });
+  });
+
+  app.post("/account/simulation", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const enabled = Boolean(body.enabled);
+    await c.get("store").setSimulation(c.get("userId"), enabled);
+    return c.json({ enabled });
   });
 
   app.get("/integrations", async (c) => {
@@ -112,6 +129,18 @@ export function createApp(hooks?: AppHooks) {
       throw new GatewayError(`Docs are over ${DOCS_MAX_CHARS} chars.`, "docs-size");
     }
     const store = c.get("store");
+    const scenario = body.scenario === "demo-happy" || body.scenario === "demo-gate" ? body.scenario : null;
+    if (scenario) {
+      if (!(await store.simulationEnabled(c.get("userId")))) {
+        return c.json({ error: "Simulation mode is off." }, 400);
+      }
+      const demo = await startSimulation(store, {
+        userId: c.get("userId"),
+        owner: c.get("name"),
+        scenario,
+      });
+      return c.json(demo);
+    }
     const review = await store.reviewPolicy(c.get("userId"));
     const run = await startRun(store, {
       userId: c.get("userId"),
@@ -186,6 +215,9 @@ export function createApp(hooks?: AppHooks) {
     const store = c.get("store");
     const existing = await store.getRun(c.get("userId"), c.req.param("id"));
     if (!existing) return c.json({ error: "Run not found." }, 404);
+    if (existing.scenario === "demo-happy" || existing.scenario === "demo-gate") {
+      return c.json(await settleSimulation(store, existing, decision, c.get("name")));
+    }
     if (durable(hooks) && hooks?.resumeGate) {
       await hooks.resumeGate(`${existing.id}:${gate}`, { decision, actor: c.get("email") });
       return c.json(await store.getRun(c.get("userId"), existing.id));
@@ -256,7 +288,11 @@ export function createApp(hooks?: AppHooks) {
 
   app.get("/system/halt", async (c) => {
     const store = c.get("store");
-    return c.json({ halt: await store.halt(c.get("userId")), review: await store.reviewPolicy(c.get("userId")) });
+    return c.json({
+      halt: await store.halt(c.get("userId")),
+      review: await store.reviewPolicy(c.get("userId")),
+      simulation: await store.simulationEnabled(c.get("userId")),
+    });
   });
 
   app.post("/system/review", async (c) => {
