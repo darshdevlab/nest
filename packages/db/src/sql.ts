@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS ctl.memberships (
 CREATE TABLE IF NOT EXISTS ctl.system_flags (
   id text PRIMARY KEY,
   halt boolean NOT NULL DEFAULT false,
-  review text NOT NULL DEFAULT 'auto'
+  review text NOT NULL DEFAULT 'always'
 );
 CREATE TABLE IF NOT EXISTS ctl.integrations (
   id text PRIMARY KEY,
@@ -178,7 +178,57 @@ $$ LANGUAGE plpgsql`,
     `CREATE TRIGGER audit_no_update
   BEFORE UPDATE OR DELETE ON ctl.audit_events
   FOR EACH ROW EXECUTE FUNCTION ctl.audit_no_mutate()`,
-    `ALTER TABLE ctl.system_flags ADD COLUMN IF NOT EXISTS review text NOT NULL DEFAULT 'auto'`,
+    `ALTER TABLE ctl.system_flags ADD COLUMN IF NOT EXISTS review text NOT NULL DEFAULT 'always'`,
+    `ALTER TABLE ctl.system_flags ADD COLUMN IF NOT EXISTS review_chosen boolean NOT NULL DEFAULT false`,
+    `UPDATE ctl.system_flags SET review = 'always', review_chosen = true WHERE review_chosen = false`,
+    `CREATE TABLE IF NOT EXISTS ctl.provider_keys (
+  user_id text PRIMARY KEY,
+  ciphertext text NOT NULL,
+  hint text NOT NULL
+)`,
+    `CREATE TABLE IF NOT EXISTS ctl.spend_lines (
+  id text PRIMARY KEY,
+  user_id text NOT NULL,
+  integration_id text NOT NULL,
+  run_id text NOT NULL,
+  agent text NOT NULL,
+  duration_ms integer NOT NULL,
+  tokens_in integer NOT NULL,
+  tokens_out integer NOT NULL,
+  cost_micro integer NOT NULL,
+  simulated boolean NOT NULL DEFAULT false,
+  created_at text NOT NULL
+)`,
+    `CREATE TABLE IF NOT EXISTS ctl.agent_memories (
+  id text PRIMARY KEY,
+  user_id text NOT NULL,
+  agent text NOT NULL,
+  integration_id text,
+  run_id text,
+  body text NOT NULL,
+  created_at text NOT NULL
+)`,
+    `CREATE TABLE IF NOT EXISTS ctl.agent_lessons (
+  id text PRIMARY KEY,
+  user_id text NOT NULL,
+  agent text NOT NULL,
+  integration_id text,
+  run_id text,
+  problem text NOT NULL,
+  fix text NOT NULL,
+  rule text NOT NULL,
+  created_at text NOT NULL
+)`,
+    `CREATE TABLE IF NOT EXISTS ctl.agent_decisions (
+  id text PRIMARY KEY,
+  user_id text NOT NULL,
+  agent text NOT NULL,
+  integration_id text,
+  run_id text,
+  decision text NOT NULL,
+  reason text NOT NULL,
+  created_at text NOT NULL
+)`,
     `ALTER TABLE ctl.system_flags ADD COLUMN IF NOT EXISTS tour_completed boolean NOT NULL DEFAULT false`,
     `ALTER TABLE ctl.system_flags ADD COLUMN IF NOT EXISTS simulation boolean NOT NULL DEFAULT true`,
     `ALTER TABLE ctl.alerts ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'info'`,
@@ -191,8 +241,10 @@ $$ LANGUAGE plpgsql`,
   role text NOT NULL,
   agent text,
   body text NOT NULL,
+  kind text NOT NULL DEFAULT 'text',
   simulated boolean NOT NULL DEFAULT false,
   created_at text NOT NULL
 )`,
+    `ALTER TABLE ctl.run_messages ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'text'`,
   ];
 }

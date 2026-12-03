@@ -3,21 +3,23 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Bell, Bot, CirclePlus, ClipboardList, KeyRound, Plug, Server } from "lucide-react";
+import { Activity, Bell, Bot, ClipboardList, Database, FlaskConical, KeyRound, Plug, Server } from "lucide-react";
 import { motion } from "motion/react";
 import { cn } from "cn";
 import { NestMark } from "@/components/nest-mark";
 import { ProductTour } from "@/components/product-tour";
 import { ProfileMenu } from "@/components/profile-menu";
 import { SimulationProvider } from "@/components/simulation-context";
+import { ToastProvider } from "@/components/toast";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CloudEagleWordmark } from "@/components/wordmark";
 import { ApiError, api } from "@/lib/api";
 
 const nav = [
   { href: "/integrations", label: "Integrations", icon: Plug, tour: "integrations" },
-  { href: "/new", label: "New integration", icon: CirclePlus, tour: "new-nav" },
-  { href: "/infra", label: "Existing infra", icon: Server, tour: "" },
+  { href: "/data", label: "Data", icon: Database, tour: "" },
+  { href: "/monitoring", label: "Monitoring", icon: Activity, tour: "" },
+  { href: "/infra", label: "Infra", icon: Server, tour: "" },
   { href: "/alerts", label: "Alerts", icon: Bell, tour: "" },
   { href: "/army", label: "Agent Army", icon: Bot, tour: "army-nav" },
   { href: "/audit", label: "Audit & spend", icon: ClipboardList, tour: "audit-nav" },
@@ -29,10 +31,12 @@ export type NavHref = (typeof nav)[number]["href"];
 export function AppShell({
   title,
   active,
+  bleed = false,
   children,
 }: {
   title: string;
   active: NavHref;
+  bleed?: boolean;
   children: ReactNode;
 }) {
   const [name, setName] = useState("");
@@ -46,6 +50,12 @@ export function AppShell({
   const [unread, setUnread] = useState(0);
 
   useEffect(() => {
+    let timer = 0;
+    const refreshAlerts = () => {
+      api<Array<{ read?: boolean }>>("/api/alerts")
+        .then((rows) => setUnread(rows.filter((row) => row.read === false).length))
+        .catch(() => setUnread(0));
+    };
     api<{
       name: string;
       email: string;
@@ -64,13 +74,13 @@ export function AppShell({
         setTourCompleted(session.tourCompleted);
         setSimulation(session.simulation);
         setReady(true);
-        api<Array<{ read?: boolean }>>("/api/alerts")
-          .then((rows) => setUnread(rows.filter((row) => row.read === false).length))
-          .catch(() => setUnread(0));
+        refreshAlerts();
+        timer = window.setInterval(refreshAlerts, 2000);
       })
       .catch((reason: Error) => {
         if (reason instanceof ApiError && reason.status === 401) window.location.replace("/");
       });
+    return () => window.clearInterval(timer);
   }, []);
 
   async function updateSimulation(enabled: boolean) {
@@ -96,6 +106,7 @@ export function AppShell({
 
   return (
     <SimulationProvider value={{ ready, simulation, llm, setSimulation: updateSimulation }}>
+    <ToastProvider>
     <div className="flex min-h-screen">
       <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar pb-52 text-sidebar-foreground md:flex">
         <div className="flex h-20 items-center gap-2 border-b border-border px-6">
@@ -144,8 +155,9 @@ export function AppShell({
               {email}
             </span>
             {simulation ? (
-              <span className="rounded-full bg-tint px-2.5 py-1 text-xs leading-4 font-semibold text-primary" data-testid="simulation-badge">
-                Simulation
+              <span className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-xs leading-4 font-semibold text-foreground" data-testid="test-mode-pill">
+                <FlaskConical className="size-3.5 text-primary" aria-hidden="true" />
+                Test mode
               </span>
             ) : null}
             <Link
@@ -167,18 +179,6 @@ export function AppShell({
             </span>
           </div>
         </header>
-        {llm === "mock" ? (
-          <p
-            className="border-b border-border bg-tint px-4 py-2 text-sm text-foreground md:px-8"
-            data-testid="ai-mode"
-          >
-            AI: simulated until key added
-          </p>
-        ) : llm === "openrouter" ? (
-          <p className="border-b border-border bg-tint px-4 py-2 text-sm text-foreground md:px-8" data-testid="ai-mode">
-            AI: OpenRouter
-          </p>
-        ) : null}
         <nav className="flex gap-2 overflow-x-auto border-b border-border bg-card px-4 py-2 md:hidden" aria-label="Primary mobile">
           {nav.map((item) => {
             const isActive = item.href === active;
@@ -199,7 +199,7 @@ export function AppShell({
           })}
         </nav>
         <motion.div
-          className="w-full min-w-0 overflow-x-hidden px-4 pt-6 pb-52 md:px-8 md:pt-8 md:pb-16"
+          className={bleed ? "flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden" : "w-full min-w-0 overflow-x-hidden px-4 pt-6 pb-52 md:px-8 md:pt-8 md:pb-16"}
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.28 }}
@@ -217,6 +217,7 @@ export function AppShell({
       </div>
       <ProductTour ready={ready} completed={tourCompleted} />
     </div>
+    </ToastProvider>
     </SimulationProvider>
   );
 }

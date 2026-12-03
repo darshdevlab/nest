@@ -26,38 +26,34 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   await expect(page.getByText("Darsh Dave")).toBeVisible();
   await expect(page.getByTestId("workspace")).toHaveText("CloudEagle · admin");
   await page.screenshot({ path: "/opt/cursor/artifacts/dashboard-1440.png" });
-  await expect(page.getByTestId("ai-mode")).toHaveText("AI: simulated until key added");
+  await expect(page.getByTestId("ai-mode")).toHaveCount(0);
   await expect(page.getByText("No integrations yet")).toBeVisible();
   await page.screenshot({ path: "/opt/cursor/artifacts/integrations-1440.png" });
 
   await page.getByRole("link", { name: "Settings" }).first().click();
-  await expect(page.getByText("No tokens saved")).toBeVisible();
+  await expect(page.getByText("No key saved")).toBeVisible();
 
-  await page.locator("a:visible", { hasText: "New integration" }).first().click();
+  await page.goto("/new");
   const create = page.locator("form").filter({ has: page.getByTestId("start-run") });
-  await expect(create.getByTestId("approval-auto")).toBeChecked();
+  await expect(create.getByTestId("approval-ask")).toBeChecked();
   await create.getByLabel("API docs URL").fill("https://developer.calendly.com/api-docs");
+  await create.getByTestId("approval-auto").check();
   await create.getByTestId("start-run").click();
+  await page.waitForURL("**/integrations/**");
+  await expect(page.getByTestId("run-chat")).toContainText("Ready to build", { timeout: 20_000 });
+  await page.getByTestId("ready-to-build").click();
   await expect(page.getByTestId("run-state")).toHaveText("Watching production", { timeout: 20_000 });
-  await expect(page.getByTestId("plan-review")).toBeVisible();
   await expect(page.getByTestId("trd")).toContainText("Safeguards");
-  await expect(page.getByTestId("code-viewer")).toContainText("usage.ts");
-  await expect(page.getByTestId("sandbox-logs")).toContainText("page 2");
-  await expect(page.getByTestId("pull-request")).toContainText("Merged");
-  await expect(page.getByTestId("data-table")).toContainText("ava.patel@calendly.example");
-  await expect(page.getByTestId("monitoring")).toContainText("Latency p95");
-  await expect(page.getByText("Docs URL redirected")).toHaveCount(0);
-  await expect(page.getByText("AI: simulated until key added").first()).toBeVisible();
+  await expect(page.getByTestId("uat-proof")).toContainText("ava.patel@calendly.example");
+  await expect(page.getByTestId("pr-card").last()).toContainText("Merged");
   await expect(page.getByText("ada@acme.com")).toHaveCount(0);
-  await expect(page.getByText("First-time admin")).toHaveCount(0);
   await expect(page.locator("header:visible").getByTestId("notification-count")).toBeVisible();
   await page.screenshot({ path: "/opt/cursor/artifacts/run-g1.png" });
 
   await page.getByRole("link", { name: "Settings" }).first().click();
-  await page.getByLabel("API host").fill("api.calendly.com");
-  await page.getByLabel("Personal access token").fill("pat-not-a-real-token");
-  await page.getByTestId("save-token").click();
-  await expect(page.getByText("••••oken")).toBeVisible();
+  await page.getByLabel("OpenRouter API key").fill("sk-or-test-key-1234");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("provider-key-hint")).toHaveText("••••1234");
   await page.locator("header:visible").getByTestId("theme-toggle").click();
   await page.screenshot({ path: "/opt/cursor/artifacts/settings-dark.png" });
 });
@@ -70,8 +66,8 @@ test("sign-in, kill switch, and layouts from 375 to 3840", async ({ page }) => {
   await signin.getByTestId("sign-in").click();
   await page.waitForURL("**/integrations");
   await page.getByRole("link", { name: "Audit & spend" }).first().click();
-  await page.getByTestId("kill-switch").click();
-  await expect(page.getByTestId("kill-switch")).toHaveText("Kill switch on");
+  await expect(page.getByTestId("kill-switch")).toHaveCount(0);
+  await expect(page.getByTestId("spend-total")).toBeVisible();
   await expect(page.getByTestId("cost-meter")).toContainText("of $5.00");
   await page.screenshot({ path: "/opt/cursor/artifacts/kill-switch.png" });
 
@@ -149,24 +145,24 @@ test("test mode toggles off, survives reload, and toggles on", async ({ page }) 
   await signin.getByLabel("Password").fill(password);
   await signin.getByTestId("sign-in").click();
   await page.waitForURL("**/integrations");
-  await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode on");
-  await expect(page.locator("header:visible").getByTestId("simulation-badge")).toBeVisible();
+  await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode");
+  await expect(page.locator("header:visible").getByTestId("test-mode-pill")).toBeVisible();
 
   await page.getByTestId("test-mode").click();
-  await expect(page.getByTestId("test-mode-state")).toHaveText("Live mode");
-  await expect(page.locator("header:visible").getByTestId("simulation-badge")).toHaveCount(0);
-  await expect(page.getByTestId("live-mode-hint")).toHaveText("Add an OpenRouter key to run in live mode.");
+  await expect(page.getByTestId("test-mode-state")).toHaveText("Live");
+  await expect(page.locator("header:visible").getByTestId("test-mode-pill")).toHaveCount(0);
+  await expect(page.getByTestId("live-mode-hint")).toHaveCount(0);
 
   await page.reload();
-  await expect(page.getByTestId("test-mode-state")).toHaveText("Live mode");
-  await expect(page.locator("header:visible").getByTestId("simulation-badge")).toHaveCount(0);
+  await expect(page.getByTestId("test-mode-state")).toHaveText("Live");
+  await expect(page.locator("header:visible").getByTestId("test-mode-pill")).toHaveCount(0);
 
   await page.goto("/settings");
-  await expect(page.getByTestId("simulation-toggle")).toHaveText("Simulation off");
+  await expect(page.getByTestId("simulation-toggle")).toHaveText("Live");
   await page.getByTestId("simulation-toggle").click();
-  await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode on");
-  await expect(page.locator("header:visible").getByTestId("simulation-badge")).toBeVisible();
-  await expect(page.getByTestId("simulation-toggle")).toHaveText("Simulation on");
+  await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode");
+  await expect(page.locator("header:visible").getByTestId("test-mode-pill")).toBeVisible();
+  await expect(page.getByTestId("simulation-toggle")).toHaveText("Test mode");
 });
 
 test("the tour and a simulated gate failure", async ({ page }) => {
@@ -229,10 +225,10 @@ test("the tour and a simulated gate failure", async ({ page }) => {
   await page.goto("/new");
   await page.getByTestId("demo-gate").click();
   await page.waitForURL("**/runs/**");
-  await expect(page.locator("header:visible").getByTestId("simulation-badge")).toBeVisible();
+  await expect(page.locator("header:visible").getByTestId("test-mode-pill")).toBeVisible();
   await expect(page.getByTestId("run-state")).toHaveText("Waiting to promote");
   await expect(page.getByTestId("guardrail-spend")).toContainText("Needs a person");
-  await expect(page.getByText("Simulated output")).toBeVisible();
+  await expect(page.getByText("Sample output")).toBeVisible();
   await expect(page.getByTestId("run-timeline")).toContainText("orchestrator");
   await expect(page.getByTestId("run-timeline").getByRole("img", { name: "Orchestrator agent" }).first()).toBeVisible();
   await page.getByTestId("approve-g2").click();
@@ -303,9 +299,14 @@ test("ask mode pauses for the plan, the merge, and promotion", async ({ page }) 
   await create.getByTestId("docs-text").fill("Calendly API documentation for GET /users/me and organization memberships.");
   await create.getByTestId("approval-ask").check();
   await create.getByTestId("start-run").click();
-  await page.waitForURL("**/runs/**");
+  await page.waitForURL("**/integrations/**");
+  await expect(page.getByTestId("run-chat")).toContainText("four questions");
+  await page.getByTestId("ready-to-build").click();
   await expect(page.getByTestId("run-state")).toHaveText("Waiting for spec review");
-  await expect(page.getByTestId("code-viewer")).toHaveCount(0);
+  await page.getByTestId("credential-input").fill("calendly-pat-secret-value");
+  await page.getByTestId("credential-save").click();
+  await expect(page.getByTestId("run-chat")).toContainText("Token saved");
+  await expect(page.getByText("calendly-pat-secret-value")).toHaveCount(0);
   await page.getByTestId("change-note").fill("Also pull last active date");
   await page.getByTestId("request-changes").click();
   await expect(page.getByTestId("trd")).toContainText("Also pull last active date");
@@ -317,6 +318,7 @@ test("ask mode pauses for the plan, the merge, and promotion", async ({ page }) 
   await expect(page.getByTestId("run-state")).toHaveText("Waiting to promote");
   await page.getByTestId("promote-run").click();
   await expect(page.getByTestId("run-state")).toHaveText("Watching production");
+  await page.getByRole("link", { name: "Data" }).first().click();
   await expect(page.getByTestId("data-table")).toContainText("leo.nguyen@calendly.example");
 });
 
@@ -349,42 +351,37 @@ test("a file upload and the error states stay on the form", async ({ page }) => 
   await expect(create.getByText("calendly.md")).toBeVisible();
   await create.getByTestId("approval-auto").check();
   await create.getByTestId("start-run").click();
-  await page.waitForURL("**/runs/**");
-  await expect(page.getByTestId("run-state")).toHaveText("Watching production");
-  await expect(page.getByTestId("docs-tab")).toHaveCount(0);
-  await page.getByRole("link", { name: "Open the integration" }).click();
-  await expect(page.getByTestId("integration-detail")).toBeVisible();
-  await page.getByTestId("tab-docs").click();
-  await expect(page.getByTestId("docs-tab")).toContainText("calendly.md");
-  await page.getByTestId("tab-monitoring").click();
-  await expect(page.getByTestId("integration-detail").getByTestId("monitoring")).toBeVisible();
-  await page.getByTestId("tab-chat-history").click();
-  await expect(page.getByTestId("chat-history")).toBeVisible();
+  await page.waitForURL("**/integrations/**");
+  await page.getByTestId("ready-to-build").click();
+  await expect(page.getByTestId("run-state")).toHaveText("Watching production", { timeout: 20_000 });
+  await expect(page.getByTestId("docs-panel")).toContainText("calendly.md");
+  await page.getByRole("link", { name: "Monitoring" }).first().click();
+  await expect(page.getByTestId("monitoring-page")).toBeVisible();
 });
 
 test("live mode without a key stops and asks for one", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signInAdmin(page);
+  await page.request.delete("/api/provider-key");
   await page.request.post("/api/account/simulation", { data: { enabled: false } });
   await page.goto("/new");
   const create = page.locator("form").filter({ has: page.getByTestId("start-run") });
   await create.getByLabel("API docs URL").fill("https://developer.calendly.com/api-docs");
   await create.getByTestId("start-run").click();
-  await expect(page.getByTestId("run-state")).toHaveText("Add a key", { timeout: 20_000 });
-  await expect(page.getByRole("alert").filter({ hasText: "Add an OpenRouter key to run in live mode." })).toBeVisible();
+  await page.waitForURL("**/integrations/**");
+  await page.getByTestId("ready-to-build").click();
+  await expect(page.getByTestId("run-chat")).toContainText("Add an OpenRouter key in Settings", { timeout: 20_000 });
+  await expect(page.getByTestId("ai-mode")).toHaveCount(0);
   await page.request.post("/api/account/simulation", { data: { enabled: true } });
 });
 
-test("the integrations list and existing infra share one count", async ({ page }) => {
+test("infra shows the platform instead of a second integration list", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signInAdmin(page);
-  await page.goto("/integrations");
-  await expect(page.getByTestId("integration-count")).toHaveText(/\d+ apps?/);
-  const listed = (await page.getByTestId("integration-count").innerText()).trim().split(" ")[0];
-  await page.getByRole("link", { name: "Existing infra" }).first().click();
-  await expect(page.getByTestId("infra-count")).toContainText(listed ?? "");
-  const cards = await page.getByTestId("infra-card").count();
-  expect(String(cards)).toBe(listed);
+  await page.goto("/infra");
+  await expect(page.getByTestId("infra-page")).toContainText("Neon");
+  await expect(page.getByTestId("infra-page")).toContainText("Vercel");
+  await expect(page.getByTestId("infra-card")).toHaveCount(0);
 });
 
 test("mobile width does not overflow and sign-in shows a pending state", async ({ page }) => {

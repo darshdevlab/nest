@@ -38,19 +38,19 @@ const steps = [
     href: "/audit",
     target: "audit",
     title: "Audit and spend",
-    body: "Spend stays on this account. The kill switch stops new calls.",
+    body: "Total spend comes first, then each integration, then each agent on a run.",
   },
   {
     href: "/settings",
     target: "token",
-    title: "Token entry",
-    body: "Paste the customer token here. It is encrypted. The model never sees it.",
+    title: "OpenRouter key",
+    body: "The OpenRouter key is saved here, encrypted, and shown as the last 4 characters.",
   },
   {
     href: "/settings",
     target: "review",
     title: "Review mode",
-    body: "Automatic checks are the default. You can require a person on every run.",
+    body: "User review is the default. You can switch a run to automatic.",
   },
 ] as const;
 

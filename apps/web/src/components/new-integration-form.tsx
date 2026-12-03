@@ -15,7 +15,7 @@ export function NewIntegrationForm() {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [mode, setMode] = useState<SourceMode>("url");
-  const [approval, setApproval] = useState<"auto" | "ask">("auto");
+  const [approval, setApproval] = useState<"auto" | "ask">("ask");
   const [docsText, setDocsText] = useState("");
   const [filename, setFilename] = useState("");
   const { simulation } = useSimulation();
@@ -23,7 +23,7 @@ export function NewIntegrationForm() {
   useEffect(() => {
     api<{ review: string }>("/api/system/halt")
       .then((body) => setApproval(body.review === "always" ? "ask" : "auto"))
-      .catch(() => setApproval("auto"));
+      .catch(() => setApproval("ask"));
   }, []);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -37,23 +37,17 @@ export function NewIntegrationForm() {
     setPending(true);
     setError(null);
     try {
-      const payload: Record<string, string> = { approval };
-      if (simulation) payload.flow = "product";
+      const payload: Record<string, string> = { approval, flow: "product" };
       if (mode === "url") payload.docsUrl = docsUrl;
       if (mode === "text" || mode === "file") {
-        if (simulation) {
-          payload.docsText = docsText;
-          if (mode === "file") payload.filename = filename;
-        } else {
-          payload.docsUrl = docsUrl || "https://developer.calendly.com/api-docs";
-          payload.docsBody = docsText;
-        }
+        payload.docsText = docsText;
+        if (mode === "file") payload.filename = filename;
       }
-      const run = await api<{ id: string }>("/api/integrations", {
+      const run = await api<{ id: string; integrationId: string }>("/api/integrations", {
         method: "POST",
         body: JSON.stringify(payload),
       });
-      router.push(`/runs/${run.id}`);
+      router.push(`/integrations/${run.integrationId}`);
     } catch (reason) {
       setPending(false);
       setError(reason instanceof Error ? reason.message : "Could not start the run.");
@@ -82,7 +76,7 @@ export function NewIntegrationForm() {
   }
 
   return (
-    <Card className="w-full max-w-[640px] gap-6 rounded-[12px] border border-border px-4 py-8 shadow-[0_1px_2px_#14142B14] ring-0 sm:px-6">
+    <Card className="w-full gap-6 rounded-[12px] border border-border px-4 py-8 shadow-[0_1px_2px_#14142B14] ring-0 sm:px-6">
       <div className="flex flex-col gap-2">
         <h2 className="text-xl leading-7 font-semibold text-foreground">New integration</h2>
         <p className="text-sm leading-5 text-muted-foreground">

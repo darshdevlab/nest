@@ -1,87 +1,154 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { EmptyState } from "@/components/empty-state";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api";
 import { CALENDLY_RUN_ESTIMATE } from "@nest/agents/roster";
+
+interface SpendLine {
+  id: string;
+  integrationId: string;
+  runId: string;
+  agent: string;
+  durationMs: number;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+  createdAt: string;
+}
+
+interface Integration {
+  id: string;
+  app: string;
+}
 
 interface EventRow {
   id: string;
   agent: string;
   decision: string;
   hash: string;
-  costUsd: number;
 }
 
 export function AuditView() {
+  const [lines, setLines] = useState<SpendLine[]>([]);
+  const [integrations, setIntegrations] = useState<Integration[]>([]);
   const [events, setEvents] = useState<EventRow[]>([]);
-  const [halt, setHalt] = useState(false);
-  const [spent, setSpent] = useState(0);
-  const [simulated, setSimulated] = useState(true);
+  const [period, setPeriod] = useState<"7" | "30" | "all">("30");
+  const [open, setOpen] = useState<string | null>(null);
+  const [now, setNow] = useState<number | null>(null);
+  const [spentCap, setSpentCap] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
     Promise.all([
+      api<SpendLine[]>("/api/spend"),
+      api<Integration[]>("/api/integrations"),
       api<EventRow[]>("/api/audit"),
-      api<{ halt: boolean }>("/api/system/halt"),
-      api<{ spentUsd: number; simulated: boolean }>("/api/cost"),
+      api<{ spentUsd: number }>("/api/cost"),
     ])
-      .then(([audit, flags, cost]) => {
-        if (cancelled) return;
+      .then(([spend, apps, audit, cost]) => {
+        setLines(spend);
+        setIntegrations(apps);
         setEvents(audit);
-        setHalt(flags.halt);
-        setSpent(cost.spentUsd);
-        setSimulated(cost.simulated);
+        setSpentCap(cost.spentUsd);
       })
-      .catch((reason: Error) => {
-        if (!cancelled) setError(reason.message);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch((reason: Error) => setError(reason.message));
   }, []);
 
-  async function toggle() {
-    const next = await api<{ halt: boolean }>("/api/system/halt", {
-      method: "POST",
-      body: JSON.stringify({ halt: !halt }),
-    });
-    setHalt(next.halt);
-  }
+  useEffect(() => {
+    setNow(Date.now());
+  }, [period]);
+
+  const filtered = useMemo(() => {
+    if (period === "all" || now === null) return lines;
+    const cutoff = now - Number(period) * 24 * 60 * 60 * 1000;
+    return lines.filter((line) => new Date(line.createdAt).getTime() >= cutoff);
+  }, [lines, period, now]);
+  const total = filtered.reduce((sum, line) => sum + line.costUsd, 0);
+  const byIntegration = integrations
+    .map((integration) => ({
+      integration,
+      cost: filtered.filter((line) => line.integrationId === integration.id).reduce((sum, line) => sum + line.costUsd, 0),
+      lines: filtered.filter((line) => line.integrationId === integration.id),
+    }))
+    .filter((row) => row.lines.length > 0);
 
   return (
-    <div className="flex w-full max-w-[1040px] flex-col gap-6" data-tour="audit">
-      <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
+    <div className="flex w-full flex-col gap-4" data-tour="audit">
+      <Card className="gap-3 rounded-2xl border border-border p-5 ring-0">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-sm text-muted-foreground">Total spend</p>
+            <p className="text-3xl font-semibold" data-testid="spend-total">
+              ${total.toFixed(2)}
+            </p>
+          </div>
+          <label className="text-sm">
+            Period
+            <select className="ml-2 h-10 rounded-lg border border-border bg-card px-3" value={period} onChange={(event) => setPeriod(event.target.value as "7" | "30" | "all")}>
+              <option value="7">7 days</option>
+              <option value="30">30 days</option>
+              <option value="all">All</option>
+            </select>
+          </label>
+        </div>
         <p className="text-sm text-muted-foreground" data-testid="cost-meter">
-          {simulated ? "Simulated model cost " : "Model cost "}
-          ${spent.toFixed(4)} of $5.00
+          Gateway cap ${spentCap.toFixed(2)} of $5.00
         </p>
         <p className="text-sm text-muted-foreground" data-testid="run-cost-estimate">
           {CALENDLY_RUN_ESTIMATE}
         </p>
-        <div className="h-2 overflow-hidden rounded-full bg-tint">
-          <div className="h-full bg-primary" style={{ width: `${Math.min(100, (spent / 5) * 100)}%` }} />
-        </div>
-        <Button type="button" variant={halt ? "destructive" : "outline"} data-testid="kill-switch" onClick={() => void toggle()}>
-          {halt ? "Kill switch on" : "Kill switch off"}
-        </Button>
       </Card>
       {error ? <p className="text-sm text-error-text">{error}</p> : null}
-      {events.length === 0 ? (
-        <EmptyState title="No audit events" body="Events appear as agents run. The chain is append-only." />
-      ) : (
-        <ul className="flex flex-col gap-2">
-          {events.map((event) => (
-            <li key={event.id} className="rounded-[12px] border border-border bg-card px-4 py-3 text-sm">
-              <span className="font-medium">{event.agent}</span> · {event.decision}
-              <span className="mt-1 block text-xs text-muted-foreground">{event.hash}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {byIntegration.length === 0 ? <EmptyState title="No spend yet" body="Runs write a line per agent, including test mode." /> : null}
+      {byIntegration.map((row) => (
+        <article key={row.integration.id} className="rounded-2xl border border-border bg-card p-4">
+          <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setOpen(open === row.integration.id ? null : row.integration.id)}>
+            <span className="font-semibold">{row.integration.app}</span>
+            <span>${row.cost.toFixed(2)}</span>
+          </button>
+          {open === row.integration.id ? (
+            <table className="mt-3 w-full text-left text-sm" data-testid="spend-drill">
+              <thead className="text-muted-foreground">
+                <tr>
+                  <th className="py-1 font-medium">Agent</th>
+                  <th className="font-medium">Duration</th>
+                  <th className="font-medium">Tokens</th>
+                  <th className="font-medium">Cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {row.lines.map((line) => (
+                  <tr key={line.id} className="border-t border-border">
+                    <td className="py-2">{line.agent}</td>
+                    <td>{Math.round(line.durationMs / 100) / 10}s</td>
+                    <td>
+                      {line.tokensIn + line.tokensOut}
+                    </td>
+                    <td>${line.costUsd.toFixed(2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+        </article>
+      ))}
+      <section>
+        <h2 className="mb-2 text-sm font-semibold">Hashed audit log</h2>
+        {events.length === 0 ? (
+          <EmptyState title="No audit events" body="Events appear as agents run. The chain is append-only." />
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {events.map((event) => (
+              <li key={event.id} className="rounded-xl border border-border bg-card px-4 py-3 text-sm">
+                <span className="font-medium">{event.agent}</span> · {event.decision}
+                <span className="mt-1 block text-xs text-muted-foreground">{event.hash}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

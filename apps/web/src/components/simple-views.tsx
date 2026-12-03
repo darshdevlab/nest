@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AgentPortrait } from "@/components/agent-portrait";
 import { Card } from "@/components/ui/card";
@@ -36,7 +37,7 @@ export function AlertsView() {
   }
 
   return (
-    <div className="flex w-full max-w-[1040px] flex-col gap-3">
+    <div className="flex w-full flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">Runs write alerts for approvals, plans, pull requests, syncs, tokens, and the spend cap.</p>
         {alerts && alerts.some((alert) => alert.read === false) ? (
@@ -76,9 +77,9 @@ export function ArmyView() {
   }, []);
   const roster = [...agents].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
   return (
-    <div className="flex w-full max-w-[1040px] flex-col gap-4">
+    <div className="flex w-full flex-col gap-4">
       <p className="text-sm text-muted-foreground">
-        Eight roles, one run. With no model key, or with simulation on, they still walk the same path and mark every line simulated.
+        Eight roles, one run. Open a card to see the model, why it was chosen, memory, and lessons.
       </p>
       <p className="text-sm font-medium text-foreground" data-testid="run-cost-estimate">
         {CALENDLY_RUN_ESTIMATE}
@@ -108,6 +109,7 @@ export function ArmyView() {
       <div className="grid gap-3 md:grid-cols-2" data-tour="army">
         {roster.map((agent) => (
           <Card key={agent.id} className="rounded-2xl border border-border bg-card px-4 py-4 ring-0">
+            <Link href={`/army/${agent.id}`} className="block">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-3">
                 <AgentPortrait agentId={agent.id} size="card" />
@@ -120,6 +122,7 @@ export function ArmyView() {
             <p className="mt-2 text-xs text-muted-foreground">
               Tools: {agent.tools === "none" ? "none" : "Tool Gateway"}. Fallback: {agent.fallbacks[0]}
             </p>
+            </Link>
           </Card>
         ))}
       </div>
@@ -130,26 +133,37 @@ export function ArmyView() {
 export function InfraView() {
   const { rows, error } = useIntegrationList();
   return (
-    <div className="flex w-full max-w-[1040px] flex-col gap-3">
-      <p className="text-sm text-muted-foreground">
-        Sandbox limits are 1 vCPU, 2048 MB, 10 minutes, 2 concurrent, and 5 creations per run. Egress is deny-all except the spec host. Calls are GET or HEAD.
-      </p>
-      {rows ? (
-        <p className="text-sm font-semibold text-foreground" data-testid="infra-count">
-          {rows.length} connected {rows.length === 1 ? "host" : "hosts"}
-        </p>
-      ) : null}
-      {error ? <p className="text-sm text-error-text">{error}</p> : null}
-      {rows === null && !error ? <p className="text-sm text-muted-foreground">Loading hosts.</p> : null}
-      {rows && rows.length === 0 ? (
-        <EmptyState title="No connected hosts" body="A host is registered when you start an integration from its docs." />
-      ) : null}
-      {rows?.map((row) => (
-        <Card key={row.id} className="rounded-[12px] border border-border px-4 py-3 ring-0" data-testid="infra-card">
-          <p className="truncate text-sm font-semibold text-foreground">{row.app}</p>
-          <p className="truncate text-sm text-muted-foreground">{row.host}</p>
-        </Card>
-      ))}
+    <div className="grid w-full gap-4 xl:grid-cols-2" data-testid="infra-page">
+      <Card className="rounded-2xl border border-border p-4 ring-0">
+        <h2 className="font-semibold">Pipelines</h2>
+        <p className="mt-2 text-sm text-muted-foreground">Existing CloudEagle ETL and sync jobs stay in place. A new integration adds a read-only sync beside them.</p>
+      </Card>
+      <Card className="rounded-2xl border border-border p-4 ring-0">
+        <h2 className="font-semibold">Vercel</h2>
+        <p className="mt-2 text-sm text-muted-foreground">Functions on the Nest project. Sandbox limit is 1 vCPU, 2048 MB, 10 minutes. Egress allowlist is api.calendly.com. Calls are GET or HEAD.</p>
+      </Card>
+      <Card className="rounded-2xl border border-border p-4 ring-0" data-testid="infra-neon">
+        <h2 className="font-semibold">Neon</h2>
+        <p className="mt-2 text-sm text-muted-foreground">Project darsh-ops. Branches include production and the nest preview branch. The app database is nest.</p>
+      </Card>
+      <Card className="rounded-2xl border border-border p-4 ring-0">
+        <h2 className="font-semibold">Sandboxes</h2>
+        <p className="mt-2 text-sm text-muted-foreground">No sandbox is running right now. A build shows the id, integration, stage, start time, CPU, memory, and egress allowlist here.</p>
+      </Card>
+      <Card className="rounded-2xl border border-border p-4 ring-0 xl:col-span-2">
+        <h2 className="font-semibold">Integrations</h2>
+        {error ? <p className="mt-2 text-sm text-error-text">{error}</p> : null}
+        {rows === null && !error ? <div className="mt-3 h-16 animate-pulse rounded-xl bg-muted" /> : null}
+        {rows && rows.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">No integration is building yet.</p> : null}
+        <ul className="mt-3 grid gap-2 md:grid-cols-2">
+          {rows?.map((row) => (
+            <li key={row.id} className="rounded-xl border border-border px-3 py-3 text-sm" data-testid="infra-status">
+              <span className="font-semibold">{row.app}</span>
+              <span className="mt-1 block text-muted-foreground">{row.status}</span>
+            </li>
+          ))}
+        </ul>
+      </Card>
     </div>
   );
 }

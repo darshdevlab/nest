@@ -79,7 +79,6 @@ export function RunChat({
               {message.role === "agent" ? (
                 <p className="mb-1 text-xs font-semibold text-muted-foreground">
                   {names[message.agent ?? ""] ?? "Agent"}
-                  {message.simulated ? <span className="ml-2 font-medium text-amber-700 dark:text-amber-200">Simulated</span> : null}
                 </p>
               ) : null}
               <p>{message.body}</p>

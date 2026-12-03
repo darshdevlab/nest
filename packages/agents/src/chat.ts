@@ -35,6 +35,7 @@ export async function seedChat(store: Store, run: Run): Promise<void> {
 }
 
 export async function mirrorSteps(store: Store, run: Run): Promise<void> {
+  if (run.product) return;
   const existing = await store.listMessages(run.userId, run.id);
   const seen = new Set(existing.filter((message) => message.role === "agent").map((message) => `${message.agent ?? ""}\n${message.body}`));
   for (const step of run.steps) {
@@ -71,6 +72,12 @@ export async function respondToRun(
     body: trimmed.slice(0, 2000),
     simulated: false,
   });
+
+  if (run.product && /ready to build/i.test(trimmed)) {
+    const { decideProduct } = await import("./product");
+    const next = await decideProduct(store, run, "ready", actor);
+    return finish(store, next);
+  }
 
   if (isBypass(trimmed)) {
     await speak(store, run, simulating, "orchestrator", GUARDRAIL, "guardrail");
@@ -148,7 +155,7 @@ async function speak(
   if (!simulating) {
     simulated = false;
     if (kind === "guardrail") body = draft;
-    else if (!usingOpenRouter()) body = KEY_MESSAGE;
+    else if (!usingOpenRouter() && !run.product) body = KEY_MESSAGE;
     else body = await modelReply(run, draft);
   }
   await store.addMessage({

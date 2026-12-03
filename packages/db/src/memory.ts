@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { GENESIS_HASH, auditHash } from "@nest/gateway";
 import type {
+  AgentDecision,
+  AgentLesson,
+  AgentMemory,
   Alert,
   Approval,
   AuditEvent,
@@ -9,6 +12,7 @@ import type {
   Run,
   RunMessage,
   SecretHint,
+  SpendLine,
   Store,
   Version,
 } from "./types";
@@ -27,6 +31,11 @@ interface Memory {
   simulation: Map<string, boolean>;
   secrets: Map<string, { ciphertext: string; hint: string }>;
   messages: RunMessage[];
+  spend: SpendLine[];
+  memories: AgentMemory[];
+  lessons: AgentLesson[];
+  decisions: AgentDecision[];
+  providerKeys: Map<string, { ciphertext: string; hint: string }>;
 }
 
 function empty(): Memory {
@@ -44,6 +53,11 @@ function empty(): Memory {
     simulation: new Map(),
     secrets: new Map(),
     messages: [],
+    spend: [],
+    memories: [],
+    lessons: [],
+    decisions: [],
+    providerKeys: new Map(),
   };
 }
 
@@ -130,7 +144,7 @@ export function createMemoryStore(seed: Memory = empty()): Store {
       db.halt.set(userId, halt);
     },
     async reviewPolicy(userId) {
-      return db.review.get(userId) ?? "auto";
+      return db.review.get(userId) ?? "always";
     },
     async setReviewPolicy(userId, review) {
       db.review.set(userId, review);
@@ -206,11 +220,56 @@ export function createMemoryStore(seed: Memory = empty()): Store {
     async addMessage(message) {
       const row: RunMessage = {
         ...message,
+        kind: message.kind ?? "text",
         id: randomUUID(),
         createdAt: new Date().toISOString(),
       };
       db.messages.push(row);
       return row;
+    },
+    async listSpend(userId) {
+      return db.spend.filter((line) => line.userId === userId);
+    },
+    async addSpend(line) {
+      const row: SpendLine = { ...line, id: randomUUID(), createdAt: new Date().toISOString() };
+      db.spend.push(row);
+      return row;
+    },
+    async listMemories(userId, agent) {
+      return db.memories.filter((item) => item.userId === userId && (!agent || item.agent === agent));
+    },
+    async addMemory(memory) {
+      const row: AgentMemory = { ...memory, id: randomUUID(), createdAt: new Date().toISOString() };
+      db.memories.push(row);
+      return row;
+    },
+    async listLessons(userId, agent) {
+      return db.lessons.filter((item) => item.userId === userId && (!agent || item.agent === agent));
+    },
+    async addLesson(lesson) {
+      const row: AgentLesson = { ...lesson, id: randomUUID(), createdAt: new Date().toISOString() };
+      db.lessons.push(row);
+      return row;
+    },
+    async listDecisions(userId, agent) {
+      return db.decisions.filter((item) => item.userId === userId && (!agent || item.agent === agent));
+    },
+    async addDecision(decision) {
+      const row: AgentDecision = { ...decision, id: randomUUID(), createdAt: new Date().toISOString() };
+      db.decisions.push(row);
+      return row;
+    },
+    async providerKeyHint(userId) {
+      return db.providerKeys.get(userId)?.hint ?? null;
+    },
+    async saveProviderKey(userId, ciphertext, hint) {
+      db.providerKeys.set(userId, { ciphertext, hint });
+    },
+    async readProviderKey(userId) {
+      return db.providerKeys.get(userId)?.ciphertext ?? null;
+    },
+    async deleteProviderKey(userId) {
+      db.providerKeys.delete(userId);
     },
     async membership() {
       return null;

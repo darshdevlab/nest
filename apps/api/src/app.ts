@@ -145,9 +145,6 @@ export function createApp(hooks?: AppHooks) {
     }
     const store = c.get("store");
     if (body.flow === "product") {
-      if (!(await store.simulationEnabled(c.get("userId")))) {
-        return c.json({ error: "Simulation mode is off." }, 400);
-      }
       const docsText = String(body.docsText ?? "");
       const filename = String(body.filename ?? "").trim();
       if (!docsUrl && !docsText) return c.json({ error: "Add a docs URL, pasted text, or a file." }, 400);
@@ -155,7 +152,8 @@ export function createApp(hooks?: AppHooks) {
       if (docsUrl) validateDocsUrl(docsUrl);
       if (/unreachable\.example/i.test(docsUrl)) return c.json({ error: "The docs host could not be reached." }, 400);
       if (docsText && unparsable(docsText)) return c.json({ error: "The document could not be parsed." }, 400);
-      const approval = body.approval === "ask" ? "ask" : "auto";
+      const review = await store.reviewPolicy(c.get("userId"));
+      const approval = body.approval === "ask" || body.approval === "auto" ? body.approval : review === "always" ? "ask" : "auto";
       const source = filename
         ? { kind: "file" as const, label: filename, text: docsText }
         : docsText
@@ -167,6 +165,7 @@ export function createApp(hooks?: AppHooks) {
         approval,
         source,
         docsUrl: docsUrl || "https://developer.calendly.com/api-docs",
+        live: !(await store.simulationEnabled(c.get("userId"))),
       });
       await openChat(store, product);
       return c.json(product);
@@ -278,7 +277,7 @@ export function createApp(hooks?: AppHooks) {
   app.post("/runs/:id/product", async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const action = body.action as ProductAction;
-    const allowed: ProductAction[] = ["approve-plan", "request-changes", "approve-merge", "approve-promote", "reject"];
+    const allowed: ProductAction[] = ["ready", "approve-plan", "request-changes", "approve-merge", "approve-promote", "reject", "resume-budget", "reduce-budget"];
     if (!allowed.includes(action)) return c.json({ error: "Action is required." }, 400);
     const store = c.get("store");
     const existing = await store.getRun(c.get("userId"), c.req.param("id"));
@@ -299,8 +298,8 @@ export function createApp(hooks?: AppHooks) {
         runId: next.id,
         userId: next.userId,
         role: "agent",
-        agent: "architect",
-        body: "I will revise the plan and keep the same safeguards.",
+        agent: "orchestrator",
+        body: "I asked the architect to revise the plan and keep the same safeguards.",
         simulated: true,
       });
     }
@@ -362,6 +361,9 @@ export function createApp(hooks?: AppHooks) {
         model: agent.model,
         fallbacks: agent.fallbacks,
         responsibility: agent.responsibility,
+        why: agent.why,
+        fit: agent.fit,
+        budgetUsd: agent.budgetUsd,
         tools: agent.tools,
       })),
     ),
@@ -415,6 +417,88 @@ export function createApp(hooks?: AppHooks) {
     const review = body.review === "always" ? "always" : "auto";
     await c.get("store").setReviewPolicy(c.get("userId"), review);
     return c.json({ review });
+  });
+
+  app.post("/runs/:id/credential", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const token = String(body.token ?? "");
+    if (token.trim().length < 8) return c.json({ error: "Token is too short." }, 400);
+    const store = c.get("store");
+    const run = await store.getRun(c.get("userId"), c.req.param("id"));
+    if (!run) return c.json({ error: "Run not found." }, 404);
+    const host = "api.calendly.com";
+    await store.saveSecret(c.get("userId"), host, encryptToken(token, process.env.TOKEN_ENCRYPTION_KEY ?? ""), tokenHint(token));
+    await store.addMessage({
+      runId: run.id,
+      userId: run.userId,
+      role: "agent",
+      agent: "orchestrator",
+      body: "Token saved for api.calendly.com. I will not repeat it.",
+      kind: "text",
+      simulated: run.simulated,
+    });
+    const messages = await store.listMessages(c.get("userId"), run.id);
+    if (messages.some((message) => message.body.includes(token))) {
+      return c.json({ error: "Refusing to echo the token." }, 500);
+    }
+    return c.json({ run, messages });
+  });
+
+  app.get("/provider-key", async (c) => {
+    const hint = await c.get("store").providerKeyHint(c.get("userId"));
+    return c.json({ hint });
+  });
+
+  app.post("/provider-key", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const key = String(body.key ?? "").trim();
+    if (key.length < 8) return c.json({ error: "Key is too short." }, 400);
+    const hint = tokenHint(key);
+    await c.get("store").saveProviderKey(c.get("userId"), encryptToken(key, process.env.TOKEN_ENCRYPTION_KEY ?? ""), hint);
+    return c.json({ hint });
+  });
+
+  app.delete("/provider-key", async (c) => {
+    await c.get("store").deleteProviderKey(c.get("userId"));
+    return c.json({ hint: null });
+  });
+
+  app.get("/spend", async (c) => {
+    return c.json(await c.get("store").listSpend(c.get("userId")));
+  });
+
+  app.get("/agents/:id", async (c) => {
+    const store = c.get("store");
+    const userId = c.get("userId");
+    const agent = c.req.param("id");
+    const [memories, lessons, decisions, spend] = await Promise.all([
+      store.listMemories(userId, agent),
+      store.listLessons(userId, agent),
+      store.listDecisions(userId, agent),
+      store.listSpend(userId),
+    ]);
+    return c.json({ memories, lessons, decisions, spend: spend.filter((line) => line.agent === agent) });
+  });
+
+  app.get("/data", async (c) => {
+    const store = c.get("store");
+    const userId = c.get("userId");
+    const integrations = await store.listIntegrations(userId);
+    const selected = c.req.query("integration") || integrations[0]?.id || "";
+    const records = selected ? await store.listRecords(userId, selected, "data") : [];
+    return c.json({ integrations, selected, records });
+  });
+
+  app.get("/monitoring", async (c) => {
+    const store = c.get("store");
+    const userId = c.get("userId");
+    const integrations = await store.listIntegrations(userId);
+    const runs = await store.listRuns(userId);
+    const rows = integrations.map((integration) => {
+      const run = [...runs].reverse().find((item) => item.integrationId === integration.id && item.product);
+      return { integration, monitor: run?.product?.monitor ?? null, state: run?.state ?? null };
+    });
+    return c.json(rows);
   });
 
   app.post("/system/halt", async (c) => {

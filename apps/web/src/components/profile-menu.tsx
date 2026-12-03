@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { FlaskConical } from "lucide-react";
 import { useSimulation } from "@/components/simulation-context";
 
 export function ProfileMenu({ name, email }: { name: string; email: string }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { ready, simulation, llm, setSimulation } = useSimulation();
+  const { ready, simulation, setSimulation } = useSimulation();
   const label = name || "Signed in";
   const initials = name
     .split(" ")
@@ -53,26 +54,15 @@ export function ProfileMenu({ name, email }: { name: string; email: string }) {
               aria-label="Test mode"
               data-testid="test-mode"
               onClick={() => void setSimulation(!simulation)}
-              className={`relative h-5 w-9 shrink-0 rounded-full ${simulation ? "bg-amber-500" : "bg-border"}`}
+              className={`relative h-5 w-9 shrink-0 rounded-full ${simulation ? "bg-primary" : "bg-border"}`}
             >
               <span className={`absolute top-0.5 size-4 rounded-full bg-white shadow ${simulation ? "left-4" : "left-0.5"}`} />
             </button>
-            <span
-              data-testid="test-mode-state"
-              className={
-                simulation
-                  ? "rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-800 dark:text-amber-200"
-                  : "text-xs font-semibold text-foreground"
-              }
-            >
-              {simulation ? "Test mode on" : "Live mode"}
+            <span data-testid="test-mode-state" className="inline-flex items-center gap-1 text-xs font-semibold text-foreground">
+              {simulation ? <FlaskConical className="size-3.5 text-primary" aria-hidden="true" /> : null}
+              {simulation ? "Test mode" : "Live"}
             </span>
           </div>
-          {!simulation && llm === "mock" ? (
-            <p className="text-xs leading-4 text-muted-foreground" data-testid="live-mode-hint">
-              Add an OpenRouter key to run in live mode.
-            </p>
-          ) : null}
         </div>
       ) : null}
       <div className="mt-2 grid grid-cols-2 gap-2">

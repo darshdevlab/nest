@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { AppShell } from "@/components/app-shell";
-import { IntegrationDetail } from "@/components/integration-detail";
+import { IntegrationWorkspace } from "@/components/integration-workspace";
 
 export default function IntegrationPage({ params }: { params: Promise<{ id: string }> }) {
   return (
@@ -13,8 +13,8 @@ export default function IntegrationPage({ params }: { params: Promise<{ id: stri
 async function Resolved({ id }: { id: Promise<{ id: string }> }) {
   const { id: integrationId } = await id;
   return (
-    <AppShell title="Integration" active="/integrations">
-      <IntegrationDetail id={integrationId} />
+    <AppShell title="Integration" active="/integrations" bleed>
+      <IntegrationWorkspace id={integrationId} />
     </AppShell>
   );
 }
