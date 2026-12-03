@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { credentialFieldsFromDocs } from "./credentials";
+import { credentialFieldsFromDocs, integrationSecretHost, missingCredentialFields } from "./credentials";
 
 describe("credentialFieldsFromDocs", () => {
   it("names one key for the service and the endpoints in the docs", () => {
@@ -45,5 +45,28 @@ describe("credentialFieldsFromDocs", () => {
     const fields = credentialFieldsFromDocs("Calendly API\nGET /users/me\nGET /organization_memberships\nBearer token in the Tool Gateway");
     expect(fields.map((field) => field.label)).toEqual(["Calendly API key"]);
     expect(fields[0]?.endpoints).toEqual(["GET /users/me", "GET /organization_memberships"]);
+  });
+
+  it("asks only for a personal access token when the docs also mention OAuth and per-endpoint keys", () => {
+    const fields = credentialFieldsFromDocs(
+      [
+        "GitHub REST API",
+        "Authenticate with a personal access token. You can also create an OAuth app with a client id and client secret.",
+        "Each endpoint needs its own key.",
+        "GET /user",
+        "GET /orgs/{org}/members",
+        "GET /repos/{owner}/{repo}",
+      ].join("\n"),
+    );
+    expect(fields.map((field) => field.id)).toEqual(["personal-access-token"]);
+    expect(fields.map((field) => field.label)).toEqual(["Personal access token"]);
+  });
+
+  it("treats a saved API key as the personal access token", () => {
+    const fields = credentialFieldsFromDocs("Auth is a personal access token on Authorization: Bearer.");
+    const integrationId = "int-1";
+    const secrets = [{ host: integrationSecretHost(integrationId, "api-key") }];
+    expect(missingCredentialFields(fields, secrets, integrationId)).toEqual([]);
+    expect(missingCredentialFields(fields, [], integrationId).map((field) => field.id)).toEqual(["personal-access-token"]);
   });
 });

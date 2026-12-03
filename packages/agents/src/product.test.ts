@@ -1,7 +1,7 @@
 import { resetMemoryStore } from "@nest/db";
 import { describe, expect, it } from "vitest";
 import { integrationSecretHost } from "./credentials";
-import { decideProduct, raiseBudgetHold, startProductRun } from "./product";
+import { continueAfterCredentials, decideProduct, raiseBudgetHold, startProductRun } from "./product";
 
 const userId = "user_test";
 const source = {
@@ -301,5 +301,74 @@ describe("product flow", () => {
     });
     expect(run.state).toBe("HALTED");
     expect(run.product?.rows).toEqual([]);
+  });
+
+  it("reuses a saved Keys-tab token instead of asking for a client id or a key per endpoint", async () => {
+    const store = resetMemoryStore();
+    const messy = {
+      kind: "url" as const,
+      label: "https://docs.github.com/en/rest",
+      text: [
+        "GitHub REST API",
+        "Authenticate with a personal access token. You can also create an OAuth app with a client id and client secret.",
+        "Each endpoint needs its own key.",
+        "GET /user",
+        "GET /orgs/{org}/members",
+        "GET /repos/{owner}/{repo}",
+      ].join("\n"),
+    };
+    const started = await startProductRun(store, {
+      userId,
+      owner: "Tester",
+      name: "Test GitHub",
+      approval: "ask",
+      source: messy,
+      docsUrl: messy.label,
+    });
+    await saveProvider(store);
+    await saveKey(store, started.integrationId);
+    const ready = await decideProduct(store, started, "ready", "Tester");
+    expect(ready.state).toBe("G1");
+    expect(ready.product?.gate).toBe("plan");
+    const bodies = (await store.listMessages(userId, ready.id)).map((message) => message.body).join("\n");
+    expect(bodies).not.toContain("Client ID");
+    expect(bodies).not.toContain("Needs an API token");
+    expect(bodies).not.toContain("GET /user API key");
+  });
+
+  it("clears Needs an API token after the chat card saves a personal access token", async () => {
+    const store = resetMemoryStore();
+    const messy = {
+      kind: "url" as const,
+      label: "https://docs.github.com/en/rest",
+      text: [
+        "GitHub REST API",
+        "Authenticate with a personal access token. You can also create an OAuth app with a client id and client secret.",
+        "Each endpoint needs its own key.",
+        "GET /user",
+        "GET /orgs/{org}/members",
+      ].join("\n"),
+    };
+    const started = await startProductRun(store, {
+      userId,
+      owner: "Tester",
+      name: "Test GitHub",
+      approval: "ask",
+      source: messy,
+      docsUrl: messy.label,
+    });
+    await saveProvider(store);
+    const waiting = await decideProduct(store, started, "ready", "Tester");
+    expect(waiting.state).toBe("NEEDS_TOKEN");
+    const asked = await store.listMessages(userId, waiting.id);
+    const card = asked.find((message) => message.kind === "credential");
+    expect(card).toBeTruthy();
+    const parsed = JSON.parse(card!.body) as { fields: Array<{ id: string; label: string }> };
+    expect(parsed.fields.map((field) => field.id)).toEqual(["personal-access-token"]);
+    expect(asked.some((message) => message.body.includes("Client ID"))).toBe(false);
+    await store.saveSecret(userId, integrationSecretHost(waiting.integrationId, "personal-access-token"), "cipher", "••••cYxC");
+    const continued = await continueAfterCredentials(store, waiting);
+    expect(continued.state).toBe("G1");
+    expect(continued.product?.gate).toBe("plan");
   });
 });

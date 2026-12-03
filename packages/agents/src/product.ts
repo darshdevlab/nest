@@ -20,7 +20,7 @@ import {
   type ModelCall,
   type SandboxReport,
 } from "./live";
-import { credentialCardBody, credentialFieldsFromDocs, integrationSecretHost, type CredentialField } from "./credentials";
+import { credentialCardBody, credentialFieldsFromDocs, integrationTokenHosts, missingCredentialFields, type CredentialField } from "./credentials";
 import { integrationPullRequest, planPullDetail } from "./sample-pr";
 import { ROSTER } from "./roster";
 import { simulationPlan } from "./simulate";
@@ -671,17 +671,11 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
     if (passwordTail.length < 4) return true;
     return !secret.hint.endsWith(passwordTail);
   });
-  const missing = fields.filter(
-    (field) =>
-      !secrets.some(
-        (secret) =>
-          secret.host === integrationSecretHost(run.integrationId, field.id),
-      ),
-  );
+  const missing = missingCredentialFields(fields, secrets, run.integrationId);
   if (missing.length) {
     if (product.gate !== "credential") {
       await talk(store, run, "orchestrator", credentialAsk(label, missing));
-      await talk(store, run, "orchestrator", credentialCardBody(credHost, fields), "credential");
+      await talk(store, run, "orchestrator", credentialCardBody(credHost, missing), "credential");
       product.gate = "credential";
       run.state = "NEEDS_TOKEN";
     }
@@ -1096,6 +1090,15 @@ function liveCredentialField(spec: LiveSpec): CredentialField {
   };
 }
 
+
+async function readIntegrationToken(store: Store, userId: string, integrationId: string) {
+  for (const host of integrationTokenHosts(integrationId)) {
+    const value = await store.readSecret(userId, host);
+    if (value) return value;
+  }
+  return null;
+}
+
 /** The one credential a Live run reads, so the Keys panel and the API save where liveBuild looks. */
 export function liveCredentialFields(run: Run): CredentialField[] {
   const spec = ((run.design ?? {}) as { live?: LiveState }).live?.spec;
@@ -1345,7 +1348,7 @@ async function liveBuild(store: Store, run: Run, deadline = Date.now() + 280_000
     await store.saveRun(run);
   }
   const field = liveCredentialField(spec);
-  const ciphertext = await store.readSecret(run.userId, integrationSecretHost(run.integrationId, field.id));
+  const ciphertext = await readIntegrationToken(store, run.userId, run.integrationId);
   if (!ciphertext) {
     if (product.gate !== "credential") {
       await talk(store, run, "orchestrator", credentialAsk(label, [field]));

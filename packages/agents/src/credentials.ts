@@ -9,18 +9,6 @@ export interface CredentialField {
 const HINT = "Stored encrypted. Nest never repeats the full value.";
 const STOP = new Set(["a", "an", "the", "your", "this", "each", "its", "our", "my"]);
 
-const RULES: Array<{ id: string; label: string; pattern: RegExp }> = [
-  { id: "api-key", label: "API key", pattern: /\bapi[ _-]?key\b/i },
-  { id: "api-secret", label: "API secret", pattern: /\b(api[ _-]?secret|secret key)\b/i },
-  { id: "client-id", label: "Client ID", pattern: /\bclient[ _-]?id\b/i },
-  { id: "client-secret", label: "Client secret", pattern: /\bclient[ _-]?secret\b/i },
-  { id: "workspace-id", label: "Workspace ID", pattern: /\bworkspace[ _-]?id\b/i },
-  { id: "base-url", label: "Base URL", pattern: /\b(base[ _-]?url|subdomain)\b/i },
-  { id: "region", label: "Region", pattern: /\bregion\b/i },
-  { id: "personal-access-token", label: "Personal access token", pattern: /\bpersonal access token\b/i },
-  { id: "token", label: "API key", pattern: /\b(?<!personal )access token\b|\bbearer token\b/i },
-];
-
 function readEndpoints(text: string): string[] {
   const seen = new Set<string>();
   const list: string[] = [];
@@ -92,16 +80,37 @@ function namedApiKeys(text: string, endpoints: string[]): CredentialField[] {
 
 export function credentialFieldsFromDocs(text: string): CredentialField[] {
   const endpoints = readEndpoints(text);
-  const perEndpoint = endpointSpecificKeys(text);
   const named = namedApiKeys(text, endpoints);
-  const fields: CredentialField[] = [...perEndpoint];
-  if (named.length) fields.push(...named);
-  for (const rule of RULES) {
-    if ((rule.id === "api-key" || rule.id === "token") && (named.length || perEndpoint.length)) continue;
-    if (!rule.pattern.test(text)) continue;
-    if (fields.some((field) => field.id === rule.id)) continue;
-    fields.push({ id: rule.id, label: rule.label, hint: HINT, purpose: "", endpoints });
+  if (named.length) return withPurpose(named);
+
+  const tokenAuth = docsUseTokenAuth(text);
+  const globalToken = tokenAuth.pat || tokenAuth.bearer || tokenAuth.apiKey;
+  // A PAT or bearer token covers every GET read. Only ask for a key per endpoint when that is the only method in the docs.
+  const perEndpoint = globalToken ? [] : endpointSpecificKeys(text);
+  if (perEndpoint.length) return withPurpose(perEndpoint);
+
+  const fields: CredentialField[] = [];
+  const add = (id: string, label: string) => {
+    if (fields.some((field) => field.id === id)) return;
+    fields.push({ id, label, hint: HINT, purpose: "", endpoints });
+  };
+
+  if (tokenAuth.pat) add("personal-access-token", "Personal access token");
+  else if (tokenAuth.apiKey) add("api-key", "API key");
+  else if (tokenAuth.bearer) add("token", "API key");
+
+  if (tokenAuth.apiKey && /\b(api[ _-]?secret|secret key)\b/i.test(text)) add("api-secret", "API secret");
+
+  // Client ID and client secret are for OAuth. Do not ask for them when the docs also describe a PAT, bearer token, or API key.
+  if (!globalToken && /\bclient[ _-]?id\b/i.test(text) && /\bclient[ _-]?secret\b/i.test(text)) {
+    add("client-id", "Client ID");
+    add("client-secret", "Client secret");
   }
+
+  if (/\bworkspace[ _-]?id\b/i.test(text)) add("workspace-id", "Workspace ID");
+  if (/\b(base[ _-]?url|subdomain)\b/i.test(text)) add("base-url", "Base URL");
+  if (/\bregion\b/i.test(text)) add("region", "Region");
+
   const service = serviceName(text);
   const keyed = fields.map((field) => {
     if (field.id !== "token" && field.id !== "api-key") return field;
@@ -118,6 +127,14 @@ export function credentialFieldsFromDocs(text: string): CredentialField[] {
   if (unique.length) return withPurpose(unique);
   const label = service ? `${service} API key` : endpoints.length === 1 ? `${endpoints[0]} API key` : "API key";
   return withPurpose([{ id: "api-key", label, hint: HINT, purpose: "", endpoints }]);
+}
+
+function docsUseTokenAuth(text: string) {
+  return {
+    pat: /\bpersonal access token\b/i.test(text),
+    bearer: /\b(?<!personal )access token\b|\bbearer token\b/i.test(text),
+    apiKey: /\bapi[ _-]?key\b/i.test(text),
+  };
 }
 
 function readPurpose(id: string, endpoints: string[]): string {
@@ -151,6 +168,31 @@ function withPurpose(fields: CredentialField[]): CredentialField[] {
 export function integrationSecretHost(integrationId: string, fieldId: string) {
   return `int:${integrationId}:${fieldId}`;
 }
+
+/** Bearer-style credentials are interchangeable: a saved API key, bearer token, or PAT all count. */
+export const TOKEN_FIELD_IDS = ["api-key", "token", "personal-access-token"] as const;
+
+export function isTokenFieldId(id: string) {
+  return (TOKEN_FIELD_IDS as readonly string[]).includes(id);
+}
+
+export function integrationTokenHosts(integrationId: string) {
+  return TOKEN_FIELD_IDS.map((fieldId) => integrationSecretHost(integrationId, fieldId));
+}
+
+export function missingCredentialFields(
+  fields: CredentialField[],
+  secrets: Array<{ host: string }>,
+  integrationId: string,
+) {
+  const hosts = new Set(secrets.map((secret) => secret.host));
+  const hasToken = integrationTokenHosts(integrationId).some((host) => hosts.has(host));
+  return fields.filter((field) => {
+    if (isTokenFieldId(field.id)) return !hasToken;
+    return !hosts.has(integrationSecretHost(integrationId, field.id));
+  });
+}
+
 
 export function credentialCardBody(host: string, fields: CredentialField[]): string {
   return JSON.stringify({ host, fields });

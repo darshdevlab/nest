@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { CONNECTIONS, GITHUB_PR_SECRET, GUARDRAILS, MCP_STATEMENT, MODEL_TOOL_STATEMENT, PROFILES, INTEGRATIONS_REPO, advanceLiveDelivery, githubPushAccess, DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, keyUsage, continueAfterCredentials, credentialFieldsFromDocs, liveCredentialFields, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
+import { CONNECTIONS, GITHUB_PR_SECRET, GUARDRAILS, MCP_STATEMENT, MODEL_TOOL_STATEMENT, PROFILES, INTEGRATIONS_REPO, advanceLiveDelivery, githubPushAccess, DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, keyUsage, continueAfterCredentials, credentialFieldsFromDocs, isTokenFieldId, liveCredentialFields, missingCredentialFields, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
 import { dedupeIntegrations, integrationKey, runWithQueryStat, type Integration, type Run, type RunProduct, type RunSummary, type Store } from "@nest/db";
 import {
@@ -727,16 +727,35 @@ export function createApp(hooks?: AppHooks) {
     const key = process.env.TOKEN_ENCRYPTION_KEY ?? "";
     if (!key) return c.json({ error: "TOKEN_ENCRYPTION_KEY is not configured.", code: "encryption" }, 503);
     const documented = credentialFieldsFromDocs(`${run.product?.source.text ?? ""}\n${run.product?.auth ?? ""}`);
+    const required = liveCredentialFields(run).length ? liveCredentialFields(run) : documented;
     for (const field of fields) {
       const hint = tokenHint(field.value.trim());
       const ciphertext = encryptToken(field.value.trim(), key);
       const live = liveCredentialFields(run).map((item) => item.id);
-      const targets = field.id === "token"
-        ? live.length ? live : documented.map((item) => item.id).filter((item) => /key|token|secret/i.test(item))
-        : [field.id];
-      for (const target of targets.length ? targets : [field.id]) {
+      const targets = new Set<string>(
+        field.id === "token"
+          ? live.length ? live : documented.map((item) => item.id).filter((item) => /key|token|secret/i.test(item))
+          : [field.id],
+      );
+      if (!targets.size) targets.add(field.id);
+      // A PAT, bearer token, or API key is the same credential. Also save it where liveBuild looks (api-key).
+      if (isTokenFieldId(field.id) || [...targets].some(isTokenFieldId)) {
+        targets.add("api-key");
+        for (const id of live) targets.add(id);
+      }
+      for (const target of targets) {
         await store.saveSecret(c.get("userId"), integrationSecretHost(run.integrationId, target), ciphertext, hint);
       }
+    }
+    const savedSecrets = await store.listSecrets(c.get("userId"));
+    const stillMissing = missingCredentialFields(required, savedSecrets, run.integrationId);
+    if (stillMissing.length) {
+      const names = stillMissing.map((field) => field.label);
+      const error =
+        names.length === 1
+          ? `${names[0]} is still needed before the run can continue.`
+          : `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are still needed before the run can continue.`;
+      return c.json({ error }, 400);
     }
     const parts = fields.map((field) => `${field.label} ${tokenHint(field.value.trim())}`);
     const summary =

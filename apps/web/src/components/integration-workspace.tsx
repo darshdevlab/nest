@@ -375,10 +375,17 @@ export function IntegrationWorkspace({ id }: { id: string }) {
   async function removeCredential(host: string) {
     setPending("credential");
     try {
-      await api(`/api/secrets?host=${encodeURIComponent(host)}`, { method: "DELETE" });
+      const hosts = new Set([host]);
+      const tokenMatch = host.match(/^int:([^:]+):(api-key|token|personal-access-token)$/);
+      if (tokenMatch?.[1]) {
+        for (const alias of tokenHosts(tokenMatch[1])) hosts.add(alias);
+      }
       const [base, id] = host.split("#");
-      if ((id === "api-key" || id === "token") && base) {
-        await api(`/api/secrets?host=${encodeURIComponent(base)}`, { method: "DELETE" });
+      if ((id === "api-key" || id === "token" || id === "personal-access-token") && base) {
+        hosts.add(base);
+      }
+      for (const item of hosts) {
+        await api(`/api/secrets?host=${encodeURIComponent(item)}`, { method: "DELETE" });
       }
       await load();
       toast("Key removed");
@@ -922,8 +929,20 @@ function secretHost(integrationId: string, id: string) {
   return `int:${integrationId}:${id}`;
 }
 
+const TOKEN_FIELD_IDS = ["api-key", "token", "personal-access-token"] as const;
+
+function isTokenFieldId(id: string) {
+  return (TOKEN_FIELD_IDS as readonly string[]).includes(id);
+}
+
+function tokenHosts(integrationId: string) {
+  return TOKEN_FIELD_IDS.map((fieldId) => secretHost(integrationId, fieldId));
+}
+
 function matchesSecret(integrationId: string, id: string, rowHost: string) {
-  return rowHost === secretHost(integrationId, id);
+  if (rowHost === secretHost(integrationId, id)) return true;
+  if (isTokenFieldId(id)) return tokenHosts(integrationId).includes(rowHost);
+  return false;
 }
 
 function messageClock(iso?: string) {
