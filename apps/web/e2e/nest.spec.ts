@@ -251,14 +251,23 @@ test("the tour and a simulated gate failure", async ({ page }) => {
   await expect(page.getByRole("img", { name: "Doc Reader agent" })).toBeVisible();
   await page.getByTestId("agent-card-developer").click();
   await expect(page.getByTestId("agent-modal")).toContainText("Model and why");
+  await expect(page.getByTestId("harness-prompt")).toContainText("You are the Developer agent in Nest");
+  await expect(page.getByTestId("harness-tools")).toContainText("No agent has function calling");
+  await expect(page.getByTestId("harness-connections")).toContainText("Nest uses no MCP servers");
   await page.getByTestId("agent-close").click();
   await expect(page.getByTestId("agent-modal")).toHaveCount(0);
   const armyCard = (name: string) =>
     page.locator(".rounded-2xl").filter({ has: page.getByRole("heading", { name, exact: true }) });
   await expect(armyCard("Orchestrator")).toContainText("No model call yet");
   await expect(armyCard("Doc Reader")).toContainText("No model call yet");
-  await expect(page.getByText("openai/gpt-6")).toHaveCount(0);
+  await expect(armyCard("Orchestrator")).toContainText("openai/gpt-6.1-terra");
   await expect(armyCard("Monitor")).toContainText("No model call yet");
+
+  await page.getByTestId("army-tab-guardrails").click();
+  await expect(page.getByTestId("army-guardrails")).toContainText("Enforced on Live runs");
+  await expect(page.getByTestId("army-guardrails")).toContainText("Not implemented");
+  await page.getByTestId("army-tab-connections").click();
+  await expect(page.getByTestId("army-connections")).toContainText("Vercel Sandbox");
 
   const session = await page.request.get("/api/session");
   if (!(await session.json()).simulation) {
