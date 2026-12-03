@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, continueAfterCredentials, credentialFieldsFromDocs, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
+import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, continueAfterCredentials, credentialFieldsFromDocs, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
 import { dedupeIntegrations, integrationKey, type Integration, type Run, type RunProduct, type Store } from "@nest/db";
 import {
@@ -197,7 +197,7 @@ export function createApp(hooks?: AppHooks) {
         ? { kind: "file" as const, label: filename, text: docsText }
         : docsText
           ? { kind: "text" as const, label: "Pasted documentation", text: docsText }
-          : { kind: "url" as const, label: docsUrl, text: `Source URL: ${docsUrl}\nCalendly API\nGET /users/me\nGET /organization_memberships` };
+          : { kind: "url" as const, label: docsUrl, text: `Source URL: ${docsUrl}` };
       const product = await startProductRun(store, {
         userId: c.get("userId"),
         owner: c.get("name"),
@@ -265,6 +265,11 @@ export function createApp(hooks?: AppHooks) {
     const removed = await store.deleteIntegration(userId, integration.id);
     if (!removed) return c.json({ error: "Integration not found." }, 404);
     await revokeHostSecrets(store, userId, host);
+    const owned = await store.listSecrets(userId);
+    for (const secret of owned) {
+      if (secret.host.startsWith(`int:${integration.id}:`)) await store.deleteSecret(userId, secret.host);
+    }
+    const testing = await store.simulationEnabled(userId);
     await store.appendAudit({
       userId,
       runId: null,
@@ -283,7 +288,9 @@ export function createApp(hooks?: AppHooks) {
       kind: "deleted",
       read: false,
       createdAt: new Date().toISOString(),
-      message: `Deleted ${expected}. Nest removed its stored keys, runs, and docs. GitHub history was kept.`,
+      message: testing
+        ? `Deleted ${expected} in test. Nest removed its stored keys, runs, and docs. GitHub history was kept.`
+        : `Deleted ${expected} in live. Nest removed its stored keys, runs, and docs. GitHub history was kept.`,
     });
     return c.json({ ok: true });
   });
@@ -501,7 +508,7 @@ export function createApp(hooks?: AppHooks) {
         fit: agent.fit,
         budgetUsd: agent.budgetUsd,
         tools: agent.tools,
-        activity: active === agent.id ? "Working" : latest?.steps.some((step) => step.agent === agent.id) ? "Done" : "Idle",
+        activity: latest && latest.costUsd > 0 && active === agent.id ? "Working" : "Idle",
       })),
     );
   });
@@ -576,7 +583,7 @@ export function createApp(hooks?: AppHooks) {
     const run = await store.getRun(c.get("userId"), c.req.param("id"));
     if (!run) return c.json({ error: "Run not found." }, 404);
     const integration = await store.getIntegration(c.get("userId"), run.integrationId);
-    const host = integration?.host || "api.calendly.com";
+    if (!integration) return c.json({ error: "Integration not found." }, 404);
     const fields = credentialPayload(body);
     if (!fields.length) return c.json({ error: "Add a credential." }, 400);
     for (const field of fields) {
@@ -586,12 +593,15 @@ export function createApp(hooks?: AppHooks) {
     }
     const key = process.env.TOKEN_ENCRYPTION_KEY ?? "";
     if (!key) return c.json({ error: "TOKEN_ENCRYPTION_KEY is not configured.", code: "encryption" }, 503);
+    const documented = credentialFieldsFromDocs(`${run.product?.source.text ?? ""}\n${run.product?.auth ?? ""}`);
     for (const field of fields) {
       const hint = tokenHint(field.value.trim());
       const ciphertext = encryptToken(field.value.trim(), key);
-      await store.saveSecret(c.get("userId"), `${host}#${field.id}`, ciphertext, hint);
-      if (field.id === "token" || field.id === "api-key" || fields.length === 1) {
-        await store.saveSecret(c.get("userId"), host, ciphertext, hint);
+      const targets = field.id === "token"
+        ? documented.map((item) => item.id).filter((item) => /key|token|secret/i.test(item))
+        : [field.id];
+      for (const target of targets.length ? targets : [field.id]) {
+        await store.saveSecret(c.get("userId"), integrationSecretHost(run.integrationId, target), ciphertext, hint);
       }
     }
     const parts = fields.map((field) => `${field.label} ${tokenHint(field.value.trim())}`);
@@ -718,16 +728,18 @@ export function createApp(hooks?: AppHooks) {
     const all = await visibleIntegrations(store, userId);
     const integrations = all;
     const runs = await store.listRuns(userId);
+    const simulation = await store.simulationEnabled(userId);
+    const eventRuns = simulation ? runs : runs.filter((run) => !run.simulated);
     const workflow = process.env.NEST_WORKFLOW === "inline" ? "inline" : "vercel";
     const cards = integrations.map((integration) => {
       const ids = new Set(all.filter((row) => integrationKey(row) === integrationKey(integration)).map((row) => row.id));
-      const run = [...runs].reverse().find((item) => ids.has(item.integrationId));
+      const run = [...eventRuns].reverse().find((item) => ids.has(item.integrationId));
       const hasPullRequest = Boolean(run?.product?.pr?.url);
-      const stage = hasPullRequest && (integration.status === "Live" || run?.state === "MONITOR") ? "Production" : run?.state === "TEST" || run?.state === "G2" || run?.state === "REVIEW" ? "Sandbox" : "Running";
+      const stage = hasPullRequest && (integration.status === "Live" || run?.state === "MONITOR") ? "Production" : run?.state === "TEST" || run?.state === "G2" || run?.state === "REVIEW" ? "Sandbox" : run?.state === "INTAKE" || integration.status === "Starting" ? "Not started" : "Running";
       const phase = hasPullRequest && (integration.status === "Live" || run?.state === "MONITOR")
-        ? "Fetching data / Running"
-        : run?.state === "NEEDS_GITHUB" || integration.status === "Waiting for GitHub" || (!hasPullRequest && (run?.state === "MONITOR" || run?.state === "G2" || run?.state === "MERGE"))
-          ? "PR"
+        ? "Watching production"
+        : !hasPullRequest && (run?.state === "NEEDS_GITHUB" || integration.status === "Waiting for GitHub" || run?.state === "MONITOR" || run?.state === "G2" || run?.state === "MERGE")
+          ? "Waiting for GitHub"
           : run?.state === "G2" || run?.state === "ACTIVATE"
             ? "Promote"
             : run?.state === "MERGE"
@@ -742,10 +754,12 @@ export function createApp(hooks?: AppHooks) {
                       ? "Plan"
                       : run?.state === "NEEDS_TOKEN" || integration.status === "Needs token"
                         ? "Keys"
-                        : "Doc read";
+                        : run?.state === "INTAKE" || integration.status === "Starting" || !run
+                          ? "Starting"
+                          : "Doc read";
       return { id: integration.id, app: integration.app, name: integration.name || integration.app, status: integration.status, stage, state: run?.state ?? null, phase, live: integration.status === "Live" };
     });
-    const liveSandboxes = runs
+    const liveSandboxes = eventRuns
       .filter((run) => run.state === "TEST" || run.state === "BUILD")
       .map((run) => ({
         id: run.id,
@@ -797,13 +811,13 @@ export function createApp(hooks?: AppHooks) {
         { id: "github", name: "GitHub", status: github.ok ? "up" : "down", source: "live", checkedAt: new Date().toISOString(), latencyMs: github.latencyMs, lastError: github.error, detail: github.ok ? "GitHub API responded." : "GitHub API did not respond." },
         { id: "neon", name: "Neon", status: "up", source: "live", checkedAt: new Date().toISOString(), latencyMs: dbLatency, lastError: null, detail: backend.driver === "neon" ? "Database probe succeeded." : "This process probed its database." },
         { id: "functions", name: "Vercel Functions", status: "up", source: "live", checkedAt: new Date().toISOString(), latencyMs: null, lastError: null, detail: "This request reached the API." },
-        { id: "openrouter", name: "OpenRouter", status: runs.length ? "up" : "unknown", source: "derived", checkedAt: runs.at(-1)?.createdAt ?? null, latencyMs: null, lastError: null, detail: runs.length ? "Derived from run events." : "No run events yet." },
-        { id: "workflow", name: "Vercel Workflow", status: runs.length ? "up" : "unknown", source: "derived", checkedAt: runs.at(-1)?.createdAt ?? null, latencyMs: null, lastError: null, detail: workflow === "inline" ? "Derived from the inline runner." : "Derived from run events." },
-        { id: "gateway", name: "Tool Gateway", status: runs.length ? "up" : "unknown", source: "derived", checkedAt: runs.at(-1)?.createdAt ?? null, latencyMs: null, lastError: null, detail: "Derived from run events." },
-        { id: "sandbox", name: "Sandbox", status: runs.some((run) => Boolean(run.sandbox && typeof run.sandbox === "object" && "ok" in run.sandbox && (run.sandbox as { ok?: boolean }).ok)) ? "up" : "unknown", source: "derived", checkedAt: runs.at(-1)?.createdAt ?? null, latencyMs: null, lastError: null, detail: "Derived from run events." },
+        { id: "openrouter", name: "OpenRouter", status: eventRuns.length ? "up" : "unknown", source: "derived", checkedAt: eventRuns.at(-1)?.createdAt ?? null, latencyMs: null, lastError: null, detail: eventRuns.length ? "Derived from run events." : "No run events yet." },
+        { id: "workflow", name: "Vercel Workflow", status: eventRuns.length ? "up" : "unknown", source: "derived", checkedAt: eventRuns.at(-1)?.createdAt ?? null, latencyMs: null, lastError: null, detail: workflow === "inline" ? "Derived from the inline runner." : "Derived from run events." },
+        { id: "gateway", name: "Tool Gateway", status: eventRuns.length ? "up" : "unknown", source: "derived", checkedAt: eventRuns.at(-1)?.createdAt ?? null, latencyMs: null, lastError: null, detail: "Derived from run events." },
+        { id: "sandbox", name: "Sandbox", status: eventRuns.some((run) => Boolean(run.sandbox && typeof run.sandbox === "object" && "ok" in run.sandbox && (run.sandbox as { ok?: boolean }).ok)) ? "up" : "unknown", source: "derived", checkedAt: eventRuns.at(-1)?.createdAt ?? null, latencyMs: null, lastError: null, detail: "Derived from run events." },
       ],
       endpoints: cards.flatMap((card) => {
-        const run = [...runs].reverse().find((item) => item.integrationId === card.id);
+        const run = [...eventRuns].reverse().find((item) => item.integrationId === card.id);
         const logs = run?.simulated ? [] : (run?.product?.sandboxLogs ?? []);
         return (run?.product?.endpoints ?? []).map((endpoint) => {
           const line = logs.find((entry) => entry.includes(endpoint.path) && /\d+ms/.test(entry));
@@ -900,29 +914,39 @@ function honestIntegration(row: Integration, runs: Run[]) {
   if (row.sample) return row;
   const run = [...runs].reverse().find((item) => item.integrationId === row.id && item.product);
   const url = run?.product?.pr?.url;
-  const invented = !url && (row.status === "Live" || run?.state === "MONITOR" || run?.state === "G2" || run?.state === "ACTIVATE");
-  if (!invented) return row;
-  return { ...row, status: "Waiting for GitHub" as const, lastSync: null };
+  const state = run?.state;
+  if (!url && (row.status === "Live" || state === "MONITOR" || state === "G2" || state === "ACTIVATE" || state === "MERGE" || state === "NEEDS_GITHUB" || state === "REVIEW")) {
+    return { ...row, status: "Waiting for GitHub" as const, lastSync: null };
+  }
+  if (state === "INTAKE") return { ...row, status: "Starting" as const, lastSync: null };
+  if (state === "NEEDS_TOKEN") return { ...row, status: "Needs token" as const, lastSync: null };
+  if (state === "G1" || state === "DESIGN") return { ...row, status: "Waiting approval" as const, lastSync: null };
+  if (state === "BUILD" || state === "TEST") return { ...row, status: "Building" as const };
+  if (url && (state === "MONITOR" || row.status === "Live")) return { ...row, status: "Live" as const };
+  return row;
 }
 
 function honestMonitor(monitor: RunProduct["monitor"] | null | undefined, hasPullRequest: boolean) {
-  if (!monitor || !hasPullRequest || monitor.history.length === 0) {
-    return {
-      lastSync: null,
-      successRate: null,
-      latencyP95: null,
-      recordsSynced: 0,
-      errorRate: null,
-      nextSync: "Every hour",
-      history: [],
-      series: [],
-    };
-  }
+  const blank = {
+    lastSync: null,
+    successRate: null,
+    latencyP95: null,
+    recordsSynced: 0,
+    errorRate: null,
+    nextSync: "Not yet",
+    history: [] as NonNullable<RunProduct["monitor"]>["history"],
+    series: [] as number[],
+  };
+  if (!monitor || !hasPullRequest) return blank;
   const canned = monitor.successRate === 0.98 && monitor.latencyP95 === 140 && monitor.recordsSynced === 6;
-  if (canned || monitor.nextSync === "In 15 minutes") {
-    return { ...monitor, successRate: null, latencyP95: null, recordsSynced: 0, errorRate: null, nextSync: "Every hour", history: [], series: [], lastSync: null };
-  }
-  return monitor;
+  if (canned) return { ...blank, nextSync: "Every hour" };
+  const measured = Boolean(monitor.lastSync) || monitor.history.length > 0 || monitor.recordsSynced > 0;
+  if (!measured) return blank;
+  return {
+    ...monitor,
+    nextSync: monitor.nextSync === "In 15 minutes" ? "Every hour" : monitor.nextSync,
+    history: monitor.history.filter((item) => item.records > 0 || item.status === "ok" || item.status === "failed"),
+  };
 }
 
 async function visibleIntegrations(store: Store, userId: string) {
@@ -948,10 +972,12 @@ async function visibleAlerts(store: Store, userId: string) {
   return alerts.filter((alert) => {
     if (alert.integrationId && !shown.has(alert.integrationId) && !simulation) return false;
     const run = [...runs].reverse().find((item) => item.integrationId === alert.integrationId && item.product);
+    if (!simulation && run?.simulated) return false;
+    if (!simulation && alert.kind === "deleted" && !/\bin live\b/i.test(alert.message)) return false;
     if (run?.product?.pr?.url) return true;
-    if (alert.kind === "merged" || alert.kind === "promoted" || alert.kind === "sync") return false;
+    if (alert.kind === "merged" || alert.kind === "promoted" || alert.kind === "sync" || alert.kind === "pr") return false;
     if (run && run.state !== "G1" && run.product?.gate !== "plan" && /needs approval|plan ready|waiting for spec/i.test(alert.message)) return false;
-    return !/merged|promoted|in production|GITHUB_TOKEN|nest-integrations/i.test(alert.message);
+    return !/merged|promoted|in production|pull request ready|GITHUB_TOKEN|nest-integrations/i.test(alert.message);
   });
 }
 
@@ -1424,9 +1450,8 @@ async function writeSample(store: Store, userId: string, owner: string) {
   if (key) {
     const apiKey = "sample-api-key-4821";
     const workspace = "workspace-demo-1904";
-    await store.saveSecret(userId, "api.demo.nest", encryptToken(apiKey, key), tokenHint(apiKey));
-    await store.saveSecret(userId, "api.demo.nest#api-key", encryptToken(apiKey, key), tokenHint(apiKey));
-    await store.saveSecret(userId, "api.demo.nest#workspace-id", encryptToken(workspace, key), tokenHint(workspace));
+    await store.saveSecret(userId, integrationSecretHost(id, "api-key"), encryptToken(apiKey, key), tokenHint(apiKey));
+    await store.saveSecret(userId, integrationSecretHost(id, "workspace-id"), encryptToken(workspace, key), tokenHint(workspace));
   }
   const runs = await store.listRuns(userId, id);
   const runId = runs[0]?.id ?? `demo_run_${userId}`;
@@ -1466,7 +1491,7 @@ async function writeSample(store: Store, userId: string, owner: string) {
     if (messages.length) await store.clearMessages(userId, runId);
     const raced = await store.listMessages(userId, runId);
     if (raced.some((message) => message.kind === "pr" && mentionsRealSamplePr(message.body)) && raced.some((message) => message.kind === "credential")) return;
-    for (const message of sampleTranscript(Date.now())) {
+    for (const message of sampleTranscript(Date.parse(prior?.createdAt ?? syncedAt) || Date.parse(syncedAt))) {
       await store.addMessage({ runId, userId, ...message });
     }
   }

@@ -58,7 +58,8 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   await expect(create.getByTestId("integration-name")).toHaveValue("");
   await expect(create.getByTestId("approval-ask")).toBeChecked();
   await create.getByTestId("integration-name").fill("Calendly sales");
-  await create.getByLabel("API docs URL").fill("https://developer.calendly.com/api-docs");
+  await create.getByTestId("source-text").click();
+  await create.getByTestId("docs-text").fill("Calendly API\nGET /users/me\nGET /organization_memberships\nBearer token.\n");
   await create.getByTestId("approval-auto").check();
   await create.getByTestId("start-run").click();
   await page.waitForURL("**/integrations/**");

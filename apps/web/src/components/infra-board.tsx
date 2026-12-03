@@ -28,7 +28,7 @@ export interface EndpointHealth {
   latencyMs: number | null;
 }
 
-export const PIPELINE = ["Doc read", "Keys", "Plan", "Generate", "Test in sandbox", "PR", "CI", "Merge", "Promote", "Fetching data / Running"] as const;
+export const PIPELINE = ["Doc read", "Keys", "Plan", "Generate", "Test in sandbox", "PR", "CI", "Merge", "Promote", "Watching production"] as const;
 
 const DOT: Record<HealthItem["status"], string> = {
   up: "bg-[#12b76a]",
@@ -126,7 +126,7 @@ export function IntegrationPipeline({
   nextSync: string;
 }) {
   const current = PIPELINE.includes(phase as (typeof PIPELINE)[number]) ? phase : "Doc read";
-  const row = { id: "this", name, phase: current, live: current === "Fetching data / Running" };
+  const row = { id: "this", name, phase: current, live: current === "Watching production" };
   return (
     <div className="flex flex-col gap-4" data-testid="integration-pipeline">
       <section className="rounded-2xl border border-border bg-card p-4">
@@ -172,29 +172,32 @@ export function IntegrationPipeline({
   );
 }
 
-export function phaseFor(status: string | null | undefined, state: string | null | undefined): string {
-  if (status === "Waiting for GitHub" || state === "NEEDS_GITHUB") return "PR";
-  if (status === "Live" || state === "MONITOR") return "Fetching data / Running";
+export function phaseFor(status: string | null | undefined, state: string | null | undefined, hasPullRequest = false): string {
+  if (!hasPullRequest && (status === "Waiting for GitHub" || state === "NEEDS_GITHUB" || state === "MONITOR" || state === "G2" || state === "MERGE" || state === "ACTIVATE")) return "Waiting for GitHub";
+  if (hasPullRequest && (status === "Live" || state === "MONITOR")) return "Watching production";
   if (state === "G2" || state === "ACTIVATE") return "Promote";
-  if (state === "MERGE") return "PR";
+  if (state === "MERGE") return "Merge";
   if (state === "REVIEW") return "CI";
   if (state === "TEST") return "Test in sandbox";
   if (state === "BUILD") return "Generate";
   if (state === "G1" || state === "DESIGN" || status === "Waiting approval") return "Plan";
   if (state === "NEEDS_TOKEN" || status === "Needs token") return "Keys";
-  return "Doc read";
+  if (state === "INTAKE" || status === "Starting" || !state) return "Starting";
+  return "Starting";
 }
 
 export function activityFor(phase: string, logs: string[], state?: string | null): string {
   const page = [...logs].reverse().map((line) => line.match(/page (\d+)/i)?.[1]).find(Boolean);
+  if (phase === "Watching production") return "Watching production";
   if (phase === "Fetching data / Running") return page ? `Fetching users, page ${page}` : "Fetching data";
   if (phase === "Test in sandbox") return page ? `Running the sandbox, page ${page}` : "Running the sandbox";
   if (phase === "Generate") return "Writing the client";
   if (phase === "Keys") return "Waiting for the keys from the docs";
   if (phase === "Plan") return "Waiting for plan approval";
-  if (phase === "PR") return state === "MERGE" ? "Pull request is open" : "Waiting for GitHub access to open the pull request";
+  if (phase === "Waiting for GitHub" || phase === "PR") return state === "MERGE" ? "Pull request is open" : "Waiting for GitHub access to open the pull request";
   if (phase === "CI") return "Waiting on CI";
   if (phase === "Merge") return "Waiting to merge";
   if (phase === "Promote") return "Waiting to promote";
-  return "Reading the docs";
+  if (phase === "Starting") return "Waiting to start";
+  return "Waiting to start";
 }

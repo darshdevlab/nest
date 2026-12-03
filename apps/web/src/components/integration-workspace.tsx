@@ -224,12 +224,32 @@ export function IntegrationWorkspace({ id }: { id: string }) {
   const [deleting, setDeleting] = useState(false);
   const [optimistic, setOptimistic] = useState<ChatMessage[]>([]);
   const scroller = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const loadGen = useRef(0);
 
   async function load() {
+    const gen = ++loadGen.current;
     const next = await api<Detail>(`/api/integrations/${id}`);
+    if (gen !== loadGen.current) return;
     setDetail(next);
     setError(null);
   }
+
+  useEffect(() => {
+    if (!menu) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenu(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenu(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
 
   useEffect(() => {
     api<{ health?: HealthItem[] }>("/api/infra")
@@ -389,7 +409,7 @@ export function IntegrationWorkspace({ id }: { id: string }) {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="relative">
+          <div className="relative" ref={menuRef}>
             <Button
               type="button"
               variant="outline"
@@ -426,7 +446,7 @@ export function IntegrationWorkspace({ id }: { id: string }) {
               render={(message, index) => {
                 if (retiredCredentialAsk(message.body, messages.slice(index + 1).map((item) => item.body))) return null;
                 return (
-                  <MessageCard message={message} product={product} pending={pending} integrationName={integrationName} onCredential={saveCredential} onRemoveCredential={removeCredential} onAct={act} />
+                  <MessageCard message={message} product={product} pending={pending} integrationId={id} integrationName={integrationName} onCredential={saveCredential} onRemoveCredential={removeCredential} onAct={act} />
                 );
               }}
             />
@@ -537,11 +557,11 @@ export function IntegrationWorkspace({ id }: { id: string }) {
             <GithubPanel product={product} hasRun={Boolean(run)} />
             <div>
               <h2 className="text-sm font-semibold">Notifications</h2>
-              {(detail?.alerts ?? []).filter((alert) => product?.pr?.url || (alert.kind !== "merged" && alert.kind !== "promoted" && !/merged|promoted|in production/i.test(alert.message))).length === 0 ? (
+              {(detail?.alerts ?? []).filter((alert) => product?.pr?.url || (alert.kind !== "merged" && alert.kind !== "promoted" && alert.kind !== "pr" && !/merged|promoted|in production|pull request ready/i.test(alert.message))).length === 0 ? (
                 <p className="mt-1 text-sm text-muted-foreground">No notifications for this integration.</p>
               ) : (
                 <ul className="mt-2 flex flex-col gap-3 text-sm">
-                  {detail?.alerts?.filter((alert) => product?.pr?.url || (alert.kind !== "merged" && alert.kind !== "promoted" && !/merged|promoted|in production/i.test(alert.message))).map((alert) => {
+                  {detail?.alerts?.filter((alert) => product?.pr?.url || (alert.kind !== "merged" && alert.kind !== "promoted" && alert.kind !== "pr" && !/merged|promoted|in production|pull request ready/i.test(alert.message))).map((alert) => {
                     const title = alertHeading(alert.kind, alert.message);
                     return (
                       <li key={alert.id}>
@@ -561,8 +581,8 @@ export function IntegrationWorkspace({ id }: { id: string }) {
         infra={(
           <IntegrationPipeline
             name={integrationName}
-            phase={phaseFor(detail?.integration.status, run?.state)}
-            activity={activityFor(phaseFor(detail?.integration.status, run?.state), product?.pr?.url ? product.sandboxLogs ?? [] : [], run?.state)}
+            phase={phaseFor(detail?.integration.status, run?.state, Boolean(product?.pr?.url))}
+            activity={activityFor(phaseFor(detail?.integration.status, run?.state, Boolean(product?.pr?.url)), product?.pr?.url ? product.sandboxLogs ?? [] : [], run?.state)}
             health={health}
             rowsSoFar={product?.pr?.url ? product.monitor?.recordsSynced ?? 0 : 0}
             lastSync={product?.pr?.url ? product.monitor?.lastSync ?? detail?.integration.lastSync ?? null : null}
@@ -571,6 +591,7 @@ export function IntegrationWorkspace({ id }: { id: string }) {
         )}
         keys={(
           <SideCredentials
+            integrationId={id}
             host={detail?.integration.host || "api.calendly.com"}
             fields={detail?.credentials ?? []}
             pending={pending === "credential"}
@@ -650,6 +671,7 @@ function MessageCard({
   message,
   product,
   pending,
+  integrationId,
   integrationName,
   onCredential,
   onRemoveCredential,
@@ -658,6 +680,7 @@ function MessageCard({
   message: ChatMessage;
   product: ProductState | null;
   pending: string | null;
+  integrationId: string;
   integrationName: string;
   onCredential: (fields: Array<{ id: string; label: string; value: string }>) => Promise<void>;
   onRemoveCredential: (host: string) => Promise<void>;
@@ -672,7 +695,7 @@ function MessageCard({
   }
   const cardKind = message.kind === "credential" || message.kind === "plan" || message.kind === "uat" || message.kind === "pr" || message.kind === "budget" || message.kind === "lesson";
   if (!cardKind && message.role === "agent" && (message.kind === "activity" || message.kind === "handoff" || (message.agent && message.agent !== "orchestrator"))) {
-    const when = message.createdAt ? new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+    const when = messageClock(message.createdAt);
     return (
       <article className="flex gap-3 rounded-2xl border border-border bg-card px-4 py-3">
         <AgentPortrait agentId={message.agent ?? "orchestrator"} size="step" />
@@ -689,7 +712,7 @@ function MessageCard({
     );
   }
   if (message.kind === "credential") {
-    return <CredentialCard message={message} pending={pending} integrationName={integrationName} onCredential={onCredential} onRemoveCredential={onRemoveCredential} />;
+    return <CredentialCard message={message} pending={pending} integrationId={integrationId} integrationName={integrationName} onCredential={onCredential} onRemoveCredential={onRemoveCredential} />;
   }
   if (message.kind === "plan" && product) {
     return (
@@ -805,7 +828,7 @@ function MessageCard({
   if (message.kind === "lesson") {
     return <CopyWithLinks text={message.body} className="text-sm text-primary" />;
   }
-  const when = message.createdAt ? new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  const when = messageClock(message.createdAt);
   return (
     <div className="flex max-w-[85%] gap-3">
       <AgentPortrait agentId="orchestrator" size="step" />
@@ -861,12 +884,23 @@ function minimumLength(field: { id: string; label: string }) {
 
 const solidSave = "bg-primary text-primary-foreground disabled:bg-primary disabled:text-primary-foreground disabled:opacity-100";
 
-function secretHost(host: string, id: string) {
-  return `${host}#${id}`;
+function secretHost(integrationId: string, id: string) {
+  return `int:${integrationId}:${id}`;
 }
 
-function matchesSecret(host: string, id: string, rowHost: string) {
-  return rowHost === secretHost(host, id) || ((id === "token" || id === "api-key" || id === "personal-access-token") && rowHost === host);
+function matchesSecret(integrationId: string, id: string, rowHost: string) {
+  return rowHost === secretHost(integrationId, id);
+}
+
+function messageClock(iso?: string) {
+  if (!iso) return "";
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso);
+  if (!match) return "";
+  const hours = Number(match[4]);
+  const minutes = match[5];
+  const h12 = hours % 12 || 12;
+  const suffix = hours < 12 ? "AM" : "PM";
+  return `${h12}:${minutes} ${suffix}`;
 }
 
 function maskHint(hint: string) {
@@ -875,12 +909,14 @@ function maskHint(hint: string) {
 }
 
 function SideCredentials({
+  integrationId,
   host,
   fields,
   pending,
   onSave,
   onRemove,
 }: {
+  integrationId: string;
   host: string;
   fields: CredentialFieldView[];
   pending: boolean;
@@ -891,7 +927,7 @@ function SideCredentials({
   const [loaded, setLoaded] = useState(false);
   const [replacing, setReplacing] = useState<string | null>(null);
   const [value, setValue] = useState("");
-  const signature = `${host}|${fields.map((field) => field.id).join(",")}`;
+  const signature = `${integrationId}|${host}|${fields.map((field) => field.id).join(",")}`;
   useEffect(() => {
     setLoaded(false);
     setHints({});
@@ -904,7 +940,7 @@ function SideCredentials({
         if (stop) return;
         const next: Record<string, string> = {};
         for (const field of fields) {
-          const row = rows.find((item) => matchesSecret(host, field.id, item.host));
+          const row = rows.find((item) => matchesSecret(integrationId, field.id, item.host));
           if (row) next[field.id] = row.hint;
         }
         setHints(next);
@@ -980,7 +1016,7 @@ function SideCredentials({
                     Replace
                   </button>
                   {saved ? (
-                    <button type="button" className="text-sm font-semibold text-error-text" onClick={() => void onRemove(secretHost(host, field.id))}>
+                    <button type="button" className="text-sm font-semibold text-error-text" onClick={() => void onRemove(secretHost(integrationId, field.id))}>
                       Remove
                     </button>
                   ) : null}
@@ -997,12 +1033,14 @@ function SideCredentials({
 function CredentialCard({
   message,
   pending,
+  integrationId,
   integrationName,
   onCredential,
   onRemoveCredential,
 }: {
   message: ChatMessage;
   pending: string | null;
+  integrationId: string;
   integrationName: string;
   onCredential: (fields: Array<{ id: string; label: string; value: string }>) => Promise<void>;
   onRemoveCredential: (host: string) => Promise<void>;
@@ -1021,7 +1059,7 @@ function CredentialCard({
         if (stop) return;
         const next: Record<string, string> = {};
         for (const field of spec.fields) {
-          const row = rows.find((item) => matchesSecret(spec.host, field.id, item.host));
+          const row = rows.find((item) => matchesSecret(integrationId, field.id, item.host));
           if (row) next[field.id] = row.hint;
         }
         setHints(next);
@@ -1035,7 +1073,7 @@ function CredentialCard({
     return () => {
       stop = true;
     };
-  }, [message.body, spec.host, pending]);
+  }, [message.body, integrationId, pending]);
   const editing = (id: string) => !hints[id] || replacing[id];
   const drafting = known && spec.fields.some((field) => editing(field.id));
   const ready =
@@ -1071,7 +1109,7 @@ function CredentialCard({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-muted px-2 py-1 font-mono text-sm" data-testid={`credential-hint-${field.id}`}>{maskHint(hints[field.id] ?? "")}</span>
                 <button type="button" className="text-sm font-semibold text-primary" onClick={() => setReplacing((current) => ({ ...current, [field.id]: true }))}>Replace</button>
-                <button type="button" className="text-sm font-semibold text-error-text" onClick={() => void onRemoveCredential(secretHost(spec.host, field.id))}>Remove</button>
+                <button type="button" className="text-sm font-semibold text-error-text" onClick={() => void onRemoveCredential(secretHost(integrationId, field.id))}>Remove</button>
               </div>
             ) : (
               <div className="flex flex-col gap-2">

@@ -49,9 +49,9 @@ export function MonitoringView() {
           preview={["Integration health", "Success rate", "Latency", "Row count"]}
         />
       ) : null}
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid items-stretch gap-4 xl:grid-cols-2">
         {rows?.map((row) => (
-          <article key={row.integration.id} className="rounded-2xl border border-border bg-card p-4" data-testid="monitoring">
+          <article key={row.integration.id} className="flex h-full flex-col rounded-2xl border border-border bg-card p-4" data-testid="monitoring">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <h2 className="text-base font-semibold">{row.integration.name || row.integration.app}</h2>
@@ -62,7 +62,7 @@ export function MonitoringView() {
               <span className="text-xs font-semibold text-muted-foreground">{row.integration.status}</span>
             </div>
             {row.monitor ? (
-              <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
+              <dl className="mt-3 grid flex-1 grid-cols-2 content-start gap-3 text-sm">
                 <div>
                   <dt className="text-muted-foreground">Last sync</dt>
                   <dd>{formatSync(row.monitor.lastSync)}</dd>

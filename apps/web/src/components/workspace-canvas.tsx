@@ -113,7 +113,7 @@ export function WorkspaceCanvas({
   const canvas = (
     <section className={`flex min-h-0 flex-col border-border bg-card ${layout.minimized ? "w-14 shrink-0" : "min-w-0 flex-1"} ${layout.chatLeft ? "border-l" : "border-r"}`} data-testid="workspace-canvas">
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-        <div className={`flex min-w-0 gap-1 overflow-x-auto ${layout.minimized ? "" : "flex-1"}`} role="tablist" aria-label="Work canvas">
+        <div className={`flex min-w-0 flex-wrap gap-1 ${layout.minimized ? "" : "flex-1"}`} role="tablist" aria-label="Work canvas">
           {layout.minimized
             ? null
             : TABS.map((item) => (
@@ -189,7 +189,7 @@ export function WorkspaceCanvas({
         </div>
         {sheet ? (
           <div className="border-t border-border bg-card px-2 py-2 shadow-[0_-8px_24px_rgba(0,0,0,0.08)]" data-testid="mobile-canvas-sheet">
-            <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="Preview">
+            <div className="flex flex-wrap gap-1" role="tablist" aria-label="Preview">
               {TABS.map((item) => (
                 <button
                   key={item.id}

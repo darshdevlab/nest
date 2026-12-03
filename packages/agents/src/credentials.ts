@@ -148,6 +148,10 @@ function withPurpose(fields: CredentialField[]): CredentialField[] {
   return fields.map((field) => ({ ...field, purpose: readPurpose(field.id, field.endpoints) }));
 }
 
+export function integrationSecretHost(integrationId: string, fieldId: string) {
+  return `int:${integrationId}:${fieldId}`;
+}
+
 export function credentialCardBody(host: string, fields: CredentialField[]): string {
   return JSON.stringify({ host, fields });
 }

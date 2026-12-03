@@ -4,7 +4,7 @@ import { useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import type { HealthItem, MatrixRow } from "@/components/infra-board";
 
-const STAGES = ["Doc read", "Keys", "Plan", "Generate", "Test in sandbox", "PR", "CI", "Merge", "Promote", "Fetching data / Running"] as const;
+const STAGES = ["Doc read", "Keys", "Plan", "Generate", "Test in sandbox", "PR", "CI", "Merge", "Promote", "Watching production"] as const;
 
 const NODES = [
   { id: "openrouter", name: "OpenRouter", role: "Plans the run" },
@@ -22,8 +22,8 @@ export function nodeForPhase(phase: string) {
   if (phase === "Doc read" || phase === "Plan") return "openrouter";
   if (phase === "Keys") return "gateway";
   if (phase === "Generate" || phase === "Test in sandbox") return "sandbox";
-  if (phase === "PR" || phase === "CI" || phase === "Merge") return "github";
-  if (phase === "Promote") return "functions";
+  if (phase === "PR" || phase === "CI" || phase === "Merge" || phase === "Waiting for GitHub") return "github";
+  if (phase === "Promote" || phase === "Watching production") return "functions";
   if (phase === "Fetching data / Running") return "neon";
   return "workflow";
 }
@@ -90,11 +90,14 @@ export function InfraDiagram({
                   />
                   <span className="text-sm font-semibold">{node.name}</span>
                   <span className="text-xs text-muted-foreground">{node.role}</span>
-                  {here.map((row) => (
-                    <span key={row.id} className="mt-1 w-fit rounded-full px-2 py-0.5 text-[11px] font-semibold text-white" style={{ background: COLORS[rows.indexOf(row) % COLORS.length] }}>
-                      {row.name}: {activity && rows.length === 1 ? activity : row.phase}
-                    </span>
-                  ))}
+                  {here.map((row) => {
+                    const label = `${row.name}: ${activity && rows.length === 1 ? activity : row.phase}`;
+                    return (
+                      <span key={row.id} title={label} className="mt-1 block max-w-full truncate whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold text-white" style={{ background: COLORS[rows.indexOf(row) % COLORS.length] }}>
+                        {label}
+                      </span>
+                    );
+                  })}
                 </button>
                 {index < NODES.length - 1 ? (
                   <span className="relative hidden h-1 w-6 shrink-0 overflow-hidden rounded-full bg-border md:block" aria-hidden="true">

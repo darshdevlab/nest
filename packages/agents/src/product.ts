@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Alert, ProductRow, Run, RunProduct, Store } from "@nest/db";
 import { GatewayError } from "@nest/gateway";
-import { credentialCardBody, credentialFieldsFromDocs, type CredentialField } from "./credentials";
+import { credentialCardBody, credentialFieldsFromDocs, integrationSecretHost, type CredentialField } from "./credentials";
 import { integrationPullRequest, planPullDetail } from "./sample-pr";
 import { ROSTER } from "./roster";
 import { simulationPlan } from "./simulate";
@@ -185,23 +185,54 @@ function liveMonitor(syncedAt: string): RunProduct["monitor"] {
   };
 }
 
+function docsLookRead(text: string) {
+  return /\b(GET|POST|PUT|PATCH|DELETE|HEAD)\s+\//i.test(text);
+}
+
+const UNREAD_DOCS = "Docs have not been read yet.";
+
+async function fetchDocs(url: string): Promise<string | null> {
+  if (!/^https:\/\//i.test(url)) return null;
+  try {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(5000),
+      redirect: "follow",
+      headers: { accept: "text/plain, text/html" },
+    });
+    if (!response.ok) return null;
+    const text = await response.text();
+    const stripped = text
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return stripped.slice(0, 12000) || null;
+  } catch {
+    return null;
+  }
+}
+
 function buildProduct(approval: "auto" | "ask", source: RunProduct["source"], gate: RunProduct["gate"], label: string): RunProduct {
+  const unread = !docsLookRead(source.text);
   return {
     approval,
     gate,
     source,
-    trd: TRD,
-    planSteps: planSteps(label),
-    endpoints: [
-      { method: "GET", path: "/users/me" },
-      { method: "GET", path: "/organization_memberships" },
-    ],
-    auth: "Bearer token in the Tool Gateway",
-    pagination: "Cursor pages, count 20",
-    fields: ["email", "seat", "role", "last active", "logins", "events"],
-    risk: "Read only. No POST, PUT, PATCH, or DELETE.",
-    hld: HLD,
-    lld: LLD,
+    trd: unread ? UNREAD_DOCS : TRD,
+    planSteps: unread ? [] : planSteps(label),
+    endpoints: unread
+      ? []
+      : [
+          { method: "GET", path: "/users/me" },
+          { method: "GET", path: "/organization_memberships" },
+        ],
+    auth: unread ? "" : "Bearer token in the Tool Gateway",
+    pagination: unread ? "" : "Cursor pages, count 20",
+    fields: unread ? [] : ["email", "seat", "role", "last active", "logins", "events"],
+    risk: unread ? "" : "Read only. No POST, PUT, PATCH, or DELETE.",
+    hld: unread ? "" : HLD,
+    lld: unread ? "" : LLD,
     docApproval: null,
     commits: [],
     pr: pull(gate === "done" || gate === "promote" ? "merged" : "open", label),
@@ -360,7 +391,7 @@ export async function startProductRun(
     app: "Calendly",
     name,
     docsUrl: input.docsUrl,
-    status: halted ? "Halted" : "Building",
+    status: halted ? "Halted" : "Starting",
     owner: input.owner,
     lastSync: null,
     host: "api.calendly.com",
@@ -372,11 +403,14 @@ export async function startProductRun(
     return run;
   }
   await recordSpend(store, run, "orchestrator");
+  const readLine = docsLookRead(input.source.text)
+    ? `I read the docs for ${name}.`
+    : `I have the docs link for ${name}. I have not read that page yet.`;
   await talk(
     store,
     run,
     "orchestrator",
-    `I read the docs for ${name}. This is a Calendly integration. Before I plan it, four questions. Which data should we sync: users, memberships, or both? Which scopes do you want? How often should it sync? And should I wait for you before build, merge, and production, or run those automatically?`,
+    `${readLine} This is a Calendly integration. Before I plan it, four questions. Which data should we sync: users, memberships, or both? Which scopes do you want? How often should it sync? And should I wait for you before build, merge, and production, or run those automatically?`,
   );
   await talk(
     store,
@@ -405,6 +439,37 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
     run.state = "INTAKE";
     await store.saveRun(run);
     return run;
+  }
+  if (!docsLookRead(product.source.text)) {
+    const url = product.source.kind === "url" ? product.source.label : "";
+    const fetched = url ? await fetchDocs(url) : null;
+    const messages = await store.listMessages(run.userId, run.id);
+    if (!fetched || !docsLookRead(fetched)) {
+      if (!messages.some((message) => message.body.includes("I have not read that docs page yet"))) {
+        await talk(store, run, "orchestrator", "I have not read that docs page yet. Paste the documentation, then press Ready to build again.");
+      }
+      product.trd = UNREAD_DOCS;
+      product.hld = "";
+      product.lld = "";
+      product.endpoints = [];
+      product.planSteps = [];
+      product.gate = "brief";
+      run.state = "INTAKE";
+      await store.saveRun(run);
+      return run;
+    }
+    product.source = { ...product.source, text: fetched };
+    product.trd = TRD;
+    product.hld = HLD;
+    product.lld = LLD;
+    product.endpoints = [
+      { method: "GET", path: "/users/me" },
+      { method: "GET", path: "/organization_memberships" },
+    ];
+    product.auth = "Bearer token in the Tool Gateway";
+    product.pagination = "Cursor pages, count 20";
+    product.risk = "Read only. No POST, PUT, PATCH, or DELETE.";
+    if (!product.planSteps.length) product.planSteps = planSteps(await integrationLabel(store, run));
   }
   run.sandbox = { ok: false, simulated: run.simulated, logs: [] };
   const fields = credentialFieldsFromDocs(`${product.source.text}\n${product.auth}`);
@@ -445,8 +510,7 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
     (field) =>
       !secrets.some(
         (secret) =>
-          secret.host === `${credHost}#${field.id}` ||
-          ((field.id === "token" || field.id === "api-key" || field.id === "personal-access-token") && secret.host === credHost),
+          secret.host === integrationSecretHost(run.integrationId, field.id),
       ),
   );
   if (missing.length) {

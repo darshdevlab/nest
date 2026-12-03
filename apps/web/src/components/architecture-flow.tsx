@@ -58,9 +58,9 @@ export function ArchitectureFlow({
   return (
     <div className="flex flex-col gap-4" data-testid="architecture-panel">
       <h2 className="text-sm font-semibold">Architecture for {name}</h2>
-      <ol className="flex flex-col gap-2 md:flex-row md:items-stretch md:gap-0">
+      <ol className="flex flex-col gap-2 xl:flex-row xl:items-stretch xl:gap-0">
         {NODES.map((node, index) => (
-          <li key={node.name} className="flex min-w-0 flex-1 flex-col md:flex-row md:items-center">
+          <li key={node.name} className="flex min-w-0 flex-1 flex-col xl:flex-row xl:items-center">
             <article className="flex min-w-0 flex-1 flex-col gap-1 rounded-2xl border border-border bg-card px-3 py-3">
               <span className="flex size-8 items-center justify-center rounded-lg bg-tint text-primary">{node.icon}</span>
               <p className="text-sm font-semibold">{index === 0 ? source : node.name}</p>
@@ -68,7 +68,7 @@ export function ArchitectureFlow({
               <p className="text-xs font-semibold text-primary">In the path</p>
             </article>
             {index < NODES.length - 1 ? (
-              <span className="mx-auto my-1 h-4 w-px bg-border md:mx-1 md:h-px md:w-4" aria-hidden="true" />
+              <span className="mx-auto my-1 h-4 w-px bg-border xl:mx-1 xl:h-px xl:w-4" aria-hidden="true" />
             ) : null}
           </li>
         ))}

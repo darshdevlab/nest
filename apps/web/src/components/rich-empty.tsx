@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { AlertBody, alertHeading } from "@/components/alert-copy";
 import { IntegrateNewButton } from "@/components/integrate-new-button";
 import { api } from "@/lib/api";
 
@@ -15,7 +16,7 @@ export function RichEmpty({
 }) {
   const [health, setHealth] = useState<Array<{ id: string; name: string; status: string; latencyMs: number | null }>>([]);
   const [spend, setSpend] = useState<string>("$0.00");
-  const [alerts, setAlerts] = useState<Array<{ id: string; message: string }>>([]);
+  const [alerts, setAlerts] = useState<Array<{ id: string; kind?: string; message: string }>>([]);
 
   useEffect(() => {
     api<{ health?: Array<{ id: string; name: string; status: string; latencyMs: number | null }> }>("/api/infra")
@@ -27,7 +28,7 @@ export function RichEmpty({
         setSpend(`$${total.toFixed(2)}`);
       })
       .catch(() => setSpend("$0.00"));
-    api<Array<{ id: string; message: string }>>("/api/alerts")
+    api<Array<{ id: string; kind?: string; message: string }>>("/api/alerts")
       .then((rows) => setAlerts(rows.slice(0, 3)))
       .catch(() => setAlerts([]));
   }, []);
@@ -55,7 +56,15 @@ export function RichEmpty({
           <p className="text-sm font-semibold">Recent alerts</p>
           {alerts.length === 0 ? <p className="mt-1 text-sm text-muted-foreground">No alerts yet.</p> : (
             <ul className="mt-2 flex flex-col gap-1 text-sm text-muted-foreground">
-              {alerts.map((alert) => <li key={alert.id}>{alert.message}</li>)}
+              {alerts.map((alert) => {
+                const title = alertHeading(alert.kind, alert.message);
+                return (
+                  <li key={alert.id}>
+                    <p className="font-semibold text-foreground">{title}</p>
+                    <AlertBody message={alert.message} title={title} />
+                  </li>
+                );
+              })}
             </ul>
           )}
         </article>

@@ -20,6 +20,7 @@ export type Scenario = "happy" | "fix-loop" | "qa-reject" | "human-reject" | "de
 
 export type IntegrationStatus =
   | "Live"
+  | "Starting"
   | "Building"
   | "Waiting approval"
   | "Needs token"

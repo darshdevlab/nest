@@ -16,6 +16,7 @@ import { IntegrateNewButton } from "@/components/integrate-new-button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CloudEagleWordmark } from "@/components/wordmark";
 import { ApiError, api } from "@/lib/api";
+import { rememberProfile } from "@/lib/session-profile";
 
 const nav = [
   { href: "/integrations", label: "Integrations", icon: Plug, tour: "tour-integrations" },
@@ -74,6 +75,7 @@ export function AppShell({
       .then((session) => {
         setName(session.name);
         setEmail(session.email);
+        rememberProfile(session);
         setOrganization(session.organization);
         setRole(session.role);
         setLlm(session.llm);
@@ -149,7 +151,7 @@ export function AppShell({
             </span>
           </div>
         </div>
-        <nav className="nest-scroll flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-4 pt-4 pb-40" aria-label="Primary">
+        <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-4 py-4" aria-label="Primary">
           {nav.map((item) => {
             const Icon = item.icon;
             const isActive = item.href === active;

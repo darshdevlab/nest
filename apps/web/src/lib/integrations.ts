@@ -1,5 +1,6 @@
 export type IntegrationStatus =
   | "Live"
+  | "Starting"
   | "Building"
   | "Waiting approval"
   | "Needs token"

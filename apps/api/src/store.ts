@@ -21,6 +21,11 @@ export async function getBackend(): Promise<DatabaseBackend> {
       if (tail.length === 4) {
         await value.query("delete from ctl.api_tokens where right(hint, 4) = $1", [tail]).catch(() => undefined);
       }
+      await value
+        .query(
+          "delete from ctl.api_tokens where host = 'api.calendly.com' or host like 'api.calendly.com#%' or host = 'api.demo.nest' or host like 'api.demo.nest#%'",
+        )
+        .catch(() => undefined);
       return value;
     });
     backend = backend.catch((error: unknown) => {

@@ -1,5 +1,6 @@
 import { resetMemoryStore } from "@nest/db";
 import { describe, expect, it } from "vitest";
+import { integrationSecretHost } from "./credentials";
 import { decideProduct, raiseBudgetHold, startProductRun } from "./product";
 
 const userId = "user_test";
@@ -9,8 +10,8 @@ const source = {
   text: "Calendly API\nGET /users/me\nGET /organization_memberships",
 };
 
-async function saveKey(store: ReturnType<typeof resetMemoryStore>) {
-  await store.saveSecret(userId, "api.calendly.com", "cipher", "••••9911");
+async function saveKey(store: ReturnType<typeof resetMemoryStore>, integrationId: string) {
+  await store.saveSecret(userId, integrationSecretHost(integrationId, "api-key"), "cipher", "••••9911");
 }
 
 async function saveProvider(store: ReturnType<typeof resetMemoryStore>) {
@@ -42,7 +43,17 @@ describe("product flow", () => {
     const asked = await store.listMessages(userId, waiting.id);
     expect(asked.some((message) => message.body.includes("Calendly API key, used to read users and memberships"))).toBe(true);
     expect(asked.some((message) => message.kind === "pr")).toBe(false);
-    await saveKey(store);
+    await saveKey(store, waiting.integrationId);
+    const other = await startProductRun(store, {
+      userId,
+      owner: "Tester",
+      name: "Calendly other",
+      approval: "auto",
+      source,
+      docsUrl: source.label,
+    });
+    const otherReady = await decideProduct(store, other, "ready", "Tester");
+    expect(otherReady.state).toBe("NEEDS_TOKEN");
     const { continueAfterCredentials } = await import("./product");
     const run = await continueAfterCredentials(store, waiting);
     expect(run.simulated).toBe(true);
@@ -104,7 +115,7 @@ describe("product flow", () => {
     });
     expect(started.state).toBe("INTAKE");
     await saveProvider(store);
-    await saveKey(store);
+    await saveKey(store, started.integrationId);
     const run = await decideProduct(store, started, "ready", "Tester");
     expect(run.state).toBe("G1");
     expect(run.product?.rows).toEqual([]);
@@ -132,7 +143,7 @@ describe("product flow", () => {
       docsUrl: source.label,
     });
     await saveProvider(store);
-    await saveKey(store);
+    await saveKey(store, started.integrationId);
     const run = await decideProduct(store, started, "ready", "Tester");
     const revised = await decideProduct(store, run, "request-changes", "Tester", "Also pull last active date");
     expect(revised.state).toBe("G1");

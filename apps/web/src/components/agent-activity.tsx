@@ -86,11 +86,19 @@ function RichText({ text }: { text: string }) {
   );
 }
 
-function StepRow({ item, live, phaseText }: { item: Step; live: boolean; phaseText: string }) {
+function oneLine(text: string) {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > 96 ? `${line.slice(0, 93)}...` : line;
+}
+
+function StepRow({ item, live, phaseText, forceOpen }: { item: Step; live: boolean; phaseText: string; forceOpen: boolean }) {
   const name = agentName(item.agent);
+  const [expanded, setExpanded] = useState(false);
+  const show = live || forceOpen || expanded;
+  const summary = oneLine(item.body);
   return (
-    <li className="flex min-w-0 flex-col gap-1 border-t border-border px-3 py-3 first:border-t-0">
-      <div className="flex flex-nowrap items-center gap-2 overflow-x-auto">
+    <li className="flex min-h-12 min-w-0 flex-col gap-1 border-t border-border px-3 py-2 first:border-t-0" data-testid="agent-step">
+      <button type="button" className="flex min-h-10 w-full items-center gap-2 text-left" onClick={() => setExpanded((value) => !value)} aria-expanded={show}>
         <span className={`shrink-0 ${live ? "agent-thinking" : ""}`} data-testid={live ? "agent-thinking" : undefined}>
           <AgentPortrait agentId={item.agent ?? "orchestrator"} size="step" />
         </span>
@@ -100,15 +108,16 @@ function StepRow({ item, live, phaseText }: { item: Step; live: boolean; phaseTe
           to Orchestrator
         </span>
         <span className="sr-only">{item.agent === "orchestrator" ? "Handoff from the Orchestrator" : "Handoff to the Orchestrator"}</span>
-        {!live ? <Check className="ml-auto size-4 shrink-0 text-primary" aria-hidden="true" data-testid="agent-check" /> : <span className="agent-dots ml-auto shrink-0" aria-hidden="true"><i /><i /><i /></span>}
-      </div>
+        {!show && summary ? <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{summary}</span> : <span className="min-w-0 flex-1" />}
+        {!live ? <Check className="size-4 shrink-0 text-primary" aria-hidden="true" data-testid="agent-check" /> : <span className="agent-dots shrink-0" aria-hidden="true"><i /><i /><i /></span>}
+      </button>
       {live ? <p className="text-xs font-semibold text-primary">{phaseText}</p> : null}
-      {item.body ? (
+      {show && item.body ? (
         <p className="break-words text-sm leading-6 text-foreground [overflow-wrap:anywhere]">
           <RichText text={item.body} />
         </p>
       ) : null}
-      {item.lesson ? (
+      {show && item.lesson ? (
         <p className="w-fit max-w-full rounded-full bg-tint px-2 py-1 text-xs font-semibold text-primary" data-testid="lesson-chip">
           <RichText text={item.lesson.replace(/^[^:]+:\s*/, "Learned: ")} />
         </p>
@@ -132,13 +141,13 @@ function AgentTimeline({ items, liveIndex }: { items: Step[]; liveIndex: number 
     return () => window.clearTimeout(timer);
   }, [liveId, reduce]);
 
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const current = liveIndex === null ? null : items[liveIndex];
   const phaseText = (PHASES[current?.agent ?? "orchestrator"] ?? ["Working"])[0] ?? "Working";
   const active = liveIndex !== null && !ready && !reduce;
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-border bg-card" data-testid="agent-activity">
+    <section className="shrink-0 overflow-visible rounded-2xl border border-border bg-card" data-testid="agent-activity">
       <button type="button" className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left" onClick={() => setOpen((value) => !value)} data-testid="agents-working" aria-expanded={open}>
         <span className="text-sm font-semibold">Agents working</span>
         <span className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
@@ -151,14 +160,12 @@ function AgentTimeline({ items, liveIndex }: { items: Step[]; liveIndex: number 
           {agentName(current.agent)}: {phaseText}
         </p>
       ) : null}
-      {open ? (
-        <ol>
-          {items.map((item, itemIndex) => {
-            const live = active && itemIndex === liveIndex;
-            return <StepRow key={item.id} item={live ? { ...item, body: "", lesson: undefined } : item} live={live} phaseText={phaseText} />;
-          })}
-        </ol>
-      ) : null}
+      <ol>
+        {items.map((item, itemIndex) => {
+          const live = active && itemIndex === liveIndex;
+          return <StepRow key={item.id} item={item} live={live} phaseText={phaseText} forceOpen={open} />;
+        })}
+      </ol>
     </section>
   );
 }
@@ -175,7 +182,13 @@ export function ChatStream({
   const [shown, setShown] = useState<string[]>([]);
   const ids = messages.map((message) => message.id);
   if (history.current === null && ids.length > 0) history.current = new Set(ids);
-  const nextId = history.current ? ids.find((id) => !history.current?.has(id) && !shown.includes(id)) ?? null : null;
+  const nextId = history.current
+    ? ids.find((id) => {
+        if (history.current?.has(id) || shown.includes(id)) return false;
+        const message = messages.find((item) => item.id === id);
+        return Boolean(message && (isStep(message) || message.kind === "lesson"));
+      }) ?? null
+    : null;
   const signature = ids.join("\n");
   useEffect(() => {
     if (!signature || !history.current) return;
@@ -190,7 +203,11 @@ export function ChatStream({
     }, 2200);
     return () => window.clearTimeout(timer);
   }, [signature, nextId, reduce]);
-  const visible = messages.filter((message) => Boolean(history.current?.has(message.id) || shown.includes(message.id)));
+  const visible = messages.filter((message) => {
+    if (history.current?.has(message.id) || shown.includes(message.id)) return true;
+    if (!history.current) return false;
+    return !isStep(message) && message.kind !== "lesson";
+  });
 
   const nodes: ReactNode[] = [];
   let buffer: Step[] = [];
