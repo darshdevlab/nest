@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { callModel, emptyReadDetail, gatherDocs, normaliseSpec, parseFiles, sanitiseGeneratedFiles, staticReview } from "./live";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { callModel, contractBaseUrl, emptyReadDetail, fetchInputUrl, gatherDocs, normaliseSpec, paginationContractTest, paginationFixtureResponse, parseFiles, sanitiseGeneratedFiles, staticReview } from "./live";
+
+const execFileAsync = promisify(execFile);
 
 describe("live agents", () => {
   it("reads cost and tokens from the OpenRouter usage report and falls back on failure", async () => {
@@ -195,5 +202,84 @@ describe("emptyReadDetail", () => {
   it("says the read worked when no users were mapped", () => {
     expect(emptyReadDetail(0)).toBe("The read worked and no records were found.");
     expect(emptyReadDetail(2)).toBe("2 users");
+  });
+});
+
+describe("pagination contract harness", () => {
+  it("reads string, URL, and Request inputs without assuming a .url property on URL", () => {
+    const href = "https://api.github.com/items?page=2";
+    expect(fetchInputUrl(href)).toBe(href);
+    expect(fetchInputUrl(new URL(href))).toBe(href);
+    expect(fetchInputUrl(new Request(href))).toBe(href);
+  });
+
+  it("keeps the documented GitHub base URL instead of a fake host", () => {
+    expect(contractBaseUrl("https://api.github.com/")).toBe("https://api.github.com");
+    const source = paginationContractTest("https://api.github.com");
+    expect(source).toContain('baseUrl: "https://api.github.com"');
+    expect(source).not.toContain("api.example.com");
+    expect(source).toContain("instanceof URL");
+    expect(source).toContain('rel="next"');
+    expect(source).toContain("{ id: 3 }");
+    expect(source).toContain("[{ id: 1 }, { id: 2 }, { id: 3 }]");
+  });
+
+  it("serves a Link header on page 1 and a third item on page 2", async () => {
+    const page1 = paginationFixtureResponse("https://api.github.com/items");
+    expect(page1.headers.get("link")).toMatch(/<https:\/\/api\.github\.com\/items\?page=2>; rel="next"/);
+    expect(await page1.json()).toEqual([{ id: 1 }, { id: 2 }]);
+    const page2 = paginationFixtureResponse(new URL("https://api.github.com/items?page=2"));
+    expect(await page2.json()).toEqual([{ id: 3 }]);
+  });
+
+  it("typechecks the injected test under tsc strict against a generated-style ApiClient", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "nest-pagination-"));
+    try {
+      const client = `export class ApiClient {
+  constructor(options: { token: string; baseUrl?: string; fetch?: typeof fetch; maxRetries?: number; sleep?: (ms: number) => Promise<void> }) {
+    if (options.baseUrl && options.baseUrl !== "https://api.github.com") {
+      throw new Error("Base URL must be https://api.github.com");
+    }
+  }
+  paginate<T>(_path: string): Promise<T[]> { return Promise.resolve([]); }
+}
+`;
+      await writeFile(join(dir, "package.json"), "{\"type\":\"module\",\"private\":true}");
+      await writeFile(join(dir, "client.ts"), client);
+      await writeFile(join(dir, "pagination.test.ts"), paginationContractTest("https://api.github.com"));
+      await writeFile(
+        join(dir, "vitest-shim.d.ts"),
+        `declare module "vitest" {
+  export const describe: (name: string, fn: () => void) => void;
+  export const it: (name: string, fn: () => void | Promise<void>) => void;
+  export const expect: { <T>(value: T): { resolves: { toEqual: (expected: unknown) => Promise<void> } } };
+}
+`,
+      );
+      await writeFile(join(dir, "tsconfig.json"), JSON.stringify({
+        compilerOptions: {
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          strict: true,
+          noEmit: true,
+          allowImportingTsExtensions: true,
+          verbatimModuleSyntax: true,
+          skipLibCheck: true,
+          lib: ["ES2022", "DOM"],
+        },
+        include: ["*.ts", "*.d.ts"],
+      }));
+      const tsc = join(process.cwd(), "node_modules/typescript/bin/tsc");
+      try {
+        await execFileAsync(tsc, ["-p", "tsconfig.json", "--pretty", "false"], { cwd: dir });
+      } catch (error) {
+        const result = error as { stdout?: string | Buffer; stderr?: string | Buffer; message: string };
+        const out = `${result.stdout?.toString() ?? ""}\n${result.stderr?.toString() ?? ""}`.trim();
+        throw new Error(out || result.message);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

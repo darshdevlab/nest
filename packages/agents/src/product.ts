@@ -1001,6 +1001,8 @@ interface LiveState {
   liveRead?: SandboxReport;
   /** Why the last live read failed, fed to the Developer on the next repair. Never holds the token. */
   liveFailure?: string;
+  /** Last sandbox typecheck, vitest, and contract failure lines, kept across a repair-cap retry. */
+  lastSandboxFailures?: string[];
   loops: number;
   models: Record<string, string>;
 }
@@ -1278,18 +1280,36 @@ export function prepareSandboxRetry(state: {
   return false;
 }
 
+export function sandboxFailureDetails(
+  failures: string[],
+  contract?: { checks?: Array<{ name: string; pass: boolean; detail: string }>; error?: string | null } | null,
+  extras: string[] = [],
+): string[] {
+  const details: string[] = [];
+  const seen = new Set<string>();
+  const push = (item?: string | null) => {
+    const text = String(item ?? "").replace(/\s+/g, " ").trim();
+    if (!text || seen.has(text)) return;
+    seen.add(text);
+    details.push(text);
+  };
+  for (const item of failures) push(item);
+  for (const item of extras) push(item);
+  for (const check of contract?.checks ?? []) {
+    if (!check.pass) push(`${check.name} (${check.detail || "failed"})`);
+  }
+  push(contract?.error ?? null);
+  return details;
+}
+
 /** Always include the real failure text. Never end this sentence at a bare colon. */
 export function sandboxFailureMessage(
   loops: number,
   failures: string[],
   contract?: { checks?: Array<{ name: string; pass: boolean; detail: string }>; error?: string | null } | null,
+  extras: string[] = [],
 ): string {
-  const details = failures.map((item) => item.trim()).filter(Boolean);
-  if (!details.length && contract) {
-    details.push(...(contract.checks ?? []).filter((check) => !check.pass).map((check) => `${check.name} (${check.detail})`));
-    if (contract.error) details.push(contract.error);
-  }
-  const text = details.join("; ").slice(0, 400) || "the last sandbox run reported failures without a detailed message.";
+  const text = sandboxFailureDetails(failures, contract, extras).join("; ").slice(0, 800) || "the last sandbox run reported failures without a detailed message.";
   return `Sandbox tests still fail after ${loops} repair loops: ${text}`;
 }
 
@@ -1319,14 +1339,13 @@ async function liveBuild(store: Store, run: Run, deadline = Date.now() + 280_000
   prepareSandboxRetry(state);
   let failures: string[] = state.liveFailure ? [`Live read against the real API failed: ${state.liveFailure}`] : [];
   if (!failures.length && state.contract && state.contract.ok !== true) {
-    failures = [
-      ...state.contract.checks.filter((check) => !check.pass).map((check) => `${check.name} (${check.detail})`),
-      ...(state.contract.error ? [state.contract.error] : []),
-    ];
+    failures = sandboxFailureDetails([], state.contract, state.lastSandboxFailures);
+  } else if (!failures.length) {
+    failures = sandboxFailureDetails([], null, state.lastSandboxFailures);
   }
   while (!state.contract?.ok) {
     if (state.files?.length && state.contract && state.loops >= (state.liveFailure ? 5 : 3)) {
-      return liveStop(store, run, sandboxFailureMessage(state.loops, failures, state.contract));
+      return liveStop(store, run, sandboxFailureMessage(state.loops, failures, state.contract, state.lastSandboxFailures));
     }
     if (!state.files?.length || state.contract) {
       run.state = "BUILD";
@@ -1379,9 +1398,13 @@ async function liveBuild(store: Store, run: Run, deadline = Date.now() + 280_000
     const report = await runInSandbox({ files: state.files!, spec, mode: "contract" });
     state.contract = report;
     product.sandboxLogs = [...report.logs.slice(-12), ...(report.error ? [`error ${report.error}`] : [])];
-    const failed = [...report.checks.filter((check) => !check.pass).map((check) => `${check.name} (${check.detail})`), ...(report.error ? [report.error] : [])];
+    const failed = sandboxFailureDetails(
+      [...report.checks.filter((check) => !check.pass).map((check) => `${check.name} (${check.detail})`), ...(report.error ? [report.error] : [])],
+      report,
+    );
     const staticFailed = state.review.filter((check) => !check.pass).map((check) => `${check.name} (${check.detail})`);
-    failures = [...failed, ...staticFailed];
+    failures = sandboxFailureDetails(failed, report, staticFailed);
+    state.lastSandboxFailures = failures;
     if (report.error && /credentials are not available|Sandbox failed|quota|limit/i.test(report.error) && !report.checks.length) {
       return liveStop(store, run, `Vercel Sandbox did not start: ${report.error}`);
     }

@@ -554,4 +554,30 @@ describe("sandbox retry after a repair cap", () => {
     expect(sandboxFailureMessage(3, ["Followed page 2 (page=2)", "Mapped users (0 users)"])).toContain("Followed page 2 (page=2); Mapped users (0 users)");
     expect(sandboxFailureMessage(3, [])).toBe("Sandbox tests still fail after 3 repair loops: the last sandbox run reported failures without a detailed message.");
   });
+
+  it("includes typecheck and vitest text even when the failures array is empty", () => {
+    const message = sandboxFailureMessage(3, [], {
+      checks: [
+        { name: "Typecheck (tsc strict)", pass: false, detail: "gen/pagination.test.ts(7,69): error TS2339: Property 'url' does not exist on type 'URL | Request'." },
+        { name: "Generated tests (vitest)", pass: false, detail: "TypeError: Base URL must be https://api.github.com" },
+        { name: "Mapped users", pass: true, detail: "The read worked and no records were found." },
+      ],
+      error: null,
+    });
+    expect(message.startsWith("Sandbox tests still fail after 3 repair loops: ")).toBe(true);
+    expect(message.endsWith(":")).toBe(false);
+    expect(message).toContain("Typecheck (tsc strict)");
+    expect(message).toContain("TS2339");
+    expect(message).toContain("Base URL must be https://api.github.com");
+  });
+
+  it("uses saved tester failures when the in-memory list was cleared by a retry reset", () => {
+    const message = sandboxFailureMessage(3, [], { checks: [], error: null }, [
+      "Typecheck (tsc strict) (gen/client.test.ts(33,3): error TS1128: Declaration or statement expected)",
+      "Generated tests (vitest) (Transform failed gen/client.test.ts:33:2: ERROR: Unexpected )",
+    ]);
+    expect(message).toContain("TS1128");
+    expect(message).toContain("Unexpected )");
+    expect(message.endsWith(":")).toBe(false);
+  });
 });

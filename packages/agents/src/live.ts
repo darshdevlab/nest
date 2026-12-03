@@ -262,13 +262,58 @@ export function sanitiseGeneratedFiles(files: LiveFile[]): LiveFile[] {
   });
 }
 
-export const PAGINATION_CONTRACT_TEST = `import { describe, expect, it } from "vitest";
+/** Read the request URL from any fetch() input. A URL object has href, not url, so this must narrow first. */
+export function fetchInputUrl(input: RequestInfo | URL): string {
+  if (typeof input === "string") return input;
+  if (input instanceof URL) return input.href;
+  return input.url;
+}
+
+/** Vendor origin the generated client will accept. Never substitute a fake host such as api.example.com. */
+export function contractBaseUrl(baseUrl: string): string {
+  const raw = String(baseUrl ?? "").trim();
+  try {
+    const url = new URL(raw);
+    if (url.protocol === "https:" || url.protocol === "http:") {
+      const path = url.pathname.replace(/\/$/, "");
+      return `${url.origin}${path === "/" ? "" : path}`;
+    }
+  } catch {
+    /* fall through */
+  }
+  return raw;
+}
+
+/** Page 1 serves two items and a rel=next Link header. Page 2 serves the third item. */
+export function paginationFixtureResponse(input: RequestInfo | URL): Response {
+  const url = new URL(fetchInputUrl(input));
+  if (url.searchParams.get("page") === "2") {
+    return new Response(JSON.stringify([{ id: 3 }]), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  const next = new URL(url);
+  next.searchParams.set("page", "2");
+  return new Response(JSON.stringify([{ id: 1 }, { id: 2 }]), {
+    status: 200,
+    headers: { "content-type": "application/json", link: `<${next.toString()}>; rel="next"` },
+  });
+}
+
+/** Harness-injected pagination test. Uses the documented base URL so a strict client will construct. */
+export function paginationContractTest(baseUrl: string): string {
+  const origin = contractBaseUrl(baseUrl);
+  return `import { describe, expect, it } from "vitest";
 import { ApiClient } from "./client.ts";
+
+function fetchInputUrl(input: RequestInfo | URL): string {
+  if (typeof input === "string") return input;
+  if (input instanceof URL) return input.href;
+  return input.url;
+}
 
 describe("pagination fixture", () => {
   it("follows a real page 2 from the Link header and expects only the items the mock returns", async () => {
     const fetchImpl = async (input: RequestInfo | URL) => {
-      const url = new URL(typeof input === "string" ? input : input.url);
+      const url = new URL(fetchInputUrl(input));
       if (url.searchParams.get("page") === "2") {
         return new Response(JSON.stringify([{ id: 3 }]), { status: 200, headers: { "content-type": "application/json" } });
       }
@@ -279,11 +324,14 @@ describe("pagination fixture", () => {
         headers: { "content-type": "application/json", link: "<" + next.toString() + '>; rel="next"' },
       });
     };
-    const client = new ApiClient({ token: "t", baseUrl: "https://api.example.com", fetch: fetchImpl, maxRetries: 0, sleep: async () => {} });
+    const client = new ApiClient({ token: "t", baseUrl: ${JSON.stringify(origin)}, fetch: fetchImpl, maxRetries: 0, sleep: async () => {} });
     await expect(client.paginate("/items")).resolves.toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
   });
 });
 `;
+}
+
+export const PAGINATION_CONTRACT_TEST = paginationContractTest("https://api.github.com");
 
 export function emptyReadDetail(count: number, extra = "") {
   if (count > 0) return extra ? `${count} users, ${extra}` : `${count} users`;
@@ -522,7 +570,7 @@ Write exactly these four files:
    export interface UsageRow { userId: string; email: string; metric: string; value: number }
    export async function readAll(client: ApiClient, options?: { maxPages?: number }): Promise<{ users: UserRow[]; usage: UsageRow[]; counts: Record<string, number> }>
    It reads the current user, then the organization members or users (passing required filters from earlier responses), then the usage signal, and maps them into rows. counts holds how many records each endpoint returned.
-4. client.test.ts: vitest tests with a fake fetch covering the auth header, pagination across two pages, one 429 then success, and an error status. In the pagination test the fixture must serve a real page 2: page 1 includes a next cursor or a Link header with rel="next", and the page 2 response body has the remaining items. The expected list is exactly the items from page 1 plus the items from page 2, in that order. Never expect an item the mock does not return. A short first page with no Link header and no next cursor ends pagination, so a test that expects page 2 after it is wrong. If the response is a JSON array, that array is the item list.
+4. client.test.ts: vitest tests with a fake fetch covering the auth header, pagination across two pages, one 429 then success, and an error status. In the pagination test the fixture must serve a real page 2: page 1 includes a next cursor or a Link header with rel="next", and the page 2 response body has the remaining items. The expected list is exactly the items from page 1 plus the items from page 2, in that order. Never expect an item the mock does not return. A short first page with no Link header and no next cursor ends pagination, so a test that expects page 2 after it is wrong. If the response is a JSON array, that array is the item list. The file must be valid TypeScript that passes tsc --strict. Do not leave truncated functions, extra closing parentheses, or other syntax errors in client.test.ts. The sandbox also injects pagination.test.ts against the documented baseUrl, for example https://api.github.com. ApiClient must accept that documented base URL; do not reject it.
 Quality bar, checked in the sandbox: the files must pass tsc --strict, the tests must pass with vitest run, and the code runs against responses shaped like the documented examples.
 - Never import a file from itself. Every call must match the callee's signature exactly; if sync.ts passes maxPages, the resources.ts functions must accept an optional maxPages and pass it to paginate.
 - In sync.ts, a per member or per item usage read that returns 403 or 404 means that one record is not visible to this token: log a warning, count it as no usage for that member, and continue. The first read and the member list read still throw.
@@ -727,17 +775,17 @@ export async function runInSandbox(input: {
         };
   const { Sandbox } = await import("@vercel/sandbox");
   let box: Awaited<ReturnType<typeof Sandbox.create>> | null = null;
+  const preChecks: SandboxReport["checks"] = [];
   try {
     box = await Sandbox.create({ timeout: 5 * 60 * 1000, resources: { vcpus: 1 }, persistent: false, networkPolicy: networkPolicy as never });
     const writes = [
       ...input.files.map((file) => ({ path: `/vercel/sandbox/gen/${file.name}`, content: Buffer.from(file.body) })),
-      ...(input.mode === "contract" ? [{ path: "/vercel/sandbox/gen/pagination.test.ts", content: Buffer.from(PAGINATION_CONTRACT_TEST) }] : []),
+      ...(input.mode === "contract" ? [{ path: "/vercel/sandbox/gen/pagination.test.ts", content: Buffer.from(paginationContractTest(input.spec.baseUrl)) }] : []),
       { path: "/vercel/sandbox/harness.mjs", content: Buffer.from(sandboxHarness(input.spec, input.mode)) },
       { path: "/vercel/sandbox/package.json", content: Buffer.from('{"type":"module","private":true}') },
       { path: "/vercel/sandbox/tsconfig.json", content: Buffer.from(SANDBOX_TSCONFIG) },
     ];
     await box.writeFiles(writes);
-    const preChecks: SandboxReport["checks"] = [];
     if (input.mode === "contract") {
       const install = await box.runCommand(
         "sh",
@@ -766,16 +814,23 @@ export async function runInSandbox(input: {
     const stdout = await finished.stdout();
     const stderr = await finished.stderr();
     if (input.token && (stdout.includes(input.token) || stderr.includes(input.token))) {
-      return { ...empty, error: "Token leaked into sandbox output. Result discarded." };
+      return { ...empty, checks: preChecks, error: "Token leaked into sandbox output. Result discarded." };
     }
     const line = stdout.split("\n").find((item) => item.startsWith("NEST_RESULT "));
-    if (!line) return { ...empty, error: `The generated code did not run. ${stderr.slice(-700)}`.trim() };
+    if (!line) {
+      return {
+        ...empty,
+        checks: preChecks,
+        ok: false,
+        error: `The generated code did not run. ${stderr.slice(-700)}`.trim(),
+      };
+    }
     const report = JSON.parse(line.slice("NEST_RESULT ".length)) as SandboxReport;
     report.checks = [...preChecks, ...report.checks];
     report.ok = report.ok && preChecks.every((check) => check.pass);
     return report;
   } catch (error) {
-    return { ...empty, error: error instanceof Error ? error.message.slice(0, 400) : "Sandbox failed." };
+    return { ...empty, checks: preChecks, error: error instanceof Error ? error.message.slice(0, 400) : "Sandbox failed." };
   } finally {
     // Throwaway box: delete it and any snapshot so Hobby snapshot storage never fills up.
     await box?.stop().catch(() => undefined);
