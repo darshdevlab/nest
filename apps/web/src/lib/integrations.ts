@@ -3,5 +3,6 @@ export type IntegrationStatus =
   | "Building"
   | "Waiting approval"
   | "Needs token"
+  | "Waiting for GitHub"
   | "Failing"
   | "Halted";

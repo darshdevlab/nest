@@ -1,17 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { EmptyState } from "@/components/empty-state";
+import { RichEmpty } from "@/components/rich-empty";
 import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
 import { formatSync } from "@/lib/format";
 
 interface Monitor {
   lastSync: string | null;
-  successRate: number;
-  latencyP95: number;
+  successRate: number | null;
+  latencyP95: number | null;
   recordsSynced: number;
-  errorRate: number;
+  errorRate: number | null;
   nextSync: string;
   history: Array<{ at: string; status: string; latencyMs: number; records: number }>;
 }
@@ -42,7 +42,13 @@ export function MonitoringView() {
     <div className="flex w-full flex-col gap-4" data-testid="monitoring-page" data-tour="tour-monitoring">
       {error ? <p className="text-sm text-error-text">{error}</p> : null}
       {rows === null && !error ? <div className="h-32 animate-pulse rounded-2xl bg-muted" /> : null}
-      {rows && rows.length === 0 ? <EmptyState title="No integrations to watch" body="Start an integration and its health shows up here." /> : null}
+      {rows && rows.length === 0 ? (
+        <RichEmpty
+          title="No integrations to watch"
+          body="Platform health stays here. Add an integration and its sync, latency, and errors will fill the rows below."
+          preview={["Integration health", "Success rate", "Latency", "Row count"]}
+        />
+      ) : null}
       <div className="grid gap-4 xl:grid-cols-2">
         {rows?.map((row) => (
           <article key={row.integration.id} className="rounded-2xl border border-border bg-card p-4" data-testid="monitoring">
@@ -63,11 +69,11 @@ export function MonitoringView() {
                 </div>
                 <div>
                   <dt className="text-muted-foreground">Success rate</dt>
-                  <dd>{Math.round(row.monitor.successRate * 100)}%</dd>
+                  <dd>{row.monitor.successRate === null ? "Not measured" : `${Math.round(row.monitor.successRate * 100)}%`}</dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground">Latency p95</dt>
-                  <dd>{row.monitor.latencyP95} ms</dd>
+                  <dd>{row.monitor.latencyP95 === null ? "Not measured" : `${row.monitor.latencyP95} ms`}</dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground">Records</dt>
@@ -75,7 +81,7 @@ export function MonitoringView() {
                 </div>
                 <div>
                   <dt className="text-muted-foreground">Error rate</dt>
-                  <dd>{Math.round(row.monitor.errorRate * 100)}%</dd>
+                  <dd>{row.monitor.errorRate === null ? "Not measured" : `${Math.round(row.monitor.errorRate * 100)}%`}</dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground">Next sync</dt>

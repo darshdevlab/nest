@@ -2,8 +2,9 @@
 
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Activity, Bell, Bot, ClipboardList, Database, KeyRound, Plug, Server } from "lucide-react";
+import { Activity, Bell, Bot, ClipboardList, Database, KeyRound, Menu, Plug, Server, X } from "lucide-react";
 import { motion } from "motion/react";
 import { cn } from "cn";
 import { NestMark } from "@/components/nest-mark";
@@ -51,6 +52,8 @@ export function AppShell({
   const [revision, setRevision] = useState(0);
   const [switching, setSwitching] = useState(false);
   const [unread, setUnread] = useState(0);
+  const [drawer, setDrawer] = useState(false);
+  const pathname = usePathname();
 
   useEffect(() => {
     let timer = 0;
@@ -97,6 +100,7 @@ export function AppShell({
       });
       setSimulation(body.enabled);
       setRevision((value) => value + 1);
+      if (/^\/integrations\/[^/]+/.test(pathname)) window.location.assign("/integrations");
       api<Array<{ read?: boolean }>>("/api/alerts")
         .then((rows) => setUnread(rows.filter((row) => row.read === false).length))
         .catch(() => setUnread(0));
@@ -111,6 +115,29 @@ export function AppShell({
     <SimulationProvider value={{ ready, simulation, revision, switching, llm, setSimulation: updateSimulation }}>
     <ToastProvider>
     <div data-mode={simulation ? "test" : "live"} className="flex h-dvh overflow-hidden border-t-[3px] border-primary">
+      {drawer ? (
+        <div className="fixed inset-0 z-40 md:hidden">
+          <button type="button" aria-label="Close menu" className="absolute inset-0 bg-[#142033]/40" onClick={() => setDrawer(false)} />
+          <aside className="relative flex h-dvh w-72 max-w-[85vw] flex-col bg-sidebar text-sidebar-foreground" data-testid="nav-drawer">
+            <div className="flex h-16 items-center justify-between px-4">
+              <span className="text-base font-semibold">Nest</span>
+              <button type="button" aria-label="Close menu" onClick={() => setDrawer(false)} className="flex size-8 items-center justify-center rounded-lg">
+                <X className="size-5" aria-hidden="true" />
+              </button>
+            </div>
+            <nav className="nest-scroll flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3" aria-label="Primary">
+              {nav.map((item) => (
+                <Link key={item.href} href={item.href} onClick={() => setDrawer(false)} className="flex h-10 items-center rounded-lg px-3 text-sm font-medium">
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+            <div className="border-t border-border p-3">
+              <ProfileMenu name={name} email={email} organization={organization} role={role} ready={ready && Boolean(name)} />
+            </div>
+          </aside>
+        </div>
+      ) : null}
       <aside className={cn("hidden h-dvh w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex", simulation && "shadow-[inset_3px_0_0_var(--primary)]")}>
         <div className="flex h-20 items-center gap-2 border-b border-border px-6">
           <NestMark size={32} />
@@ -143,11 +170,17 @@ export function AppShell({
             );
           })}
         </nav>
+        <div className="shrink-0 border-t border-border p-3">
+          <ProfileMenu name={name} email={email} organization={organization} role={role} ready={ready && Boolean(name)} />
+        </div>
       </aside>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-card/80 px-4 backdrop-blur md:px-8">
           <div className="flex items-center gap-3">
+            <button type="button" className="flex size-8 items-center justify-center rounded-lg md:hidden" aria-label="Open menu" data-testid="nav-menu" onClick={() => setDrawer(true)}>
+              <Menu className="size-5" aria-hidden="true" />
+            </button>
             <span className="md:hidden">
               <NestMark size={32} />
             </span>
@@ -171,36 +204,14 @@ export function AppShell({
             <ThemeToggle />
           </div>
         </header>
-        <nav className="flex gap-2 overflow-x-auto border-b border-border bg-card px-4 py-2 md:hidden" aria-label="Primary mobile">
-          {nav.map((item) => {
-            const isActive = item.href === active;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                data-tour={item.tour || undefined}
-                aria-current={isActive ? "page" : undefined}
-                className={cn(
-                  "shrink-0 rounded-lg px-3 py-2 text-sm font-medium",
-                  isActive ? "bg-tint text-primary" : "text-muted-foreground",
-                )}
-              >
-                {item.label}
-              </Link>
-            );
-          })}
-        </nav>
         <motion.div
-          className={bleed ? "nest-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden pb-60 md:pb-0" : "nest-scroll min-h-0 w-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pt-6 pb-28 md:px-8 md:pt-8 md:pb-16"}
+          className={bleed ? "nest-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden" : "nest-scroll min-h-0 w-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pt-6 pb-8 md:px-8 md:pt-8"}
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.28 }}
         >
           {children}
         </motion.div>
-      </div>
-      <div className="fixed bottom-0 left-0 z-20 w-full border-t border-border bg-sidebar px-4 py-3 md:w-64 md:border-r md:border-sidebar-border">
-        <ProfileMenu name={name} email={email} organization={organization} role={role} ready={ready && Boolean(name)} />
       </div>
       <ProductTour ready={ready} completed={tourCompleted} />
     </div>

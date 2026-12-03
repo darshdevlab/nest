@@ -13,6 +13,7 @@ export type RunState =
   | "NEEDS_HUMAN"
   | "NEEDS_TOKEN"
   | "NEEDS_KEY"
+  | "NEEDS_GITHUB"
   | "HALTED";
 
 export type Scenario = "happy" | "fix-loop" | "qa-reject" | "human-reject" | "demo-happy" | "demo-gate" | "product";
@@ -22,6 +23,7 @@ export type IntegrationStatus =
   | "Building"
   | "Waiting approval"
   | "Needs token"
+  | "Waiting for GitHub"
   | "Failing"
   | "Halted";
 
@@ -192,7 +194,7 @@ export interface AgentDecision {
 
 export interface RunProduct {
   approval: "auto" | "ask";
-  gate: "brief" | "credential" | "plan" | "merge" | "promote" | "done";
+  gate: "brief" | "credential" | "plan" | "build" | "github" | "merge" | "promote" | "done";
   source: ProductSource;
   trd: string;
   planSteps: Array<{ agent: string; title: string; detail: string }>;

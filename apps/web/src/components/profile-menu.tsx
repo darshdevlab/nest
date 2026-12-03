@@ -17,7 +17,7 @@ export function ProfileMenu({
   ready: boolean;
 }) {
   const [pending, setPending] = useState(false);
-  const [confirmLive, setConfirmLive] = useState(false);
+  const [confirmMode, setConfirmMode] = useState<"live" | "test" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { simulation, setSimulation } = useSimulation();
   const initials = name
@@ -61,7 +61,10 @@ export function ProfileMenu({
           type="button"
           data-testid="mode-test"
           aria-pressed={simulation}
-          onClick={() => void setSimulation(true)}
+          onClick={() => {
+            if (simulation) return;
+            setConfirmMode("test");
+          }}
           className={`flex h-8 items-center justify-center gap-1.5 rounded-md text-sm font-semibold ${simulation ? "bg-[#6d4cff] text-white" : "text-muted-foreground"}`}
         >
           <FlaskConical className="size-3.5" aria-hidden="true" data-testid={simulation ? "test-mode-badge" : undefined} />
@@ -73,7 +76,7 @@ export function ProfileMenu({
           aria-pressed={!simulation}
           onClick={() => {
             if (!simulation) return;
-            setConfirmLive(true);
+            setConfirmMode("live");
           }}
           className={`flex h-8 items-center justify-center rounded-md text-sm font-semibold ${simulation ? "text-muted-foreground" : "bg-[#2145ff] text-white"}`}
         >
@@ -120,25 +123,26 @@ export function ProfileMenu({
           {error}
         </p>
       ) : null}
-      {confirmLive ? (
+      {confirmMode ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#142033]/50 p-4" role="presentation">
           <div role="dialog" aria-modal="true" aria-labelledby="switch-live-title" className="w-full max-w-sm rounded-[12px] border border-border bg-card p-4">
-            <h2 id="switch-live-title" className="text-base font-semibold">Switch to Live?</h2>
+            <h2 id="switch-live-title" className="text-base font-semibold">{confirmMode === "live" ? "Switch to Live?" : "Switch to Test?"}</h2>
             <p className="mt-2 text-sm text-muted-foreground">Current integrations stay saved and will be waiting when you switch back.</p>
             <div className="mt-4 flex justify-end gap-2">
-              <button type="button" className="h-9 rounded-lg px-3 text-sm font-semibold" onClick={() => setConfirmLive(false)}>
+              <button type="button" className="h-9 rounded-lg px-3 text-sm font-semibold" onClick={() => setConfirmMode(null)}>
                 Cancel
               </button>
               <button
                 type="button"
-                data-testid="confirm-live"
-                className="h-9 rounded-lg bg-[#2145ff] px-3 text-sm font-semibold text-white"
+                data-testid={confirmMode === "live" ? "confirm-live" : "confirm-test"}
+                className={`h-9 rounded-lg px-3 text-sm font-semibold text-white ${confirmMode === "live" ? "bg-[#2145ff]" : "bg-[#6d4cff]"}`}
                 onClick={() => {
-                  setConfirmLive(false);
-                  void setSimulation(false);
+                  const next = confirmMode === "test";
+                  setConfirmMode(null);
+                  void setSimulation(next);
                 }}
               >
-                Switch to Live
+                {confirmMode === "live" ? "Switch to Live" : "Switch to Test"}
               </button>
             </div>
           </div>

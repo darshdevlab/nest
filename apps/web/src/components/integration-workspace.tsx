@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Lock, MoreHorizontal } from "lucide-react";
 import { ChatStream } from "@/components/agent-activity";
 import { AgentPortrait } from "@/components/agent-portrait";
+import { ArchitectureFlow } from "@/components/architecture-flow";
 import { DocumentList } from "@/components/document-sheet";
 import { activityFor, IntegrationPipeline, phaseFor, type HealthItem } from "@/components/infra-board";
 import { IntegrateNewButton } from "@/components/integrate-new-button";
@@ -42,6 +43,8 @@ interface ProductState {
   auth?: string;
   pagination?: string;
   risk?: string;
+  endpoints?: Array<{ method: string; path: string }>;
+  monitor?: { lastSync: string | null; recordsSynced: number; nextSync: string };
   sandboxLogs?: string[];
   docApproval?: { trd: string; hld: string; lld: string } | null;
   commits?: Array<{ id: string; url: string | null; agent: string; reason: string; at: string }>;
@@ -59,7 +62,7 @@ interface ProductState {
 }
 
 interface Detail {
-  integration: { id: string; app: string; name?: string; status: string; docsUrl: string; host?: string };
+  integration: { id: string; app: string; name?: string; status: string; docsUrl: string; host?: string; lastSync?: string | null };
   versions: Array<{ id: string; tag: string; active: boolean }>;
   product: ProductState | null;
   code: { files?: ProductFile[] } | null;
@@ -109,8 +112,12 @@ function GithubPanel({ product, hasRun }: { product: ProductState | null; hasRun
   return (
     <div data-testid="pull-request">
       <h2 className="text-sm font-semibold">GitHub</h2>
-      {!hasRun || !pr?.url ? (
-        <p className="mt-1 text-sm text-muted-foreground">A pull request appears when the run opens one on GitHub.</p>
+      {!pr?.url ? (
+        <p className="mt-1 text-sm text-muted-foreground">
+          {hasRun && product && !["brief", "credential", "plan"].includes(product.gate)
+            ? "Waiting for GitHub access to open the pull request. Ask your admin to connect GitHub in Settings."
+            : "A pull request appears when the run opens one on GitHub."}
+        </p>
       ) : (
         <div className="mt-2 flex flex-col gap-2 text-sm">
           {repoHref(pr.url) ? (
@@ -120,11 +127,10 @@ function GithubPanel({ product, hasRun }: { product: ProductState | null; hasRun
           )}
           <p className="text-muted-foreground">Branch {pr.branch}</p>
           <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold">{displayTitle(pr.title)}{pr.number ? ` #${pr.number}` : ""}</span>
             {pr.url ? (
-              <a className="font-semibold text-primary" href={pr.url} data-testid="pr-link">{displayTitle(pr.title)}{pr.number ? ` #${pr.number}` : ""}</a>
-            ) : (
-              <span className="font-semibold">{displayTitle(pr.title)}{pr.number ? ` #${pr.number}` : ""}</span>
-            )}
+              <a className="font-semibold text-primary" href={pr.url} data-testid="pr-link">View on GitHub</a>
+            ) : null}
             <StatusBadge status={pr.status} />
           </div>
           {pr.mergeSha && /^[a-f0-9]{7,40}$/i.test(pr.mergeSha) && repoHref(pr.url) ? (
@@ -212,15 +218,7 @@ export function IntegrationWorkspace({ id }: { id: string }) {
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
-  const [chips, setChips] = useState<Array<{ id: string; name: string; status: HealthItem["status"] }>>([
-    { id: "openrouter", name: "OpenRouter", status: "unknown" },
-    { id: "workflow", name: "Vercel Workflow", status: "unknown" },
-    { id: "gateway", name: "Tool Gateway", status: "unknown" },
-    { id: "sandbox", name: "Sandbox", status: "unknown" },
-    { id: "github", name: "GitHub", status: "unknown" },
-    { id: "functions", name: "Vercel Functions", status: "unknown" },
-    { id: "neon", name: "Neon", status: "unknown" },
-  ]);
+  const [health, setHealth] = useState<HealthItem[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [typedName, setTypedName] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -236,9 +234,7 @@ export function IntegrationWorkspace({ id }: { id: string }) {
   useEffect(() => {
     api<{ health?: HealthItem[] }>("/api/infra")
       .then((body) => {
-        if (body.health?.length) {
-          setChips(body.health.map((item) => ({ id: item.id, name: item.name, status: item.status })));
-        }
+        if (body.health?.length) setHealth(body.health);
       })
       .catch(() => undefined);
   }, [revision]);
@@ -247,12 +243,21 @@ export function IntegrationWorkspace({ id }: { id: string }) {
     if (!ready) return;
     let stop = false;
     load().catch((reason: Error) => {
-      if (!stop) setError(reason.message);
+      if (!stop) {
+        if (/not found/i.test(reason.message)) {
+          router.replace("/integrations");
+          return;
+        }
+        setError(reason.message);
+      }
     });
     const timer = window.setInterval(() => {
       load().catch((reason: Error) => {
         if (!stop) {
-          setDetail(null);
+          if (/not found/i.test(reason.message)) {
+            router.replace("/integrations");
+            return;
+          }
           setError(reason.message);
         }
       });
@@ -265,7 +270,14 @@ export function IntegrationWorkspace({ id }: { id: string }) {
 
   const run = detail?.runs.find((item) => item.id === detail.runId) ?? detail?.runs.at(-1) ?? null;
   const messages = useMemo(() => {
-    const server = detail?.chats ?? [];
+    const hasPullRequest = Boolean(detail?.product?.pr?.url);
+    const server = (detail?.chats ?? []).flatMap((message) => {
+      if (!hasPullRequest && (message.kind === "uat" || /ava\.patel|Sandbox UAT|success rate 98%|p95 140/.test(message.body))) return [];
+      if (!hasPullRequest && /GITHUB_TOKEN|nest-integrations-demo/.test(message.body)) {
+        return [{ ...message, body: "Waiting for GitHub access to open the pull request. Ask your admin to connect GitHub in Settings." }];
+      }
+      return [message];
+    });
     const extra = optimistic.filter((item) => !server.some((message) => message.body === item.body && message.role === "user"));
     return [...server, ...extra];
   }, [detail, optimistic]);
@@ -372,7 +384,7 @@ export function IntegrationWorkspace({ id }: { id: string }) {
             <p className="truncate text-xs text-muted-foreground">{detail.integration.app}</p>
           ) : null}
           <p className="text-xs text-muted-foreground" data-testid="run-state">
-            {run ? runLabel(run.state) : "Loading"}
+            {run ? (!product?.pr?.url && ["MONITOR", "G2", "MERGE", "ACTIVATE", "NEEDS_GITHUB"].includes(run.state) ? "Waiting for GitHub access to open the pull request" : runLabel(run.state)) : "Loading"}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -423,12 +435,12 @@ export function IntegrationWorkspace({ id }: { id: string }) {
               </Button>
             ) : null}
             {product?.gate === "plan" && run?.state === "G1" ? (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-col gap-2">
                 <Button type="button" data-testid="approve-plan" disabled={pending !== null} onClick={() => void act("approve-plan")}>
                   {pending === "approve-plan" ? "Approving" : "Approve plan"}
                 </Button>
                 <input
-                  className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-card px-3 text-sm"
+                  className="h-11 w-full rounded-lg border border-border bg-card px-3 text-sm"
                   data-testid="change-note"
                   placeholder="What should change?"
                   id="change-note"
@@ -436,6 +448,7 @@ export function IntegrationWorkspace({ id }: { id: string }) {
                 <Button
                   type="button"
                   variant="outline"
+                  className="w-full"
                   data-testid="request-changes"
                   disabled={pending !== null}
                   onClick={() => void act("request-changes", (document.getElementById("change-note") as HTMLInputElement | null)?.value ?? "")}
@@ -480,35 +493,28 @@ export function IntegrationWorkspace({ id }: { id: string }) {
         </div>
         )}
         architecture={(
-          <div data-testid="architecture-panel" className="flex flex-col gap-3">
-            <h2 className="text-sm font-semibold">Architecture for {integrationName}</h2>
-            {product ? (
-              <>
-                <ol className="flex flex-col gap-2">
-                  {product.planSteps.map((step, index) => (
-                    <li key={step.title} className="rounded-xl border border-border px-3 py-2">
-                      <p className="text-sm font-semibold">{index + 1}. {sanitizeUserCopy(step.title)}</p>
-                      <p className="text-sm text-muted-foreground">{displayPlanDetail(step.detail, integrationName)}</p>
-                    </li>
-                  ))}
-                </ol>
-                <p className="text-sm">{sanitizeUserCopy(product.auth ?? "")}</p>
-                <p className="text-sm text-muted-foreground">{sanitizeUserCopy(product.pagination ?? "")}</p>
-                <p className="text-sm text-muted-foreground">{sanitizeUserCopy(product.risk ?? "")}</p>
-                {product.hld ? <pre className="whitespace-pre-wrap text-sm text-muted-foreground">{sanitizeUserCopy(product.hld)}</pre> : null}
-              </>
-            ) : (
-              <p className="text-sm text-muted-foreground">Architecture appears after the plan.</p>
-            )}
-          </div>
+          product && !["brief", "credential", "plan"].includes(product.gate) ? (
+            <ArchitectureFlow
+              name={integrationName}
+              auth={sanitizeUserCopy(product.auth ?? "")}
+              pagination={sanitizeUserCopy(product.pagination ?? "")}
+              risk={sanitizeUserCopy(product.risk ?? "")}
+              endpoints={product.endpoints ?? []}
+            />
+          ) : (
+            <div data-testid="architecture-panel" className="rounded-2xl border border-dashed border-border px-4 py-8 text-sm text-muted-foreground">
+              Architecture appears after you approve the plan.
+            </div>
+          )
         )}
         documents={(
           <div>
             <DocumentList
+              inline
               docs={[
                 { id: "trd", title: "Requirements", body: product?.trd, approvedBy: product?.docApproval?.trd },
-                { id: "hld", title: "High-level design", body: product?.hld, approvedBy: product?.docApproval?.hld },
-                { id: "lld", title: "Low-level design", body: product?.lld, approvedBy: product?.docApproval?.lld },
+                { id: "hld", title: "High-level design", body: product && product.docApproval ? product.hld : undefined, approvedBy: product?.docApproval?.hld },
+                { id: "lld", title: "Low-level design", body: product && product.docApproval ? product.lld : undefined, approvedBy: product?.docApproval?.lld },
                 { id: "api", title: product?.source.label?.endsWith(".md") ? product.source.label : "API docs", body: product?.source.text, href: detail?.integration.docsUrl },
               ].filter((doc) => doc.href || doc.body)}
             />
@@ -530,11 +536,11 @@ export function IntegrationWorkspace({ id }: { id: string }) {
             <GithubPanel product={product} hasRun={Boolean(run)} />
             <div>
               <h2 className="text-sm font-semibold">Notifications</h2>
-              {(detail?.alerts ?? []).length === 0 ? (
+              {(detail?.alerts ?? []).filter((alert) => product?.pr?.url || (alert.kind !== "merged" && alert.kind !== "promoted" && !/merged|promoted|in production/i.test(alert.message))).length === 0 ? (
                 <p className="mt-1 text-sm text-muted-foreground">No notifications for this integration.</p>
               ) : (
                 <ul className="mt-2 flex flex-col gap-3 text-sm">
-                  {detail?.alerts?.map((alert) => {
+                  {detail?.alerts?.filter((alert) => product?.pr?.url || (alert.kind !== "merged" && alert.kind !== "promoted" && !/merged|promoted|in production/i.test(alert.message))).map((alert) => {
                     const title = alertHeading(alert.kind, alert.message);
                     return (
                       <li key={alert.id}>
@@ -549,16 +555,17 @@ export function IntegrationWorkspace({ id }: { id: string }) {
                 </ul>
               )}
             </div>
-            <button type="button" data-testid="delete-integration-panel" className="w-fit text-sm font-semibold text-error-text" onClick={openDelete}>
-              Delete integration
-            </button>
           </div>
         )}
         infra={(
           <IntegrationPipeline
+            name={integrationName}
             phase={phaseFor(detail?.integration.status, run?.state)}
-            activity={activityFor(phaseFor(detail?.integration.status, run?.state), product?.sandboxLogs ?? [])}
-            chips={chips}
+            activity={activityFor(phaseFor(detail?.integration.status, run?.state), product?.pr?.url ? product.sandboxLogs ?? [] : [], run?.state)}
+            health={health}
+            rowsSoFar={product?.pr?.url ? product.monitor?.recordsSynced ?? 0 : 0}
+            lastSync={product?.pr?.url ? product.monitor?.lastSync ?? detail?.integration.lastSync ?? null : null}
+            nextSync={product?.monitor?.nextSync && product.monitor.nextSync !== "In 15 minutes" ? product.monitor.nextSync : "Every hour"}
           />
         )}
         keys={(

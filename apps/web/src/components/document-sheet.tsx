@@ -80,8 +80,10 @@ export function DocumentReader({
 
 export function DocumentList({
   docs,
+  inline = false,
 }: {
   docs: Array<{ id: string; title: string; body?: string | null; href?: string | null; approvedBy?: string | null }>;
+  inline?: boolean;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const current = docs.find((doc) => doc.id === open);
@@ -101,7 +103,40 @@ export function DocumentList({
           </a>
         ) : null,
       )}
-      {current?.body ? <DocumentReader title={current.title} markdown={current.body} approvedBy={current.approvedBy} onClose={() => setOpen(null)} /> : null}
+      {current?.body && inline ? (
+        <article className="rounded-2xl border border-border bg-card p-4" data-testid="doc-reader">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold">{current.title}</h2>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                className="text-sm font-semibold text-primary"
+                onClick={() => {
+                  const blob = new Blob([`%PDF-1.1\n%%EOF\n${visibleDoc(current.title)}\n\n${visibleDoc(current.body ?? "")}`], { type: "application/pdf" });
+                  const url = URL.createObjectURL(blob);
+                  const link = document.createElement("a");
+                  link.href = url;
+                  link.download = `${current.title.replace(/\s+/g, "-").toLowerCase()}.pdf`;
+                  link.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                Download
+              </button>
+              <button type="button" className="text-sm font-semibold text-muted-foreground" onClick={() => setOpen(null)}>Close</button>
+            </div>
+          </div>
+          {current.approvedBy ? <p className="mb-2 text-xs font-semibold text-[#0b6b4f]">Approved by {current.approvedBy}</p> : null}
+          <div className="max-w-none text-sm leading-6">
+            {pages(current.body).map((block, index) => {
+              if (block.startsWith("# ")) return <h3 key={index} className="mt-4 text-base font-semibold first:mt-0">{block.slice(2)}</h3>;
+              if (block.startsWith("## ")) return <h4 key={index} className="mt-3 text-sm font-semibold">{block.slice(3)}</h4>;
+              return <p key={index} className="mt-2 whitespace-pre-wrap">{block}</p>;
+            })}
+          </div>
+        </article>
+      ) : null}
+      {current?.body && !inline ? <DocumentReader title={current.title} markdown={current.body} approvedBy={current.approvedBy} onClose={() => setOpen(null)} /> : null}
     </div>
   );
 }

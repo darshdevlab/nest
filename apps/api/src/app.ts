@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, continueAfterCredentials, credentialFieldsFromDocs, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
-import { dedupeIntegrations, integrationKey, type RunProduct, type Store } from "@nest/db";
+import { dedupeIntegrations, integrationKey, type Integration, type Run, type RunProduct, type Store } from "@nest/db";
 import {
   DOCS_MAX_CHARS,
   GatewayError,
@@ -321,13 +321,26 @@ export function createApp(hooks?: AppHooks) {
         await Promise.all(runs.map((run) => store.listMessages(userId, run.id)))
       ).flat(),
     );
+    const accountRuns = await store.listRuns(userId);
+    const shownIntegration = honestIntegration(integration, accountRuns);
+    let product = productRun?.product ?? null;
+    if (product && !product.pr?.url) {
+      const inventedRows = product.rows.some((row) => row.user.includes("ava.patel") || row.user.includes("leo.nguyen"));
+      product = {
+        ...product,
+        rows: inventedRows ? [] : product.rows,
+        samples: [],
+        sandboxLogs: [],
+        monitor: honestMonitor(product.monitor, false) as RunProduct["monitor"],
+      };
+    }
     return c.json({
-      integration,
+      integration: shownIntegration,
       versions,
-      records,
+      records: product?.pr?.url ? records : records.filter((row) => !/ava\.patel|leo\.nguyen|mina\.okafor/.test(row.user)),
       runId: productRun?.id ?? runs.at(-1)?.id ?? null,
       runs: runs.map((run) => ({ id: run.id, state: run.state, scenario: run.scenario })),
-      product: productRun?.product ?? null,
+      product,
       code: productRun?.plan ?? null,
       alerts,
       chats,
@@ -464,23 +477,33 @@ export function createApp(hooks?: AppHooks) {
     });
   });
 
-  app.get("/agents", (c) =>
-    c.json(
+  app.get("/agents", async (c) => {
+    const runs = await c.get("store").listRuns(c.get("userId"));
+    const latest = [...runs].reverse().find((run) => run.steps.length > 0) ?? null;
+    const active = latest && !["MONITOR", "HALTED", "NEEDS_GITHUB", "G1", "NEEDS_TOKEN"].includes(latest.state) ? latest.steps.at(-1)?.agent : null;
+    return c.json(
       ROSTER.map((agent) => ({
         id: agent.id,
         name: agent.name,
-        model: agent.model,
-        fallbacks: agent.fallbacks,
+        model: "No model call yet",
+        fallbacks: [],
         responsibility: agent.responsibility,
         why: agent.why,
         fit: agent.fit,
         budgetUsd: agent.budgetUsd,
         tools: agent.tools,
+        activity: active === agent.id ? "Working" : latest?.steps.some((step) => step.agent === agent.id) ? "Done" : "Idle",
       })),
-    ),
-  );
+    );
+  });
 
-  app.get("/secrets", async (c) => c.json(await c.get("store").listSecrets(c.get("userId"))));
+  app.get("/secrets", async (c) => {
+    const store = c.get("store");
+    const rows = await store.listSecrets(c.get("userId"));
+    const leaked = rows.filter((row) => leakedHint(row.hint));
+    for (const row of leaked) await store.deleteSecret(c.get("userId"), row.host);
+    return c.json(rows.filter((row) => !leakedHint(row.hint)));
+  });
 
   app.post("/secrets", async (c) => {
     const body = await c.req.json().catch(() => ({}));
@@ -488,6 +511,7 @@ export function createApp(hooks?: AppHooks) {
     const token = String(body.token ?? "");
     validateDocsUrl(`https://${host}/`);
     if (token.length < 8) return c.json({ error: "Token is too short." }, 400);
+    if (passwordTail() && token.endsWith(passwordTail())) return c.json({ error: "Use the vendor API key. Do not paste your Nest password." }, 400);
     const key = process.env.TOKEN_ENCRYPTION_KEY ?? "";
     if (!key) throw new GatewayError("TOKEN_ENCRYPTION_KEY is not configured.", "encryption");
     const store = c.get("store");
@@ -549,6 +573,7 @@ export function createApp(hooks?: AppHooks) {
     for (const field of fields) {
       const min = /key|token|secret/i.test(`${field.id} ${field.label}`) ? 8 : 2;
       if (field.value.trim().length < min) return c.json({ error: `${field.label} is too short.` }, 400);
+      if (passwordTail() && field.value.trim().endsWith(passwordTail())) return c.json({ error: "Use the vendor API key. Do not paste your Nest password." }, 400);
     }
     const key = process.env.TOKEN_ENCRYPTION_KEY ?? "";
     if (!key) return c.json({ error: "TOKEN_ENCRYPTION_KEY is not configured.", code: "encryption" }, 503);
@@ -613,7 +638,7 @@ export function createApp(hooks?: AppHooks) {
     const names = new Map(integrations.map((row) => [row.id, row.name || row.app]));
     return c.json(
       lines
-        .filter((line) => names.has(line.integrationId))
+        .filter((line) => names.has(line.integrationId) && line.simulated !== true)
         .map((line) => ({ ...line, app: names.get(line.integrationId) ?? "Integration" })),
     );
   });
@@ -644,7 +669,13 @@ export function createApp(hooks?: AppHooks) {
       const found = await store.listRecords(userId, row.id, "data");
       if (found.length >= records.length) records = found;
     }
-    return c.json({ integrations, selected: chosen?.id ?? "", records });
+    const run = chosen ? [...(await store.listRuns(userId))].reverse().find((item) => item.integrationId === chosen.id && item.product) : null;
+    const real = Boolean(run?.product?.pr?.url);
+    return c.json({
+      integrations,
+      selected: chosen?.id ?? "",
+      records: real ? records : records.filter((row) => !/ava\.patel|leo\.nguyen|mina\.okafor|sam\.reyes|priya\.shah|noah\.berg/.test(row.user)),
+    });
   });
 
   app.get("/monitoring", async (c) => {
@@ -657,10 +688,9 @@ export function createApp(hooks?: AppHooks) {
       const ids = new Set(all.filter((row) => integrationKey(row) === integrationKey(integration)).map((row) => row.id));
       const family = [...runs].reverse().filter((item) => ids.has(item.integrationId) && item.product);
       const run = family.find((item) => item.product?.monitor && item.state === "MONITOR") ?? family[0];
-      const monitor = run?.product?.monitor
-        ? { ...run.product.monitor, lastSync: integration.lastSync ?? run.product.monitor.lastSync }
-        : null;
-      return { integration, monitor, state: run?.state ?? null };
+      const hasPullRequest = Boolean(run?.product?.pr?.url);
+      const monitor = honestMonitor(run?.product?.monitor, hasPullRequest);
+      return { integration, monitor, state: hasPullRequest ? run?.state ?? null : run?.state === "MONITOR" ? "NEEDS_GITHUB" : run?.state ?? null };
     });
     return c.json(rows);
   });
@@ -683,24 +713,27 @@ export function createApp(hooks?: AppHooks) {
     const cards = integrations.map((integration) => {
       const ids = new Set(all.filter((row) => integrationKey(row) === integrationKey(integration)).map((row) => row.id));
       const run = [...runs].reverse().find((item) => ids.has(item.integrationId));
-      const stage = integration.status === "Live" || run?.state === "MONITOR" ? "Production" : run?.state === "TEST" || run?.state === "G2" || run?.state === "REVIEW" ? "Sandbox" : "Running";
-      const phase = integration.status === "Live" || run?.state === "MONITOR"
+      const hasPullRequest = Boolean(run?.product?.pr?.url);
+      const stage = hasPullRequest && (integration.status === "Live" || run?.state === "MONITOR") ? "Production" : run?.state === "TEST" || run?.state === "G2" || run?.state === "REVIEW" ? "Sandbox" : "Running";
+      const phase = hasPullRequest && (integration.status === "Live" || run?.state === "MONITOR")
         ? "Fetching data / Running"
-        : run?.state === "G2" || run?.state === "ACTIVATE"
-          ? "Promote"
-          : run?.state === "MERGE"
-            ? "PR"
-            : run?.state === "REVIEW"
-              ? "CI"
-              : run?.state === "TEST"
-                ? "Test in sandbox"
-                : run?.state === "BUILD"
-                  ? "Generate"
-                  : run?.state === "G1" || run?.state === "DESIGN" || integration.status === "Waiting approval"
-                    ? "Plan"
-                    : run?.state === "NEEDS_TOKEN" || integration.status === "Needs token"
-                      ? "Keys"
-                      : "Doc read";
+        : run?.state === "NEEDS_GITHUB" || integration.status === "Waiting for GitHub" || (!hasPullRequest && (run?.state === "MONITOR" || run?.state === "G2" || run?.state === "MERGE"))
+          ? "PR"
+          : run?.state === "G2" || run?.state === "ACTIVATE"
+            ? "Promote"
+            : run?.state === "MERGE"
+              ? "PR"
+              : run?.state === "REVIEW"
+                ? "CI"
+                : run?.state === "TEST"
+                  ? "Test in sandbox"
+                  : run?.state === "BUILD"
+                    ? "Generate"
+                    : run?.state === "G1" || run?.state === "DESIGN" || integration.status === "Waiting approval"
+                      ? "Plan"
+                      : run?.state === "NEEDS_TOKEN" || integration.status === "Needs token"
+                        ? "Keys"
+                        : "Doc read";
       return { id: integration.id, app: integration.app, name: integration.name || integration.app, status: integration.status, stage, state: run?.state ?? null, phase, live: integration.status === "Live" };
     });
     const liveSandboxes = runs
@@ -762,7 +795,7 @@ export function createApp(hooks?: AppHooks) {
       ],
       endpoints: cards.flatMap((card) => {
         const run = [...runs].reverse().find((item) => item.integrationId === card.id);
-        const logs = run?.product?.sandboxLogs ?? [];
+        const logs = run?.simulated ? [] : (run?.product?.sandboxLogs ?? []);
         return (run?.product?.endpoints ?? []).map((endpoint) => {
           const line = logs.find((entry) => entry.includes(endpoint.path) && /\d+ms/.test(entry));
           const latency = line ? Number(line.match(/(\d+)ms/)?.[1]) : null;
@@ -844,24 +877,72 @@ function newest<T extends { createdAt?: string }>(rows: T[]): T | null {
   }, null);
 }
 
+function passwordTail() {
+  const tail = (process.env.SEED_ADMIN_PASSWORD ?? "").slice(-4);
+  return tail.length === 4 ? tail : "";
+}
+
+function leakedHint(hint: string) {
+  const tail = passwordTail();
+  return Boolean(tail) && hint.endsWith(tail);
+}
+
+function honestIntegration(row: Integration, runs: Run[]) {
+  if (row.sample) return row;
+  const run = [...runs].reverse().find((item) => item.integrationId === row.id && item.product);
+  const url = run?.product?.pr?.url;
+  const invented = !url && (row.status === "Live" || run?.state === "MONITOR" || run?.state === "G2" || run?.state === "ACTIVATE");
+  if (!invented) return row;
+  return { ...row, status: "Waiting for GitHub" as const, lastSync: null };
+}
+
+function honestMonitor(monitor: RunProduct["monitor"] | null | undefined, hasPullRequest: boolean) {
+  if (!monitor || !hasPullRequest || monitor.history.length === 0) {
+    return {
+      lastSync: null,
+      successRate: null,
+      latencyP95: null,
+      recordsSynced: 0,
+      errorRate: null,
+      nextSync: "Every hour",
+      history: [],
+      series: [],
+    };
+  }
+  const canned = monitor.successRate === 0.98 && monitor.latencyP95 === 140 && monitor.recordsSynced === 6;
+  if (canned || monitor.nextSync === "In 15 minutes") {
+    return { ...monitor, successRate: null, latencyP95: null, recordsSynced: 0, errorRate: null, nextSync: "Every hour", history: [], series: [], lastSync: null };
+  }
+  return monitor;
+}
+
 async function visibleIntegrations(store: Store, userId: string) {
   const rows = dedupeIntegrations(await store.listIntegrations(userId)).sort(
     (a, b) => Number(Boolean(a.sample)) - Number(Boolean(b.sample)),
   );
-  if (await store.simulationEnabled(userId)) return rows;
   const runs = await store.listRuns(userId);
-  return rows.filter((row) => {
-    if (row.sample) return false;
-    const own = runs.filter((run) => run.integrationId === row.id);
-    return own.some((run) => !run.simulated);
-  });
+  const visible = (await store.simulationEnabled(userId))
+    ? rows
+    : rows.filter((row) => {
+        if (row.sample) return false;
+        const own = runs.filter((run) => run.integrationId === row.id);
+        return own.some((run) => !run.simulated);
+      });
+  return visible.map((row) => honestIntegration(row, runs));
 }
 
 async function visibleAlerts(store: Store, userId: string) {
   const alerts = await store.listAlerts(userId);
-  if (await store.simulationEnabled(userId)) return alerts;
+  const runs = await store.listRuns(userId);
   const shown = new Set((await visibleIntegrations(store, userId)).map((row) => row.id));
-  return alerts.filter((alert) => !alert.integrationId || shown.has(alert.integrationId));
+  const simulation = await store.simulationEnabled(userId);
+  return alerts.filter((alert) => {
+    if (alert.integrationId && !shown.has(alert.integrationId) && !simulation) return false;
+    const run = [...runs].reverse().find((item) => item.integrationId === alert.integrationId && item.product);
+    if (run?.product?.pr?.url) return true;
+    if (alert.kind === "merged" || alert.kind === "promoted" || alert.kind === "sync") return false;
+    return !/merged|promoted|in production|GITHUB_TOKEN|nest-integrations/i.test(alert.message);
+  });
 }
 
 const SAMPLE_REPO = DEMO_REPO;
@@ -917,6 +998,17 @@ function credentialPayload(body: Record<string, unknown>): CredentialInput[] {
   return [{ id: "token", label: "API token", value: token }];
 }
 
+function demoFiles() {
+  return [
+    { name: ".github/workflows/demo-api.yml", patch: "@@ -0,0 +1,15 @@\n+name: Demo API sample\n+on:\n+  pull_request:\n+  push:\n+    branches: [main]\n+jobs:\n+  items-empty:\n+    runs-on: ubuntu-latest" },
+    { name: "demo-api/src/client.ts", patch: "@@ -0,0 +1,12 @@\n+export type Item = { id: string; name: string };\n+\n+export type Page = { items?: Item[]; next?: string | null };\n+\n+export type ClientOptions = {\n+  baseUrl: string;" },
+    { name: "demo-api/src/client.test.ts", patch: "@@ -0,0 +1,8 @@\n+import { listItems } from \"./client.js\";\n+\n+async function itemsEmpty() {\n+  const rows = await listItems({" },
+    { name: "demo-api/qa/read-only-contract.md", patch: "@@ -0,0 +1,8 @@\n+# Read-only contract\n+\n+- The only call is `GET /v1/items`.\n+- An empty `items` array is a valid page and must be returned as `[]`.\n+- The token stays with the caller. This sample writes nothing." },
+    { name: "demo-api/README.md", patch: "@@ -0,0 +1,6 @@\n+# Demo API read client\n+\n+1. Developer opens a TypeScript client for `GET /v1/items`.\n+2. Tester adds the failing case `items-empty`." },
+    { name: "README.md", patch: "@@ -1,2 +1,4 @@\n # integrations\n Integrations generated by Nest by cloudeagle.ai (prototype)\n+\n+The Nest Test mode sample lives in demo-api/." },
+  ];
+}
+
 function sampleProduct(now: string) {
   return {
     approval: "ask" as const,
@@ -943,7 +1035,7 @@ function sampleProduct(now: string) {
       branch: "nest/demo-api-read",
       status: "merged" as const,
       checks: [{ name: "items-empty", status: "pass" as const }],
-      files: [],
+      files: demoFiles(),
       url: SAMPLE_PR,
       mergeSha: SAMPLE_MERGE,
       ciUrl: SAMPLE_CI,
@@ -1187,9 +1279,12 @@ async function backfillDemoPullRequests(store: Store, userId: string) {
           mergeSha: SAMPLE_MERGE,
           ciUrl: SAMPLE_CI,
           checks: [{ name: "items-empty", status: "pass" }],
-          files: [],
+          files: demoFiles(),
         };
         run.product.commits = demoCommits(new Date().toISOString());
+        await store.saveRun(run);
+      } else if (!(run.product.pr.files ?? []).length) {
+        run.product.pr = { ...run.product.pr, files: demoFiles() };
         await store.saveRun(run);
       }
       const messages = await store.listMessages(userId, run.id);

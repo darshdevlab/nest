@@ -62,12 +62,23 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   await create.getByTestId("approval-auto").check();
   await create.getByTestId("start-run").click();
   await page.waitForURL("**/integrations/**");
+  const calendlyUrl = page.url();
   await expect(page.getByTestId("run-chat")).toContainText("Ready to build", { timeout: 20_000 });
   await page.getByTestId("ready-to-build").click();
+  await expect(page.getByTestId("run-chat")).toContainText("Add an OpenRouter key in Settings", { timeout: 20_000 });
+  await expect(page.getByTestId("credential-input")).toHaveCount(0);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const providerEarly = page.locator("[data-tour=token]");
+  await providerEarly.getByLabel("OpenRouter API key").fill("sk-or-test-key-1234");
+  await providerEarly.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(providerEarly.getByTestId("provider-key-hint")).toHaveText("••••1234");
+  await page.goto(calendlyUrl);
+  await page.getByTestId("ready-to-build").click();
   await expect(page.getByTestId("run-chat")).toContainText("used to read users and memberships", { timeout: 20_000 });
-  await page.getByTestId("credential-input").fill("calendly-key-2210");
+  await page.getByTestId("credential-input").fill("calendly-vendor-9911");
   await page.getByTestId("credential-save").click();
-  await expect(page.getByTestId("run-chat")).toContainText("GITHUB_TOKEN", { timeout: 20_000 });
+  await expect(page.getByTestId("run-chat")).toContainText("Waiting for GitHub access to open the pull request. Ask your admin to connect GitHub in Settings.", { timeout: 20_000 });
+  await expect(page.getByTestId("run-chat")).not.toContainText("GITHUB_TOKEN");
   await expect(page.getByTestId("canvas-tab-documents")).toBeVisible();
   await page.getByTestId("canvas-tab-documents").click();
   await expect(page.getByTestId("trd")).toContainText("Safeguards");
@@ -84,9 +95,6 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
 
   await page.getByRole("link", { name: "Settings" }).first().click();
   const provider = page.locator("[data-tour=token]");
-  await expect(provider.getByTestId("provider-key-hint")).toHaveText("No key saved");
-  await provider.getByLabel("OpenRouter API key").fill("sk-or-test-key-1234");
-  await provider.getByRole("button", { name: "Save", exact: true }).click();
   await expect(provider.getByTestId("provider-key-hint")).toHaveText("••••1234");
   await page.locator("header:visible").getByTestId("theme-toggle").click();
   await page.screenshot({ path: "/opt/cursor/artifacts/settings-dark.png" });
@@ -163,11 +171,13 @@ test("sign out from the sidebar returns to login", async ({ page }) => {
 
   await page.setViewportSize({ width: 375, height: 812 });
   await signIn();
-  await expect(page.getByTestId("profile-menu")).toContainText("Darsh Dave");
-  await expect(page.getByTestId("profile-menu")).not.toContainText(email);
-  await expect(page.getByTestId("take-tour")).toBeVisible();
-  await expect(page.getByTestId("sign-out")).toBeVisible();
-  await page.getByTestId("sign-out").click();
+  await page.getByTestId("nav-menu").click();
+  const drawer = page.getByTestId("nav-drawer");
+  await expect(drawer.getByTestId("profile-menu")).toContainText("Darsh Dave");
+  await expect(drawer.getByTestId("profile-menu")).not.toContainText(email);
+  await expect(drawer.getByTestId("take-tour")).toBeVisible();
+  await expect(drawer.getByTestId("sign-out")).toBeVisible();
+  await drawer.getByTestId("sign-out").click();
   await expect(page.getByRole("heading", { name: "Sign in to Nest" })).toBeVisible();
   await page.goto("/runs/missing");
   await expect(page).toHaveURL("/");
@@ -201,6 +211,7 @@ test("test mode toggles off, survives reload, and toggles on", async ({ page }) 
   await expect(page.getByTestId("run-cap")).toHaveValue("2.50");
   await expect(page.getByTestId("test-mode-state")).toHaveText("Live");
   await page.getByTestId("mode-test").click();
+  await page.getByTestId("confirm-test").click();
   await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode");
 });
 
@@ -242,14 +253,10 @@ test("the tour and a simulated gate failure", async ({ page }) => {
   await expect(page.getByTestId("agent-modal")).toHaveCount(0);
   const armyCard = (name: string) =>
     page.locator(".rounded-2xl").filter({ has: page.getByRole("heading", { name, exact: true }) });
-  await expect(armyCard("Orchestrator")).toContainText("openai/gpt-6.1-terra");
-  await expect(armyCard("Doc Reader")).toContainText("anthropic/claude-haiku-5.5");
-  await expect(armyCard("Architect")).toContainText("openai/gpt-6.2-sol");
-  await expect(armyCard("Developer")).toContainText("moonshotai/kimi-k3.1-pro");
-  await expect(armyCard("Tester")).toContainText("openai/gpt-6.1-terra");
-  await expect(armyCard("QA")).toContainText("google/gemini-4-hydrogen");
-  await expect(armyCard("DevOps")).toContainText("openai/gpt-6-luna");
-  await expect(armyCard("Monitor")).toContainText("deepseek/deepseek-v4.1-flash-1017");
+  await expect(armyCard("Orchestrator")).toContainText("No model call yet");
+  await expect(armyCard("Doc Reader")).toContainText("No model call yet");
+  await expect(page.getByText("openai/gpt-6")).toHaveCount(0);
+  await expect(armyCard("Monitor")).toContainText("No model call yet");
 
   const session = await page.request.get("/api/session");
   if (!(await session.json()).simulation) {
@@ -374,7 +381,8 @@ test("ask mode pauses for the plan, the merge, and promotion", async ({ page }) 
   await expect(page.getByTestId("trd")).toContainText("Also pull last active date");
   await expect(page.getByTestId("run-chat")).toContainText("Also pull last active date");
   await page.getByTestId("approve-plan").click();
-  await expect(page.getByTestId("run-chat")).toContainText("GITHUB_TOKEN", { timeout: 20_000 });
+  await expect(page.getByTestId("run-chat")).toContainText("Waiting for GitHub access to open the pull request", { timeout: 20_000 });
+  await expect(page.getByTestId("run-state")).not.toHaveText("Waiting for spec review");
   await page.getByTestId("canvas-tab-github").click();
   await expect(page.getByTestId("pull-request")).not.toContainText("Demo API");
   await expect(page.getByTestId("pull-request")).not.toContainText("#1");
@@ -416,7 +424,7 @@ test("a file upload and the error states stay on the form", async ({ page }) => 
   await expect(page.getByTestId("run-chat")).toContainText("Paste", { timeout: 20_000 });
   await page.getByTestId("credential-input").fill("calendly-file-key");
   await page.getByTestId("credential-save").click();
-  await expect(page.getByTestId("run-chat")).toContainText("GITHUB_TOKEN", { timeout: 20_000 });
+  await expect(page.getByTestId("run-chat")).toContainText("Waiting for GitHub access to open the pull request", { timeout: 20_000 });
   await page.getByTestId("canvas-tab-documents").click();
   await expect(page.getByTestId("docs-panel")).toContainText("calendly.md");
   await page.getByRole("link", { name: "Monitoring" }).first().click();

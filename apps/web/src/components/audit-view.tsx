@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { EmptyState } from "@/components/empty-state";
+import { RichEmpty } from "@/components/rich-empty";
 import { SelectField } from "@/components/select-field";
 import { Card } from "@/components/ui/card";
 import { useSimulation } from "@/components/simulation-context";
@@ -26,7 +26,7 @@ function clock(value: string): string {
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const hours = String(date.getHours()).padStart(2, "0");
   const minutes = String(date.getMinutes()).padStart(2, "0");
-  return `${months[date.getMonth()]} ${date.getDate()}, ${hours}:${minutes}`;
+  return `${months[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}, ${hours}:${minutes}`;
 }
 
 function duration(ms: number): string {
@@ -131,7 +131,7 @@ export function AuditView() {
         </p>
       </Card>
       {error ? <p className="text-sm text-error-text">{error}</p> : null}
-      {byIntegration.length === 0 ? <EmptyState title="No spend yet" body="Runs write a line per agent." /> : null}
+      {byIntegration.length === 0 ? <RichEmpty title="No spend yet" body="A line appears only after a model call is billed. Local steps are not charged." preview={["Agent", "Time", "Amount"]} /> : null}
       {byIntegration.map((row) => (
         <article key={row.app} className="rounded-2xl border border-border bg-card p-4">
           <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setOpen(open === row.app ? null : row.app)}>
@@ -176,13 +176,14 @@ export function AuditView() {
       <section>
         <h2 className="mb-2 text-sm font-semibold">Hashed audit log</h2>
         {events.length === 0 ? (
-          <EmptyState title="No audit events" body="Events appear as agents run. The chain is append-only." />
+          <RichEmpty title="No audit events" body="Each line will show the time, the actor, the action, and the amount." preview={["Time", "Actor", "Action"]} />
         ) : (
           <ul className="flex flex-col gap-2">
             {events.map((event) => (
               <li key={event.id} className="rounded-xl border border-border bg-card px-4 py-3 text-sm">
                 <span className="font-medium">{event.agent}</span> · {event.decision}
-                <span className="mt-1 block text-xs text-muted-foreground">{event.hash}</span>
+                <span className="mt-1 block text-xs text-muted-foreground">Time not recorded · $0.00 if no model call was billed</span>
+                <span className="mt-1 block truncate text-xs text-muted-foreground">Hash {event.hash.slice(0, 12)}</span>
               </li>
             ))}
           </ul>

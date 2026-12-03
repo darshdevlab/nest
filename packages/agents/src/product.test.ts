@@ -10,7 +10,11 @@ const source = {
 };
 
 async function saveKey(store: ReturnType<typeof resetMemoryStore>) {
-  await store.saveSecret(userId, "api.calendly.com", "cipher", "••••2210");
+  await store.saveSecret(userId, "api.calendly.com", "cipher", "••••9911");
+}
+
+async function saveProvider(store: ReturnType<typeof resetMemoryStore>) {
+  await store.saveProviderKey(userId, "cipher", "••••9911");
 }
 
 describe("product flow", () => {
@@ -28,7 +32,11 @@ describe("product flow", () => {
     expect(started.product?.gate).toBe("brief");
     const messages = await store.listMessages(userId, started.id);
     expect(messages.some((message) => message.kind === "pr")).toBe(false);
-    const waiting = await decideProduct(store, started, "ready", "Tester");
+    const blocked = await decideProduct(store, started, "ready", "Tester");
+    expect(blocked.state).toBe("INTAKE");
+    expect((await store.listMessages(userId, blocked.id)).some((message) => message.body.includes("Add an OpenRouter key in Settings"))).toBe(true);
+    await saveProvider(store);
+    const waiting = await decideProduct(store, blocked, "ready", "Tester");
     expect(waiting.state).toBe("NEEDS_TOKEN");
     expect(waiting.product?.gate).toBe("credential");
     const asked = await store.listMessages(userId, waiting.id);
@@ -38,13 +46,13 @@ describe("product flow", () => {
     const { continueAfterCredentials } = await import("./product");
     const run = await continueAfterCredentials(store, waiting);
     expect(run.simulated).toBe(true);
-    expect(run.state).toBe("G1");
-    expect(run.product?.gate).toBe("plan");
+    expect(run.state).toBe("NEEDS_GITHUB");
+    expect(run.product?.gate).toBe("github");
     expect(run.product?.pr.url ?? null).toBeNull();
     expect(run.product?.trd).toContain("## Safeguards");
     const after = await store.listMessages(userId, run.id);
-    expect(after.some((message) => message.body.includes("GITHUB_TOKEN"))).toBe(true);
-    expect(after.some((message) => message.body.includes("I will not invent a pull request URL."))).toBe(true);
+    expect(after.some((message) => message.body.includes("Waiting for GitHub access to open the pull request. Ask your admin to connect GitHub in Settings."))).toBe(true);
+    expect(after.some((message) => message.body.includes("GITHUB_TOKEN"))).toBe(false);
     expect(run.product?.docApproval).toEqual({ trd: "Architect", hld: "Architect", lld: "Architect" });
     const names = (run.plan as { files: Array<{ name: string }> }).files.map((file) => file.name);
     expect(names).toEqual(
@@ -95,19 +103,22 @@ describe("product flow", () => {
       docsUrl: source.label,
     });
     expect(started.state).toBe("INTAKE");
+    await saveProvider(store);
     await saveKey(store);
     const run = await decideProduct(store, started, "ready", "Tester");
     expect(run.state).toBe("G1");
     expect(run.product?.rows).toEqual([]);
+    expect(run.product?.docApproval).toBeNull();
     const planned = await decideProduct(store, run, "approve-plan", "Tester");
-    expect(planned.state).toBe("G1");
+    expect(planned.state).toBe("NEEDS_GITHUB");
     expect(planned.product?.pr.url ?? null).toBeNull();
     expect(planned.product?.pr.branch).toBe("nest/calendly-sales-read");
     const told = await store.listMessages(userId, planned.id);
-    expect(told.some((message) => message.body.includes("GITHUB_TOKEN"))).toBe(true);
+    expect(told.some((message) => message.body.includes("Waiting for GitHub access to open the pull request. Ask your admin to connect GitHub in Settings."))).toBe(true);
+    expect(told.some((message) => message.body.includes("GITHUB_TOKEN"))).toBe(false);
     expect(planned.product?.rows).toEqual([]);
     const integration = await store.getIntegration(userId, planned.integrationId);
-    expect(integration?.status).not.toBe("Live");
+    expect(integration?.status).toBe("Waiting for GitHub");
   });
 
   it("keeps a rejected plan and a change request off production", async () => {
@@ -120,6 +131,7 @@ describe("product flow", () => {
       source: { kind: "text", label: "Pasted documentation", text: source.text },
       docsUrl: source.label,
     });
+    await saveProvider(store);
     await saveKey(store);
     const run = await decideProduct(store, started, "ready", "Tester");
     const revised = await decideProduct(store, run, "request-changes", "Tester", "Also pull last active date");

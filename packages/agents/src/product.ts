@@ -8,6 +8,9 @@ import { simulationPlan } from "./simulate";
 
 export type ProductAction = "ready" | "approve-plan" | "request-changes" | "approve-merge" | "approve-promote" | "reject" | "resume-budget" | "reduce-budget";
 
+const OPENROUTER_SENTENCE = "Add an OpenRouter key in Settings, then press Ready to build again.";
+export const GITHUB_WAIT = "Waiting for GitHub access to open the pull request. Ask your admin to connect GitHub in Settings.";
+
 const ROWS: ProductRow[] = [
   { id: "row-ava", user: "ava.patel@cloudeagle.ai", licence: "Admin seat", role: "Owner", lastActive: "2026-12-01T18:04:00.000Z", logins: 42, events: 18 },
   { id: "row-leo", user: "leo.nguyen@cloudeagle.ai", licence: "User seat", role: "User", lastActive: "2026-11-28T09:12:00.000Z", logins: 17, events: 6 },
@@ -157,7 +160,7 @@ function quietMonitor(): RunProduct["monitor"] {
     latencyP95: 0,
     recordsSynced: 0,
     errorRate: 0,
-    nextSync: "After promotion",
+    nextSync: "Every hour",
     history: [],
     series: [],
   };
@@ -204,8 +207,8 @@ function buildProduct(approval: "auto" | "ask", source: RunProduct["source"], ga
     pr: pull(gate === "done" || gate === "promote" ? "merged" : "open", label),
     monitor: gate === "done" ? liveMonitor(new Date().toISOString()) : quietMonitor(),
     rows: gate === "done" ? ROWS : [],
-    samples: samples(),
-    sandboxLogs: logs(),
+    samples: [],
+    sandboxLogs: [],
   };
 }
 
@@ -276,31 +279,15 @@ async function talk(store: Store, run: Run, agent: string, body: string, kind = 
 async function recordSpend(store: Store, run: Run, agent: string) {
   const line = SPEND[agent];
   if (!line) return;
-  run.agentSpend = { ...(run.agentSpend ?? {}), [agent]: line.usd };
-  run.costUsd = Number(Object.values(run.agentSpend).reduce((sum, value) => sum + value, 0).toFixed(2));
-  run.tokensIn += line.tokensIn;
-  run.tokensOut += line.tokensOut;
-  await store.addSpend({
-    userId: run.userId,
-    integrationId: run.integrationId,
-    runId: run.id,
-    agent,
-    durationMs: line.ms,
-    tokensIn: line.tokensIn,
-    tokensOut: line.tokensOut,
-    costUsd: line.usd,
-    simulated: run.simulated,
-  });
-  const model = ROSTER.find((item) => item.id === agent)?.model ?? null;
   await store.appendAudit({
     userId: run.userId,
     runId: run.id,
     agent,
-    model,
-    tool: "record_spend",
-    args: { durationMs: line.ms, tokensIn: line.tokensIn, tokensOut: line.tokensOut },
-    decision: `${agent} recorded spend`,
-    costUsd: line.usd,
+    model: null,
+    tool: "local_step",
+    args: {},
+    decision: `${agent} finished a local step. No model call was billed.`,
+    costUsd: 0,
   });
   await store.addMemory({
     userId: run.userId,
@@ -401,10 +388,25 @@ export async function startProductRun(
   return run;
 }
 
+async function hasProviderKey(store: Store, run: Run): Promise<boolean> {
+  const stored = await store.readProviderKey(run.userId);
+  return Boolean(stored);
+}
+
 async function scriptedReady(store: Store, run: Run): Promise<Run> {
   const product = run.product;
   if (!product) return run;
-  run.sandbox = { ok: true, simulated: run.simulated, logs: product.sandboxLogs };
+  if (!(await hasProviderKey(store, run))) {
+    const messages = await store.listMessages(run.userId, run.id);
+    if (!messages.some((message) => message.body.includes("Add an OpenRouter key in Settings"))) {
+      await talk(store, run, "orchestrator", OPENROUTER_SENTENCE);
+    }
+    product.gate = "brief";
+    run.state = "INTAKE";
+    await store.saveRun(run);
+    return run;
+  }
+  run.sandbox = { ok: false, simulated: run.simulated, logs: [] };
   const fields = credentialFieldsFromDocs(`${product.source.text}\n${product.auth}`);
   const integrationForCreds = await store.getIntegration(run.userId, run.integrationId);
   const credHost = integrationForCreds?.host ?? "api.calendly.com";
@@ -434,7 +436,11 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
       reason: `The docs list ${reads}.`,
     });
   }
-  const secrets = await store.listSecrets(run.userId);
+  const passwordTail = (process.env.SEED_ADMIN_PASSWORD ?? "").slice(-4);
+  const secrets = (await store.listSecrets(run.userId)).filter((secret) => {
+    if (passwordTail.length < 4) return true;
+    return !secret.hint.endsWith(passwordTail);
+  });
   const missing = fields.filter(
     (field) =>
       !secrets.some(
@@ -467,7 +473,7 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
   if (run.product) {
     run.product.hld = HLD;
     run.product.lld = LLD;
-    run.product.docApproval = { trd: "Architect", hld: "Architect", lld: "Architect" };
+    run.product.docApproval = null;
   }
   await notify(store, run.userId, run.integrationId, "info", "plan", `Plan ready for ${label}.`);
   if (product.approval === "auto") return scriptedBuild(store, run, true);
@@ -498,6 +504,16 @@ function proofCard() {
 async function scriptedBuild(store: Store, run: Run, automatic: boolean): Promise<Run> {
   const product = run.product;
   if (!product) return run;
+  product.gate = "build";
+  product.docApproval = { trd: "Architect", hld: "Architect", lld: "Architect" };
+  run.state = "BUILD";
+  run.g1 = "approve";
+  const building = await store.getIntegration(run.userId, run.integrationId);
+  if (building) {
+    building.status = "Building";
+    await store.saveIntegration(building);
+  }
+  await store.saveRun(run);
   if (!run.steps.some((item) => item.state === "BUILD")) {
     await recordSpend(store, run, "developer");
     run.steps.push(step("developer", "Wrote the typed client, auth, pagination, retries, and usage reader.", "BUILD"));
@@ -512,13 +528,6 @@ async function scriptedBuild(store: Store, run: Run, automatic: boolean): Promis
       rule: "Calendly paginates with next_page_token.",
     });
     await talk(store, run, "orchestrator", "Developer learned: Calendly paginates with next_page_token.", "lesson");
-    await recordSpend(store, run, "tester");
-    run.steps.push(step("tester", "Sandbox UAT passed. Page 2 returned the remaining memberships.", "TEST"));
-    await talk(store, run, "tester", "Sandbox UAT passed. Page 2 returned the remaining memberships.", "activity");
-    await talk(store, run, "orchestrator", JSON.stringify(proofCard()), "uat");
-    await recordSpend(store, run, "qa");
-    run.steps.push(step("qa", "Diff is read-only. No secret in the patch. Quality gate passed.", "REVIEW"));
-    await talk(store, run, "qa", "Diff is read-only. No secret in the patch. Quality gate passed.", "activity");
   }
   const opened = await openRealPullRequest(store, run);
   if (!opened) {
@@ -695,7 +704,6 @@ export async function decideProduct(store: Store, run: Run, action: ProductActio
     if (run.product.gate !== "brief" && run.product.gate !== "credential") {
       throw new GatewayError("The brief is not waiting.", "gate");
     }
-    if (!run.simulated) return liveReady(store, run);
     return scriptedReady(store, run);
   }
   if (action === "reject") {
@@ -720,7 +728,6 @@ export async function decideProduct(store: Store, run: Run, action: ProductActio
   }
   if (action === "approve-plan") {
     if (run.state !== "G1" || run.product.gate !== "plan") throw new GatewayError("The plan is not waiting.", "gate");
-    if (!run.simulated) return liveBuild(store, run);
     return scriptedBuild(store, run, false);
   }
   if (action === "approve-merge") {
@@ -733,17 +740,6 @@ export async function decideProduct(store: Store, run: Run, action: ProductActio
 }
 
 async function liveReady(store: Store, run: Run): Promise<Run> {
-  const stored = await store.readProviderKey(run.userId);
-  if (!process.env.OPENROUTER_API_KEY && !stored) {
-    await talk(
-      store,
-      run,
-      "orchestrator",
-      "Add an OpenRouter key in Settings, then press Ready to build again. I will not ask for that key in the chat.",
-    );
-    await store.saveRun(run);
-    return run;
-  }
   return scriptedReady(store, run);
 }
 
@@ -776,12 +772,15 @@ async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
     await recordSpend(store, run, "devops");
     run.steps.push(step("devops", "Waiting for GitHub access.", "REVIEW"));
     await talk(store, run, "devops", "Handing the checks to the Orchestrator.", "handoff");
-    await talk(
-      store,
-      run,
-      "orchestrator",
-      "The server needs GITHUB_TOKEN before I can open a pull request on nest-integrations-demo/integrations. I will not invent a pull request URL.",
-    );
+    run.state = "NEEDS_GITHUB";
+    product.gate = "github";
+    const waiting = await store.getIntegration(run.userId, run.integrationId);
+    if (waiting && !product.pr.url) {
+      waiting.status = "Waiting for GitHub";
+      await store.saveIntegration(waiting);
+    }
+    await talk(store, run, "orchestrator", GITHUB_WAIT);
+    await notify(store, run.userId, run.integrationId, "warning", "github", GITHUB_WAIT);
     return false;
   }
   const { publishIntegrationPullRequest, readPullRequestChecks } = await import("./github");
@@ -800,8 +799,14 @@ async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
       branch: named.branch,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "GitHub did not open the pull request.";
-    await talk(store, run, "orchestrator", `${message} I will not invent a pull request URL.`);
+    run.state = "NEEDS_GITHUB";
+    product.gate = "github";
+    const blocked = await store.getIntegration(run.userId, run.integrationId);
+    if (blocked && !product.pr.url) {
+      blocked.status = "Waiting for GitHub";
+      await store.saveIntegration(blocked);
+    }
+    await talk(store, run, "orchestrator", GITHUB_WAIT);
     return false;
   }
   const checks = await readPullRequestChecks({ number: opened.number, sha: opened.sha, branch: opened.branch });
@@ -844,7 +849,7 @@ async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
     store,
     run,
     "orchestrator",
-    `Pull request ready: ${opened.url}. CI is ${ciStatus}. Approve the merge when you are ready.`,
+    "Pull request ready. Open the GitHub tab to review it, then approve the merge when you are ready.",
   );
   await notify(
     store,

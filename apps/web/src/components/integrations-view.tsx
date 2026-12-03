@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { BookOpen, KeyRound, SlidersHorizontal } from "lucide-react";
-import { EmptyState } from "@/components/empty-state";
+import { BookOpen, KeyRound, MoreHorizontal, SlidersHorizontal } from "lucide-react";
+import { RichEmpty } from "@/components/rich-empty";
 import { StatusBadge } from "@/components/status-badge";
 import { useSimulation } from "@/components/simulation-context";
 import { IntegrateNewButton } from "@/components/integrate-new-button";
@@ -16,7 +16,7 @@ import { cn } from "cn";
 
 type IntegrationRow = IntegrationListItem;
 
-const filters = ["All", "Live", "Building", "Waiting approval", "Needs token", "Failing", "Halted"] as const;
+const filters = ["All", "Live", "Building", "Waiting approval", "Needs token", "Waiting for GitHub", "Failing", "Halted"] as const;
 
 export function IntegrationsView() {
   const { simulation, switching } = useSimulation();
@@ -24,6 +24,10 @@ export function IntegrationsView() {
   const [restoring, setRestoring] = useState(false);
   const { rows, error } = useIntegrationList(tick);
   const [filter, setFilter] = useState<(typeof filters)[number]>("All");
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const [remove, setRemove] = useState<IntegrationRow | null>(null);
+  const [typedName, setTypedName] = useState("");
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   async function restore() {
     setRestoring(true);
@@ -95,9 +99,10 @@ export function IntegrationsView() {
               </li>
             </ol>
           </Card>
-          <EmptyState
+          <RichEmpty
             title="No integrations yet"
-            body="Start one from an API docs URL."
+            body="Start one from an API docs URL. The list below is a preview of the rows you will get."
+            preview={["Name and status", "Last sync", "Owner"]}
           />
         </>
       ) : null}
@@ -133,9 +138,30 @@ export function IntegrationsView() {
                     </TableCell>
                     <TableCell className="h-14 px-4 text-sm text-foreground">{integration.owner}</TableCell>
                     <TableCell className="h-14 px-4 pr-6 text-right">
-                      <Link href={`/integrations/${integration.id}`} data-tour="tour-open" className="text-sm leading-5 font-semibold text-primary">
-                        Open
-                      </Link>
+                      <div className="relative inline-flex items-center gap-3">
+                        <Link href={`/integrations/${integration.id}`} data-tour="tour-open" className="text-sm leading-5 font-semibold text-primary">
+                          Open
+                        </Link>
+                        <button type="button" aria-label={`Actions for ${integration.name || integration.app}`} className="text-muted-foreground" onClick={() => setMenuId(menuId === integration.id ? null : integration.id)}>
+                          <MoreHorizontal className="size-4" aria-hidden="true" />
+                        </button>
+                        {menuId === integration.id ? (
+                          <div className="absolute right-0 z-20 mt-24 w-44 rounded-xl border border-border bg-card p-1 text-left shadow-lg">
+                            <button
+                              type="button"
+                              className="w-full rounded-lg px-3 py-2 text-left text-sm font-semibold text-error-text"
+                              onClick={() => {
+                                setMenuId(null);
+                                setTypedName("");
+                                setRemoveError(null);
+                                setRemove(integration);
+                              }}
+                            >
+                              Delete integration
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -144,8 +170,39 @@ export function IntegrationsView() {
           </div>
         </Card>
       ) : null}
+      {remove ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#142033]/50 p-4">
+          <div role="dialog" aria-modal="true" data-testid="delete-dialog" className="w-full max-w-md rounded-2xl bg-card p-5">
+            <h2 className="text-lg font-semibold">Delete {remove.name || remove.app}</h2>
+            <p className="mt-2 text-sm text-muted-foreground">Type the exact name to confirm.</p>
+            <input className="mt-3 h-11 w-full rounded-lg border border-border px-3 text-sm" data-testid="delete-confirm-name" value={typedName} onChange={(event) => setTypedName(event.target.value)} />
+            {removeError ? <p className="mt-2 text-sm text-error-text">{removeError}</p> : null}
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" className="h-9 rounded-lg px-3 text-sm font-semibold" onClick={() => setRemove(null)}>Cancel</button>
+              <button
+                type="button"
+                data-testid="delete-confirm"
+                className="h-9 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground"
+                onClick={() => {
+                  const name = remove.name || remove.app;
+                  if (typedName.trim() !== name) {
+                    setRemoveError("Type the exact name.");
+                    return;
+                  }
+                  void api(`/api/integrations/${remove.id}`, { method: "DELETE", body: JSON.stringify({ name }) }).then(() => {
+                    setRemove(null);
+                    setTick((value) => value + 1);
+                  }).catch((reason: Error) => setRemoveError(reason.message));
+                }}
+              >
+                Delete integration
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {rows && rows.length > 0 && visible.length === 0 ? (
-        <EmptyState title="Nothing in this filter" body="Choose another status, or start a new integration." />
+        <RichEmpty title="Nothing in this filter" body="Choose another status, or start a new integration." preview={["Live", "Building", "Waiting for GitHub"]} />
       ) : null}
     </div>
   );

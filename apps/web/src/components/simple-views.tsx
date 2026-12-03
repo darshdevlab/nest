@@ -6,7 +6,7 @@ import { AgentDialog } from "@/components/agent-dialog";
 import { AgentPortrait } from "@/components/agent-portrait";
 import { InfraBoard, type EndpointHealth, type HealthItem, type MatrixRow } from "@/components/infra-board";
 import { Card } from "@/components/ui/card";
-import { EmptyState } from "@/components/empty-state";
+import { RichEmpty } from "@/components/rich-empty";
 import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
 import { AlertBody, alertHeading } from "@/components/alert-copy";
@@ -39,7 +39,7 @@ export function AlertsView() {
       {error ? <p className="text-sm text-error-text" data-testid="alerts-error">{error}</p> : null}
       {alerts === null && !error ? <p className="text-sm text-muted-foreground">Loading alerts.</p> : null}
       {alerts && alerts.length === 0 ? (
-        <EmptyState title="No alerts" body="Nothing has been flagged for this account." />
+        <RichEmpty title="No alerts" body="Approvals, plans, and sync warnings land here. Nothing is flagged yet." preview={["Plan ready", "Key needed", "GitHub waiting"]} />
       ) : null}
       {alerts?.map((alert) => (
         <Card key={alert.id} className="rounded-[12px] border border-border px-4 py-3 ring-0" data-testid="alert-row">
@@ -97,7 +97,7 @@ export function ArmyView() {
                   <AgentPortrait agentId={agent.id} size="card" />
                   <h2 className="truncate text-base font-semibold text-foreground">{agent.name}</h2>
                 </div>
-                <span className="shrink-0 rounded-full bg-tint px-2 py-1 text-xs font-semibold text-primary">Ready</span>
+                <span className="shrink-0 rounded-full bg-tint px-2 py-1 text-xs font-semibold text-primary">{(agent as { activity?: string }).activity ?? "Idle"}</span>
               </div>
               <p className="mt-2 truncate text-xs text-primary">{agent.model}</p>
               <p className="mt-2 text-sm text-muted-foreground">{agent.responsibility}</p>

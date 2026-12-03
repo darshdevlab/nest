@@ -1,5 +1,7 @@
 "use client";
 
+import { InfraDiagram, StageProgress } from "@/components/infra-diagram";
+
 export interface HealthItem {
   id: string;
   name: string;
@@ -39,7 +41,7 @@ function when(value: string | null) {
   if (!value) return "No check yet";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return date.toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 export function InfraBoard({
@@ -51,8 +53,15 @@ export function InfraBoard({
   endpoints: EndpointHealth[];
   rows: MatrixRow[];
 }) {
+  const grouped = new Map<string, EndpointHealth[]>();
+  for (const endpoint of endpoints) {
+    const list = grouped.get(endpoint.name) ?? [];
+    list.push(endpoint);
+    grouped.set(endpoint.name, list);
+  }
   return (
     <div className="flex flex-col gap-4" data-testid="infra-board">
+      <InfraDiagram health={health} rows={rows} />
       <section>
         <h2 className="text-sm font-semibold">Component health</h2>
         <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -75,100 +84,96 @@ export function InfraBoard({
         {endpoints.length === 0 ? (
           <p className="mt-1 text-sm text-muted-foreground">No endpoint check yet.</p>
         ) : (
-          <ul className="mt-2 flex flex-col gap-1 text-sm">
-            {endpoints.map((item) => (
-              <li key={`${item.name}-${item.target}`} className="flex flex-wrap items-center gap-2">
-                <span className={`size-2 rounded-full ${item.status === "up" ? "bg-[#12b76a]" : "bg-[#f79009]"}`} />
-                <span className="font-semibold">{item.name}</span>
-                <span className="text-muted-foreground">{item.target}</span>
-                <span className="text-xs text-muted-foreground">Derived from run events</span>
-                <span className="text-xs text-muted-foreground">{item.latencyMs === null ? "Latency not measured" : `${item.latencyMs} ms from the sandbox log`}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      <section data-testid="infra-matrix">
-        <h2 className="text-sm font-semibold">Integrations across the pipeline</h2>
-        {rows.length === 0 ? (
-          <p className="mt-1 text-sm text-muted-foreground">No integrations yet.</p>
-        ) : (
-          <div className="mt-2 overflow-x-auto">
-            <table className="w-full min-w-[720px] border-collapse text-left text-xs">
-              <thead>
-                <tr>
-                  <th className="px-2 py-1 font-semibold">Integration</th>
-                  {PIPELINE.map((phase) => (
-                    <th key={phase} className="px-2 py-1 font-semibold">{phase}</th>
+          <div className="mt-2 flex flex-col gap-2">
+            {[...grouped.entries()].map(([name, items]) => (
+              <details key={name} className="rounded-xl border border-border px-3 py-2" open>
+                <summary className="cursor-pointer text-sm font-semibold">{name}</summary>
+                <ul className="mt-2 flex flex-col gap-1 text-sm">
+                  {items.map((item) => (
+                    <li key={item.target} className="flex flex-wrap items-center gap-2">
+                      <span className={`size-2 rounded-full ${item.status === "up" ? "bg-[#12b76a]" : "bg-[#f79009]"}`} />
+                      <span className="text-muted-foreground">{item.target}</span>
+                      <span className="text-xs text-muted-foreground">Derived from run events</span>
+                      <span className="text-xs text-muted-foreground">{item.latencyMs === null ? "Latency not measured" : `${item.latencyMs} ms from the sandbox log`}</span>
+                    </li>
                   ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.id} className="border-t border-border">
-                    <th className="px-2 py-2 text-sm font-semibold">{row.name}</th>
-                    {PIPELINE.map((phase) => {
-                      const current = phase === row.phase;
-                      return (
-                        <td key={phase} className="px-2 py-2">
-                          {current ? (
-                            <span className="rounded-full bg-tint px-2 py-0.5 font-semibold text-primary" data-testid={`matrix-${row.id}`}>
-                              {row.live ? "Live" : "Now"}
-                            </span>
-                          ) : (
-                            <span className="text-muted-foreground">.</span>
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                </ul>
+              </details>
+            ))}
           </div>
         )}
       </section>
+      <StageProgress rows={rows} />
     </div>
   );
 }
 
 export function IntegrationPipeline({
+  name,
   phase,
   activity,
-  chips,
+  health,
+  rowsSoFar,
+  lastSync,
+  nextSync,
 }: {
+  name: string;
   phase: string;
   activity: string;
-  chips: Array<{ id: string; name: string; status: HealthItem["status"] }>;
+  health: HealthItem[];
+  rowsSoFar: number;
+  lastSync: string | null;
+  nextSync: string;
 }) {
   const current = PIPELINE.includes(phase as (typeof PIPELINE)[number]) ? phase : "Doc read";
+  const row = { id: "this", name, phase: current, live: current === "Fetching data / Running" };
   return (
-    <div data-testid="integration-pipeline">
-      <p className="text-sm font-semibold" data-testid="pipeline-now">{activity}</p>
-      <ol className="mt-2 flex gap-1 overflow-x-auto pb-1">
-        {PIPELINE.map((item) => (
-          <li
-            key={item}
-            data-testid={`pipeline-${item}`}
-            className={`shrink-0 rounded-full px-2 py-1 text-[11px] font-semibold ${item === current ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}
-          >
-            {item}
-          </li>
-        ))}
-      </ol>
-      <ul className="mt-2 flex flex-wrap gap-1.5">
-        {chips.map((chip) => (
-          <li key={chip.id} className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] font-semibold">
-            <span className={`size-2 rounded-full ${DOT[chip.status]}`} />
-            {chip.name}
+    <div className="flex flex-col gap-4" data-testid="integration-pipeline">
+      <section className="rounded-2xl border border-border bg-card p-4">
+        <p className="text-xs font-semibold text-primary">Now</p>
+        <h2 className="text-lg font-semibold" data-testid="pipeline-now">{activity}</h2>
+        <p className="mt-1 text-sm text-muted-foreground">{current}</p>
+        <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
+          <div>
+            <dt className="text-muted-foreground">Rows so far</dt>
+            <dd className="font-semibold">{rowsSoFar}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Elapsed</dt>
+            <dd className="font-semibold">Not recorded</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Last sync</dt>
+            <dd className="font-semibold">{lastSync ? new Date(lastSync).toLocaleString() : "Not synced yet"}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Next sync</dt>
+            <dd className="font-semibold">{nextSync || "After promotion"}</dd>
+          </div>
+        </dl>
+      </section>
+      <InfraDiagram health={health} rows={[row]} activity={activity} />
+      <ul className="flex flex-col gap-2">
+        {health.map((item) => (
+          <li key={item.id} className="rounded-xl border border-border px-3 py-2 text-sm">
+            <div className="flex items-center gap-2">
+              <span className={`size-2.5 rounded-full ${DOT[item.status]}`} />
+              <span className="font-semibold">{item.name}</span>
+              <span className="text-xs text-muted-foreground">{item.source === "live" ? "Live check" : "Derived from run events"}</span>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">{item.detail}</p>
+            <p className="text-xs text-muted-foreground">{item.latencyMs === null ? "Latency not measured" : `${item.latencyMs} ms`}</p>
+            <p className="text-xs text-muted-foreground">{item.lastError ?? "No error"}</p>
           </li>
         ))}
       </ul>
+      <StageProgress rows={[row]} />
     </div>
   );
 }
 
 export function phaseFor(status: string | null | undefined, state: string | null | undefined): string {
+  if (status === "Waiting for GitHub" || state === "NEEDS_GITHUB") return "PR";
   if (status === "Live" || state === "MONITOR") return "Fetching data / Running";
   if (state === "G2" || state === "ACTIVATE") return "Promote";
   if (state === "MERGE") return "PR";
@@ -180,14 +185,14 @@ export function phaseFor(status: string | null | undefined, state: string | null
   return "Doc read";
 }
 
-export function activityFor(phase: string, logs: string[]): string {
+export function activityFor(phase: string, logs: string[], state?: string | null): string {
   const page = [...logs].reverse().map((line) => line.match(/page (\d+)/i)?.[1]).find(Boolean);
   if (phase === "Fetching data / Running") return page ? `Fetching users, page ${page}` : "Fetching data";
   if (phase === "Test in sandbox") return page ? `Running the sandbox, page ${page}` : "Running the sandbox";
-  if (phase === "Generate") return "Writing pagination";
+  if (phase === "Generate") return "Writing the client";
   if (phase === "Keys") return "Waiting for the keys from the docs";
   if (phase === "Plan") return "Waiting for plan approval";
-  if (phase === "PR") return "Pull request is open";
+  if (phase === "PR") return state === "MERGE" ? "Pull request is open" : "Waiting for GitHub access to open the pull request";
   if (phase === "CI") return "Waiting on CI";
   if (phase === "Merge") return "Waiting to merge";
   if (phase === "Promote") return "Waiting to promote";

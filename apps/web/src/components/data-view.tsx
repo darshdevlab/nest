@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { EmptyState } from "@/components/empty-state";
+import { RichEmpty } from "@/components/rich-empty";
 import { SelectField } from "@/components/select-field";
 import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
@@ -96,7 +96,7 @@ export function DataView() {
       {error ? <p className="text-sm text-error-text">{error}</p> : null}
       {records === null && !error ? <div className="h-40 animate-pulse rounded-2xl bg-muted" /> : null}
       {records && records.length === 0 ? (
-        <EmptyState title="No synced rows" body="Rows appear here after a run reaches production." />
+        <RichEmpty title="No synced rows" body="Rows appear here after a real sync. Nothing is invented while the integration is still waiting." preview={["Users", "Memberships", "Usage"]} />
       ) : null}
       {records && records.length > 0 ? (
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">

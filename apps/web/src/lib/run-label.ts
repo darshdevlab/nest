@@ -13,6 +13,7 @@ const labels: Record<string, string> = {
   NEEDS_HUMAN: "Needs a person",
   NEEDS_TOKEN: "Needs an API token",
   NEEDS_KEY: "Add a key",
+  NEEDS_GITHUB: "Waiting for GitHub access to open the pull request",
   HALTED: "Stopped by the kill switch",
 };
 

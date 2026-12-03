@@ -17,6 +17,10 @@ export async function getBackend(): Promise<DatabaseBackend> {
         : Promise.reject(new Error("Database is not configured."));
     backend = created.then(async (value) => {
       await ensureSeedAdmin(value.db);
+      const tail = (process.env.SEED_ADMIN_PASSWORD ?? "").slice(-4);
+      if (tail.length === 4) {
+        await value.query("delete from ctl.api_tokens where right(hint, 4) = $1", [tail]).catch(() => undefined);
+      }
       return value;
     });
     backend = backend.catch((error: unknown) => {

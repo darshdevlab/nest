@@ -300,11 +300,23 @@ describe("api", () => {
       body: JSON.stringify({ action: "ready" }),
     });
     expect(ready.status).toBe(200);
-    expect((await ready.json()).state).toBe("NEEDS_TOKEN");
+    expect((await ready.json()).state).toBe("INTAKE");
+    await app.request("/api/provider-key", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ key: "sk-or-test-key-9911" }),
+    });
+    const readyAgain = await app.request(`/api/runs/${run.id}/product`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ action: "ready" }),
+    });
+    expect(readyAgain.status).toBe(200);
+    expect((await readyAgain.json()).state).toBe("NEEDS_TOKEN");
     const saved = await app.request(`/api/runs/${run.id}/credential`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ token: "calendly-key-2210" }),
+      body: JSON.stringify({ token: "calendly-key-9911" }),
     });
     expect(saved.status).toBe(200);
     expect((await saved.json()).run.state).toBe("G1");
@@ -314,7 +326,7 @@ describe("api", () => {
       body: JSON.stringify({ action: "approve-plan" }),
     });
     expect(planned.status).toBe(200);
-    expect((await planned.json()).state).toBe("G1");
+    expect((await planned.json()).state).toBe("NEEDS_GITHUB");
     const detail = await app.request(`/api/integrations/${run.integrationId}`, { headers: { cookie } });
     expect(detail.status).toBe(200);
     const body = (await detail.json()) as { product: { trd: string }; runs: unknown[] };
