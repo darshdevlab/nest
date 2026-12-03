@@ -784,13 +784,14 @@ async function scriptedMerge(store: Store, run: Run, automatic: boolean): Promis
   const product = run.product;
   if (!product) return run;
   const delivery = run.delivery;
-  if (!delivery?.prUrl || !process.env.GITHUB_TOKEN) {
+  const token = await resolveGithubToken(store, run.userId);
+  if (!delivery?.prUrl || !token) {
     await talk(store, run, "orchestrator", "There is no GitHub pull request to merge yet.");
     await store.saveRun(run);
     return run;
   }
   const { mergeIntegrationPullRequest } = await import("./github");
-  const merged = await mergeIntegrationPullRequest(delivery.number);
+  const merged = await mergeIntegrationPullRequest(delivery.number, fetch, token);
   const label = await integrationLabel(store, run);
   product.pr = {
     ...product.pr,
@@ -943,8 +944,8 @@ export async function decideProduct(store: Store, run: Run, action: ProductActio
     return run;
   }
   if (action === "ready") {
-    if (!run.simulated && (run.state === "NEEDS_GITHUB" || run.state === "MERGE") && run.product.gate !== "done") {
-      return advanceLiveDelivery(store, run);
+    if ((run.state === "NEEDS_GITHUB" || run.state === "MERGE") && run.product.gate !== "done") {
+      return advanceProductDelivery(store, run);
     }
     const stalledLive = !run.simulated && ["SPEC", "DESIGN", "BUILD", "TEST", "NEEDS_HUMAN"].includes(run.state) && run.product.gate !== "done";
     if (run.product.gate !== "brief" && run.product.gate !== "credential" && !stalledLive) {
@@ -1475,31 +1476,21 @@ async function liveMerge(store: Store, run: Run): Promise<Run> {
   return liveMergeWith(store, run, token, false);
 }
 
-const CI_WORKFLOW = `name: Nest CI
-on:
-  pull_request:
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check the client files
-        run: test -f users.ts && test -f users.test.ts
-`;
-
 /** Where Nest keeps the user's GitHub token for pull requests. Encrypted like every other secret. */
 export const GITHUB_PR_SECRET = "nest:github-pr";
 
-/** The token DevOps uses for pull requests: the server env first, then the one saved in Settings. */
+/** The token DevOps uses for pull requests: the one saved in Settings, then the server env. */
 export async function resolveGithubToken(store: Store, userId: string): Promise<string | null> {
-  if (process.env.GITHUB_TOKEN) return process.env.GITHUB_TOKEN;
   const stored = await store.readSecret(userId, GITHUB_PR_SECRET);
-  if (!stored) return null;
-  try {
-    return decryptToken(stored, process.env.TOKEN_ENCRYPTION_KEY ?? "");
-  } catch {
-    return null;
+  if (stored) {
+    try {
+      const token = decryptToken(stored, process.env.TOKEN_ENCRYPTION_KEY ?? "");
+      if (token) return token;
+    } catch {
+      // The saved token could not be read. Fall through to the server token if one exists.
+    }
   }
+  return process.env.GITHUB_TOKEN || null;
 }
 
 function integrationSlug(label: string) {
@@ -1625,6 +1616,28 @@ async function livePromote(store: Store, run: Run): Promise<Run> {
   return run;
 }
 
+/** Moves a Test or Live run past the GitHub step when a token is already present. */
+export async function advanceProductDelivery(store: Store, run: Run, budgetMs = 200_000): Promise<Run> {
+  if (!run.product) return run;
+  if (!run.simulated) return advanceLiveDelivery(store, run, budgetMs);
+  const token = await resolveGithubToken(store, run.userId);
+  if (!token) return run;
+  if ((run.state === "NEEDS_GITHUB" || run.product.gate === "github") && !run.delivery?.prUrl) {
+    const opened = await openRealPullRequest(store, run);
+    if (!opened) {
+      await store.saveRun(run);
+      return run;
+    }
+    if (run.product.approval === "auto") return scriptedMerge(store, run, true);
+    await store.saveRun(run);
+    return run;
+  }
+  if (run.product.gate === "merge" && run.delivery?.prUrl && !run.delivery.mergeSha && run.product.approval === "auto") {
+    return scriptedMerge(store, run, true);
+  }
+  return run;
+}
+
 /** Moves a Live run past the GitHub step when it can: opens the PR once a token exists, then merges on green CI. */
 export async function advanceLiveDelivery(store: Store, run: Run, budgetMs = 200_000): Promise<Run> {
   if (run.simulated || !run.product) return run;
@@ -1664,13 +1677,12 @@ async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
     return false;
   }
   const { publishIntegrationPullRequest, readPullRequestChecks } = await import("./github");
-  const folder = run.simulated ? "" : `integrations/${integrationSlug(label)}/`;
-  const planFiles = ((run.plan as { files?: Array<{ name: string; body: string }> }).files ?? []).map((file) => ({
+  // Test and Live both use the repo's Nest integrations workflow, so the token never needs workflow scope.
+  const folder = `integrations/${integrationSlug(label)}/`;
+  const files = ((run.plan as { files?: Array<{ name: string; body: string }> }).files ?? []).map((file) => ({
     path: `${folder}${file.name}`,
     content: file.body,
   }));
-  // Live runs rely on the repo's own Nest integrations workflow, so the token never needs workflow scope.
-  const files = run.simulated ? [...planFiles, { path: ".github/workflows/nest-ci.yml", content: CI_WORKFLOW }] : planFiles;
   const named = integrationPullRequest(label, "open");
   let opened: { number: number; url: string; sha: string; branch: string };
   try {
@@ -1682,20 +1694,22 @@ async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
       token: githubToken,
     });
   } catch (error) {
-    await talk(store, run, "devops", `GitHub did not accept the pull request: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}.`, "activity");
+    const detail = error instanceof Error ? error.message.replace(/ghp_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+/g, "••••").slice(0, 200) : "unknown error";
     run.state = "NEEDS_GITHUB";
+    run.error = `GitHub did not accept the pull request: ${detail}`;
     product.gate = "github";
     const blocked = await store.getIntegration(run.userId, run.integrationId);
     if (blocked && !product.pr.url) {
       blocked.status = "Waiting for GitHub";
       await store.saveIntegration(blocked);
     }
-    await talk(store, run, "orchestrator", GITHUB_WAIT);
+    await talk(store, run, "devops", run.error, "activity");
+    await talk(store, run, "orchestrator", `${run.error} The token in Settings was used. Fix the GitHub error, then press Continue.`);
     return false;
   }
   const checks = await readPullRequestChecks({ number: opened.number, sha: opened.sha, branch: opened.branch, token: githubToken });
   const ciState = checks.checks[0]?.status === "pass" || checks.checks[0]?.status === "fail" ? checks.checks[0].status : "pending";
-  const patches = planFiles.map((file) => ({
+  const patches = files.map((file) => ({
     name: file.path,
     patch: file.content.split("\n").slice(0, 40).map((line) => `+${line}`).join("\n"),
   }));

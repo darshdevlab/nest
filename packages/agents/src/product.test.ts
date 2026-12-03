@@ -1,7 +1,19 @@
 import { resetMemoryStore } from "@nest/db";
-import { describe, expect, it } from "vitest";
+import { encryptToken } from "@nest/gateway";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { integrationSecretHost } from "./credentials";
-import { continueAfterCredentials, decideProduct, raiseBudgetHold, startProductRun } from "./product";
+import { GITHUB_PR_SECRET, continueAfterCredentials, decideProduct, raiseBudgetHold, resolveGithubToken, startProductRun } from "./product";
+
+const publishIntegrationPullRequest = vi.fn();
+const mergeIntegrationPullRequest = vi.fn();
+const readPullRequestChecks = vi.fn();
+
+vi.mock("./github", () => ({
+  publishIntegrationPullRequest: (...args: unknown[]) => publishIntegrationPullRequest(...args),
+  mergeIntegrationPullRequest: (...args: unknown[]) => mergeIntegrationPullRequest(...args),
+  readPullRequestChecks: (...args: unknown[]) => readPullRequestChecks(...args),
+  INTEGRATIONS_REPO: "nest-integrations-demo/integrations",
+}));
 
 const userId = "user_test";
 const source = {
@@ -370,5 +382,112 @@ describe("product flow", () => {
     const continued = await continueAfterCredentials(store, waiting);
     expect(continued.state).toBe("G1");
     expect(continued.product?.gate).toBe("plan");
+  });
+});
+
+describe("GitHub token for Test pull requests", () => {
+  const originalGithub = process.env.GITHUB_TOKEN;
+
+  afterEach(() => {
+    publishIntegrationPullRequest.mockReset();
+    mergeIntegrationPullRequest.mockReset();
+    readPullRequestChecks.mockReset();
+    if (originalGithub === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = originalGithub;
+  });
+
+  function withoutServerToken() {
+    delete process.env.GITHUB_TOKEN;
+  }
+
+  async function planReady(store: ReturnType<typeof resetMemoryStore>) {
+    const started = await startProductRun(store, {
+      userId,
+      owner: "Tester",
+      name: "Calendly sales",
+      approval: "ask",
+      source,
+      docsUrl: source.label,
+    });
+    await saveProvider(store);
+    await saveKey(store, started.integrationId);
+    return decideProduct(store, started, "ready", "Tester");
+  }
+
+  async function saveGithub(store: ReturnType<typeof resetMemoryStore>, token = "ghp_settings_token_NQaz") {
+    await store.saveSecret(
+      userId,
+      GITHUB_PR_SECRET,
+      encryptToken(token, process.env.TOKEN_ENCRYPTION_KEY ?? ""),
+      "••••NQaz",
+    );
+  }
+
+  function mockOpen() {
+    publishIntegrationPullRequest.mockResolvedValue({
+      number: 8,
+      url: "https://github.com/nest-integrations-demo/integrations/pull/8",
+      sha: "abcdef1234567890",
+      branch: "nest/calendly-sales-read",
+    });
+    readPullRequestChecks.mockResolvedValue({
+      ciUrl: "https://github.com/nest-integrations-demo/integrations/actions",
+      checks: [{ name: "Nest integrations", status: "pending" }],
+    });
+  }
+
+  it("prefers the Settings token over a server token", async () => {
+    const store = resetMemoryStore();
+    await saveGithub(store, "ghp_settings_token_NQaz");
+    process.env.GITHUB_TOKEN = "ghp_server_token_xxxx";
+    const resolved = await resolveGithubToken(store, userId);
+    expect(resolved).toBe("ghp_settings_token_NQaz");
+  });
+
+  it("opens a Test pull request with the Settings token and the repo workflow folder", async () => {
+    const store = resetMemoryStore();
+    await saveGithub(store);
+    mockOpen();
+    withoutServerToken();
+    const planned = await planReady(store);
+    const opened = await decideProduct(store, planned, "approve-plan", "Tester");
+    expect(opened.state).toBe("MERGE");
+    expect(opened.product?.pr.url).toBe("https://github.com/nest-integrations-demo/integrations/pull/8");
+    expect(publishIntegrationPullRequest).toHaveBeenCalledTimes(1);
+    const input = publishIntegrationPullRequest.mock.calls[0][0] as { token: string; files: Array<{ path: string }> };
+    expect(input.token).toBe("ghp_settings_token_NQaz");
+    expect(input.files.every((file) => file.path.startsWith("integrations/calendly-sales/"))).toBe(true);
+    expect(input.files.some((file) => file.path.includes(".github/workflows"))).toBe(false);
+  });
+
+  it("shows the GitHub error when a token is present but the push fails", async () => {
+    const store = resetMemoryStore();
+    await saveGithub(store);
+    publishIntegrationPullRequest.mockRejectedValue(
+      new Error("Refusing to allow a Personal Access Token to create or update a workflow without the workflow scope"),
+    );
+    withoutServerToken();
+    const planned = await planReady(store);
+    const blocked = await decideProduct(store, planned, "approve-plan", "Tester");
+    expect(blocked.state).toBe("NEEDS_GITHUB");
+    expect(blocked.product?.pr.url ?? null).toBeNull();
+    const told = await store.listMessages(userId, blocked.id);
+    expect(told.some((message) => message.body.includes("workflow scope"))).toBe(true);
+    expect(told.some((message) => message.body.includes("Ask your admin to connect GitHub in Settings."))).toBe(false);
+  });
+
+  it("retries a Test run from Continue once the Settings token is saved", async () => {
+    const store = resetMemoryStore();
+    const planned = await planReady(store);
+    const waiting = await decideProduct(store, planned, "approve-plan", "Tester");
+    expect(waiting.state).toBe("NEEDS_GITHUB");
+    expect(publishIntegrationPullRequest).not.toHaveBeenCalled();
+    await saveGithub(store);
+    mockOpen();
+    withoutServerToken();
+    const opened = await decideProduct(store, waiting, "ready", "Tester");
+    expect(opened.state).toBe("MERGE");
+    expect(opened.product?.pr.url).toBe("https://github.com/nest-integrations-demo/integrations/pull/8");
+    expect(publishIntegrationPullRequest.mock.calls[0][0]).toMatchObject({ token: "ghp_settings_token_NQaz" });
   });
 });

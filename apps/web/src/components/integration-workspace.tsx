@@ -116,7 +116,7 @@ function GithubPanel({ product, hasRun }: { product: ProductState | null; hasRun
       {!pr?.url ? (
         <p className="mt-1 text-sm text-muted-foreground">
           {hasRun && product && !["brief", "credential", "plan"].includes(product.gate)
-            ? "Waiting for GitHub access to open the pull request. Ask your admin to connect GitHub in Settings."
+            ? "Waiting for GitHub access to open the pull request. If a token is already saved in Settings, press Continue."
             : "A pull request appears when the run opens one on GitHub."}
         </p>
       ) : (
@@ -327,7 +327,7 @@ export function IntegrationWorkspace({ id }: { id: string }) {
     const server = (detail?.chats ?? []).flatMap((message) => {
       if (!hasPullRequest && (message.kind === "uat" || message.kind === "pr" || /ava\.patel|Sandbox UAT|success rate 98%|p95 140/.test(message.body))) return [];
       if (!hasPullRequest && message.role === "agent" && /version \d+ is live|merge approved|in production|promoted|approve production|approve the merge|checks passed/i.test(message.body)) return [];
-      if (!hasPullRequest && /GITHUB_TOKEN|nest-integrations-demo/.test(message.body)) {
+      if (!hasPullRequest && /\bGITHUB_TOKEN\b/.test(message.body)) {
         return [{ ...message, body: "Waiting for GitHub access to open the pull request. Ask your admin to connect GitHub in Settings." }];
       }
       return [message];
@@ -493,6 +493,11 @@ export function IntegrationWorkspace({ id }: { id: string }) {
             {product?.gate === "brief" ? (
               <Button type="button" data-testid="ready-to-build" disabled={pending !== null} onClick={() => void act("ready")}>
                 {pending === "ready" ? "Starting" : "Ready to build"}
+              </Button>
+            ) : null}
+            {product?.gate === "github" && !product?.pr?.url ? (
+              <Button type="button" data-testid="continue-github" disabled={pending !== null} onClick={() => void act("ready")}>
+                {pending === "ready" ? "Continuing" : "Continue"}
               </Button>
             ) : null}
             {product?.gate === "plan" && run?.state === "G1" ? (

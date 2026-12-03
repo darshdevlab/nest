@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { CONNECTIONS, GITHUB_PR_SECRET, GUARDRAILS, MCP_STATEMENT, MODEL_TOOL_STATEMENT, PROFILES, INTEGRATIONS_REPO, advanceLiveDelivery, githubPushAccess, DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, keyUsage, continueAfterCredentials, credentialFieldsFromDocs, isTokenFieldId, liveCredentialFields, missingCredentialFields, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
+import { CONNECTIONS, GITHUB_PR_SECRET, GUARDRAILS, MCP_STATEMENT, MODEL_TOOL_STATEMENT, PROFILES, INTEGRATIONS_REPO, advanceLiveDelivery, advanceProductDelivery, githubPushAccess, DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, keyUsage, continueAfterCredentials, credentialFieldsFromDocs, isTokenFieldId, liveCredentialFields, missingCredentialFields, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
 import { dedupeIntegrations, integrationKey, runWithQueryStat, type Integration, type Run, type RunProduct, type RunSummary, type Store } from "@nest/db";
 import {
@@ -441,7 +441,7 @@ export function createApp(hooks?: AppHooks) {
       chats = chats.flatMap((message) => {
         if (message.kind === "uat" || message.kind === "pr" || /ava\.patel|Sandbox UAT|success rate 98%|p95 140/.test(message.body)) return [];
         if (message.role === "agent" && /version \d+ is live|merge approved|in production|promoted|approve production|approve the merge|checks passed/i.test(message.body)) return [];
-        if (/GITHUB_TOKEN|nest-integrations-demo/.test(message.body)) {
+        if (/\bGITHUB_TOKEN\b/.test(message.body)) {
           return [{ ...message, body: "Waiting for GitHub access to open the pull request. Ask your admin to connect GitHub in Settings." }];
         }
         return [message];
@@ -841,12 +841,12 @@ export function createApp(hooks?: AppHooks) {
     }
     await store.saveSecret(userId, GITHUB_PR_SECRET, encryptToken(token, key), hint);
     token = "";
-    const waiting = (await store.listRuns(userId)).filter((run) => !run.simulated && (run.state === "NEEDS_GITHUB" || run.state === "MERGE") && run.product?.gate !== "done");
+    const waiting = (await store.listRuns(userId)).filter((run) => (run.state === "NEEDS_GITHUB" || run.state === "MERGE") && run.product?.gate !== "done");
     const started = Date.now();
     for (const run of waiting) {
       const left = 240_000 - (Date.now() - started);
       if (left < 20_000) break;
-      await advanceLiveDelivery(store, run, Math.min(left, 110_000)).catch(() => run);
+      await advanceProductDelivery(store, run, Math.min(left, 110_000)).catch(() => run);
     }
     return c.json({ repo: INTEGRATIONS_REPO, hint, login: access.login, source: "settings", advanced: waiting.length });
   });
