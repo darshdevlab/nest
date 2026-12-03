@@ -804,6 +804,8 @@ function minimumLength(field: { id: string; label: string }) {
   return /key|token|secret/i.test(`${field.id} ${field.label}`) ? 8 : 2;
 }
 
+const solidSave = "bg-primary text-primary-foreground disabled:bg-primary disabled:text-primary-foreground disabled:opacity-100";
+
 function secretHost(host: string, id: string) {
   return `${host}#${id}`;
 }
@@ -881,7 +883,7 @@ function SideCredentials({
               ) : null}
               {replacing === field.id ? (
                 <form
-                  className="mt-2 flex gap-2"
+                  className="mt-2 flex flex-col gap-2"
                   onSubmit={(event) => {
                     event.preventDefault();
                     if (value.trim().length < minimumLength(field)) return;
@@ -898,11 +900,23 @@ function SideCredentials({
                     placeholder={pastePlaceholder(field.label)}
                     value={value}
                     onChange={(event) => setValue(event.target.value)}
-                    className="h-10 min-w-0 flex-1 rounded-lg border border-border px-3 font-mono text-sm"
+                    className="h-10 min-w-0 rounded-lg border border-border px-3 font-mono text-sm"
                   />
-                  {value.trim().length >= minimumLength(field) ? (
-                    <Button type="submit" disabled={Boolean(pending)} className="disabled:opacity-100">Save</Button>
-                  ) : null}
+                  <div className="flex gap-2">
+                    <Button type="submit" disabled={Boolean(pending) || value.trim().length < minimumLength(field)} className={solidSave}>
+                      Save
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setReplacing(null);
+                        setValue("");
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
                 </form>
               ) : loaded ? (
                 <div className="mt-2 flex gap-2">
@@ -968,6 +982,7 @@ function CredentialCard({
     };
   }, [message.body, spec.host, pending]);
   const editing = (id: string) => !hints[id] || replacing[id];
+  const drafting = known && (spec.fields.some((field) => editing(field.id)) || extras.length > 0);
   const ready =
     spec.fields.every((field) => !editing(field.id) || (values[field.id] ?? "").trim().length >= minimumLength(field)) &&
     extras.every((extra) => {
@@ -1012,28 +1027,43 @@ function CredentialCard({
                 <button type="button" className="text-sm font-semibold text-error-text" onClick={() => void onRemoveCredential(secretHost(spec.host, field.id))}>Remove</button>
               </div>
             ) : (
-              <div className="relative">
-                <input
-                  id={`credential-${field.id}`}
-                  type={shown[field.id] ? "text" : "password"}
-                  autoComplete="off"
-                  placeholder={pastePlaceholder(field.label)}
-                  data-testid={index === 0 ? "credential-input" : `credential-input-${field.id}`}
-                  aria-label={field.label}
-                  value={values[field.id] ?? ""}
-                  onChange={(event) => {
-                    setValues((current) => ({ ...current, [field.id]: event.target.value }));
-                  }}
-                  className="h-10 w-full rounded-lg border border-border bg-card pr-10 pl-3 font-mono text-sm outline-none focus:ring-2 focus:ring-primary"
-                />
-                <button
-                  type="button"
-                  className="absolute top-1 right-1 flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted"
-                  aria-label={shown[field.id] ? "Hide token" : "Show token"}
-                  onClick={() => setShown((current) => ({ ...current, [field.id]: !current[field.id] }))}
-                >
-                  {shown[field.id] ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                </button>
+              <div className="flex flex-col gap-2">
+                <div className="relative">
+                  <input
+                    id={`credential-${field.id}`}
+                    type={shown[field.id] ? "text" : "password"}
+                    autoComplete="off"
+                    placeholder={pastePlaceholder(field.label)}
+                    data-testid={index === 0 ? "credential-input" : `credential-input-${field.id}`}
+                    aria-label={field.label}
+                    value={values[field.id] ?? ""}
+                    onChange={(event) => {
+                      setValues((current) => ({ ...current, [field.id]: event.target.value }));
+                    }}
+                    className="h-10 w-full rounded-lg border border-border bg-card pr-10 pl-3 font-mono text-sm outline-none focus:ring-2 focus:ring-primary"
+                  />
+                  <button
+                    type="button"
+                    className="absolute top-1 right-1 flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted"
+                    aria-label={shown[field.id] ? "Hide token" : "Show token"}
+                    onClick={() => setShown((current) => ({ ...current, [field.id]: !current[field.id] }))}
+                  >
+                    {shown[field.id] ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </button>
+                </div>
+                {replacing[field.id] ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-fit"
+                    onClick={() => {
+                      setReplacing((current) => ({ ...current, [field.id]: false }));
+                      setValues((current) => ({ ...current, [field.id]: "" }));
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                ) : null}
               </div>
             )}
           </div>
@@ -1075,8 +1105,8 @@ function CredentialCard({
           <Plus className="size-4" />
           Add another key
         </Button>
-        {ready ? (
-          <Button type="submit" data-testid="credential-save" disabled={saving} className="disabled:opacity-100">
+        {drafting ? (
+          <Button type="submit" data-testid="credential-save" disabled={saving || !ready} className={solidSave}>
             {saving ? "Saving" : "Save"}
           </Button>
         ) : null}
