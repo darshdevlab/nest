@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { CONNECTIONS, GITHUB_PR_SECRET, GUARDRAILS, MCP_STATEMENT, MODEL_TOOL_STATEMENT, PROFILES, INTEGRATIONS_REPO, advanceLiveDelivery, advanceProductDelivery, githubPushAccess, DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, keyUsage, continueAfterCredentials, credentialFieldsFromDocs, isTokenFieldId, liveCredentialFields, missingCredentialFields, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
+import { CONNECTIONS, GITHUB_PR_SECRET, GUARDRAILS, MCP_STATEMENT, MODEL_TOOL_STATEMENT, PROFILES, INTEGRATIONS_REPO, advanceLiveDelivery, advanceProductDelivery, githubPushAccess, DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, keyUsage, adoptReusableVendorToken, continueAfterCredentials, credentialFieldsFromDocs, isTokenFieldId, liveCredentialFields, missingCredentialFields, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, integrationTokenHosts, openChat, planPullDetail, respondToRun, rollback, reusableVendorSecret, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation, testOnlyIntegrationIds } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
 import { dedupeIntegrations, integrationKey, runWithQueryStat, type Integration, type Run, type RunProduct, type RunSummary, type Store } from "@nest/db";
 import {
@@ -418,7 +418,18 @@ export function createApp(hooks?: AppHooks) {
     const alertRows = await visibleAlerts(store, userId);
     const alerts = alertRows.filter((alert) => alert.integrationId === integration.id);
     const alertStamp = alerts.map((alert) => `${alert.id}:${alert.read ? 1 : 0}`).join(",");
-    const etag = `W/"${shownIntegration.status}:${runs.map((run) => `${run.id}:${run.state}`).join(",")}:${latestChat}:${alertStamp}"`;
+    const secrets = await store.listSecrets(userId);
+    const savedCredential = integrationTokenHosts(integration.id).some((host) => secrets.some((secret) => secret.host === host));
+    const reusableKey = savedCredential
+      ? null
+      : reusableVendorSecret(
+          { id: integration.id, app: integration.app, name: integration.name, host: integration.host, docsUrl: integration.docsUrl, sample: integration.sample },
+          (await store.listIntegrations(userId)).map((row) => ({ id: row.id, app: row.app, name: row.name, host: row.host, docsUrl: row.docsUrl, sample: row.sample })),
+          secrets,
+          testOnlyIntegrationIds(await store.listRunSummaries(userId)),
+        );
+    const keyStamp = `${savedCredential ? "1" : "0"}:${reusableKey?.sourceIntegrationId ?? ""}`;
+    const etag = `W/"${shownIntegration.status}:${runs.map((run) => `${run.id}:${run.state}`).join(",")}:${latestChat}:${alertStamp}:${keyStamp}"`;
     if (c.req.header("if-none-match") === etag) return c.body(null, 304);
     const chatLists = await Promise.all(runs.map((run) => store.listMessages(userId, run.id, since || undefined)));
     let chats = uniqueMessages(chatLists.flat())
@@ -466,7 +477,22 @@ export function createApp(hooks?: AppHooks) {
           ? liveCredentialFields(productRun)
           : credentialFieldsFromDocs(`${productRun.product.source.text}\n${productRun.product.auth}`)
         : [],
+      savedCredential,
+      reusableKey: reusableKey
+        ? { sourceName: reusableKey.sourceName, hint: reusableKey.hint }
+        : null,
     });
+  });
+
+
+  app.post("/integrations/:id/reuse-key", async (c) => {
+    const store = c.get("store");
+    const userId = c.get("userId");
+    const integration = await store.getIntegration(userId, c.req.param("id"));
+    if (!integration) return c.json({ error: "Integration not found." }, 404);
+    const adopted = await adoptReusableVendorToken(store, userId, integration.id);
+    if (!adopted) return c.json({ error: "There is no Test key for this vendor to reuse." }, 404);
+    return c.json({ ok: true, hint: adopted.hint, sourceName: adopted.sourceName });
   });
 
   app.post("/integrations/:id/rollback", async (c) => {

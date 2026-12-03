@@ -72,6 +72,8 @@ interface Detail {
   chats: ChatMessage[];
   alerts?: Array<{ id: string; message: string; kind?: string; read?: boolean }>;
   credentials?: Array<{ id: string; label: string; endpoints?: string[] }>;
+  savedCredential?: boolean;
+  reusableKey?: { sourceName: string; hint: string } | null;
 }
 
 function parseCard(body: string): Record<string, unknown> | null {
@@ -262,6 +264,8 @@ export function IntegrationWorkspace({ id }: { id: string }) {
           runId: body.runId,
           alerts: body.alerts ?? prior.alerts,
           chats: mergeChats(prior.chats, body.chats),
+          savedCredential: body.savedCredential ?? prior.savedCredential,
+          reusableKey: body.reusableKey !== undefined ? body.reusableKey : prior.reusableKey,
         }
       : {
           ...body,
@@ -396,6 +400,19 @@ export function IntegrationWorkspace({ id }: { id: string }) {
     }
   }
 
+  async function reuseTestKey() {
+    setPending("reuse-key");
+    try {
+      await api(`/api/integrations/${id}/reuse-key`, { method: "POST", body: JSON.stringify({}) });
+      await load();
+      toast("Test key reused");
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "Could not reuse the Test key.");
+    } finally {
+      setPending(null);
+    }
+  }
+
   async function saveCredential(fields: Array<{ id: string; label: string; value: string }>) {
     if (!run) return;
     setPending("credential");
@@ -493,6 +510,11 @@ export function IntegrationWorkspace({ id }: { id: string }) {
             {product?.gate === "brief" ? (
               <Button type="button" data-testid="ready-to-build" disabled={pending !== null} onClick={() => void act("ready")}>
                 {pending === "ready" ? "Starting" : "Ready to build"}
+              </Button>
+            ) : null}
+            {product?.gate === "credential" && (detail?.savedCredential || detail?.reusableKey) ? (
+              <Button type="button" data-testid="continue-token" disabled={pending !== null} onClick={() => void act("ready")}>
+                {pending === "ready" ? "Continuing" : "Continue"}
               </Button>
             ) : null}
             {product?.gate === "github" && !product?.pr?.url ? (
@@ -640,9 +662,11 @@ export function IntegrationWorkspace({ id }: { id: string }) {
             name={integrationName}
             host={detail?.integration.host || ""}
             fields={detail?.credentials ?? []}
-            pending={pending === "credential"}
+            pending={pending === "credential" || pending === "reuse-key"}
+            reusableKey={detail?.reusableKey ?? null}
             onSave={saveCredential}
             onRemove={removeCredential}
+            onReuse={reuseTestKey}
           />
         )}
       />
@@ -976,16 +1000,20 @@ function SideCredentials({
   host,
   fields,
   pending,
+  reusableKey,
   onSave,
   onRemove,
+  onReuse,
 }: {
   integrationId: string;
   name: string;
   host: string;
   fields: CredentialFieldView[];
   pending: boolean;
+  reusableKey: { sourceName: string; hint: string } | null;
   onSave: (fields: Array<{ id: string; label: string; value: string }>) => Promise<void>;
   onRemove: (host: string) => Promise<void>;
+  onReuse: () => Promise<void>;
 }) {
   const [hints, setHints] = useState<Record<string, string>>({});
   const [loaded, setLoaded] = useState(false);
@@ -1085,8 +1113,19 @@ function SideCredentials({
                   </button>
                 </div>
               ) : loaded ? (
+                <div className="mt-2 flex flex-col gap-2">
+                {reusableKey ? (
+                  <Button
+                    type="button"
+                    data-testid={`reuse-test-key-${field.id}`}
+                    disabled={Boolean(pending)}
+                    onClick={() => void onReuse()}
+                  >
+                    Use the key already saved on the Test integration
+                  </Button>
+                ) : null}
                 <form
-                  className="mt-2 flex flex-col gap-2"
+                  className="flex flex-col gap-2"
                   onSubmit={(event) => {
                     event.preventDefault();
                     const next = drafts[field.id] ?? "";
@@ -1109,6 +1148,7 @@ function SideCredentials({
                     Save
                   </Button>
                 </form>
+                </div>
               ) : null}
             </li>
           );

@@ -12,6 +12,7 @@ import {
   REPAIR_ESCALATION,
   normaliseSpec,
   parseFiles,
+  sanitiseGeneratedFiles,
   runInSandbox,
   staticReview,
   type LiveDesign,
@@ -20,7 +21,7 @@ import {
   type ModelCall,
   type SandboxReport,
 } from "./live";
-import { credentialCardBody, credentialFieldsFromDocs, integrationTokenHosts, missingCredentialFields, type CredentialField } from "./credentials";
+import { credentialCardBody, credentialFieldsFromDocs, integrationSecretHost, integrationTokenHosts, isTokenFieldId, missingCredentialFields, reusableVendorSecret, testOnlyIntegrationIds, TOKEN_FIELD_IDS, type CredentialField, type VendorIntegrationRef } from "./credentials";
 import { integrationPullRequest, planPullDetail } from "./sample-pr";
 import { ROSTER } from "./roster";
 import { simulationPlan } from "./simulate";
@@ -1092,12 +1093,31 @@ function liveCredentialField(spec: LiveSpec): CredentialField {
 }
 
 
-async function readIntegrationToken(store: Store, userId: string, integrationId: string) {
-  for (const host of integrationTokenHosts(integrationId)) {
-    const value = await store.readSecret(userId, host);
-    if (value) return value;
+function asVendorRef(row: { id: string; app: string; name: string; host: string; docsUrl: string; sample?: boolean }): VendorIntegrationRef {
+  return { id: row.id, app: row.app, name: row.name, host: row.host, docsUrl: row.docsUrl, sample: row.sample };
+}
+
+export async function adoptReusableVendorToken(store: Store, userId: string, integrationId: string) {
+  const current = await store.getIntegration(userId, integrationId);
+  if (!current) return null;
+  const integrations = await store.listIntegrations(userId);
+  const secrets = await store.listSecrets(userId);
+  const runs = await store.listRunSummaries(userId);
+  const reusable = reusableVendorSecret(
+    asVendorRef(current),
+    integrations.map(asVendorRef),
+    secrets,
+    testOnlyIntegrationIds(runs),
+  );
+  if (!reusable) return null;
+  const ciphertext = await store.readSecret(userId, reusable.host);
+  if (!ciphertext) return null;
+  const targets = new Set<string>([reusable.fieldId, "api-key", ...TOKEN_FIELD_IDS]);
+  for (const fieldId of targets) {
+    if (!isTokenFieldId(fieldId) && fieldId !== reusable.fieldId) continue;
+    await store.saveSecret(userId, integrationSecretHost(integrationId, fieldId), ciphertext, reusable.hint);
   }
-  return null;
+  return { ciphertext, sourceName: reusable.sourceName, hint: reusable.hint };
 }
 
 /** The one credential a Live run reads, so the Keys panel and the API save where liveBuild looks. */
@@ -1295,9 +1315,11 @@ async function liveBuild(store: Store, run: Run, deadline = Date.now() + 280_000
         await chargeFailure(store, run, "developer", error);
         return liveStop(store, run, `Developer failed. ${error instanceof Error ? error.message : ""}`);
       }
-      const files = (call.data.files ?? [])
-        .filter((file) => typeof file?.name === "string" && typeof file?.body === "string")
-        .map((file) => ({ name: file.name.replace(/^.*\//, ""), body: file.body }));
+      const files = sanitiseGeneratedFiles(
+        (call.data.files ?? [])
+          .filter((file) => typeof file?.name === "string" && typeof file?.body === "string")
+          .map((file) => ({ name: file.name.replace(/^.*\//, ""), body: file.body })),
+      );
       if (state.contract) state.loops += 1;
       state.files = files;
       state.contract = undefined;
@@ -1349,7 +1371,18 @@ async function liveBuild(store: Store, run: Run, deadline = Date.now() + 280_000
     await store.saveRun(run);
   }
   const field = liveCredentialField(spec);
-  const ciphertext = await readIntegrationToken(store, run.userId, run.integrationId);
+  let ciphertext = null as string | null;
+  for (const host of integrationTokenHosts(run.integrationId)) {
+    ciphertext = await store.readSecret(run.userId, host);
+    if (ciphertext) break;
+  }
+  if (!ciphertext) {
+    const adopted = await adoptReusableVendorToken(store, run.userId, run.integrationId);
+    if (adopted) {
+      ciphertext = adopted.ciphertext;
+      await talk(store, run, "orchestrator", `I reused the key already saved on the Test integration ${adopted.sourceName}. I will not repeat it.`);
+    }
+  }
   if (!ciphertext) {
     if (product.gate !== "credential") {
       await talk(store, run, "orchestrator", credentialAsk(label, [field]));
@@ -1391,7 +1424,11 @@ async function liveVerify(store: Store, run: Run, ciphertext: string, deadline: 
     model: null,
     tool: "sandbox_live_read",
     args: { counts: report.counts, checks: report.checks },
-    decision: report.ok ? `Live read passed: ${report.users.length} users.` : `Live read failed: ${report.error ?? "no users"}`,
+    decision: report.ok
+      ? report.users.length
+        ? `Live read passed: ${report.users.length} users.`
+        : "The live read worked and no records were found."
+      : `Live read failed: ${report.error ?? "no users"}`,
     costUsd: 0,
   });
   const liveError = report.error ?? report.checks.filter((check) => !check.pass).map((check) => check.detail).join(", ");
@@ -1408,12 +1445,12 @@ async function liveVerify(store: Store, run: Run, ciphertext: string, deadline: 
     product.gate = "credential";
     run.state = "NEEDS_TOKEN";
     await store.saveRun(run);
-    if (!report.error) {
-      return liveStop(store, run, `The live read worked but this token can see no records (${Object.entries(report.counts).map(([key, value]) => `${value} ${key}`).join(", ") || "0 users"}). Use a token for an account that has data, then press Ready to build again.`);
-    }
-    return liveStop(store, run, `The live read in Vercel Sandbox failed: ${report.error}. Check the token and press Ready to build again.`);
+    return liveStop(store, run, `The live read in Vercel Sandbox failed: ${report.error ?? "The generated code failed a live check."}. Check the token and press Ready to build again.`);
   }
   state.liveFailure = undefined;
+  if (!report.users.length) {
+    await talk(store, run, "tester", "The live read worked and no records were found. The run can continue.", "activity");
+  }
   // Count usage per user id, and per email only when the API gave one, so blank emails never pool everyone's usage.
   const usageByUser = new Map<string, number>();
   for (const row of report.usage) {

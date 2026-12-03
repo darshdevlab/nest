@@ -468,4 +468,66 @@ describe("api", () => {
     expect(latestQueryStat.queries).toBeLessThanOrEqual(6);
     expect(latestQueryStat.writes).toBe(0);
   });
+
+  it("lets a Live integration reuse the Test key for the same vendor", async () => {
+    const cookie = await signIn(`reuse-${Date.now()}@example.com`);
+    const docs = {
+      flow: "product",
+      approval: "ask",
+      docsUrl: "https://developer.calendly.com/api-docs",
+      docsText: "Calendly API\nGET /users/me\nGET /organization_memberships",
+    };
+    const testCreated = await app.request("/api/integrations", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ ...docs, name: "Calendly" }),
+    });
+    expect(testCreated.status).toBe(200);
+    const testRun = (await testCreated.json()) as { id: string; integrationId: string };
+    const saved = await app.request(`/api/runs/${testRun.id}/credential`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ fields: [{ id: "api-key", label: "Calendly API key", value: "calendly-live-token-6LFA" }] }),
+    });
+    expect(saved.status).toBe(200);
+    const savedBody = JSON.stringify(await saved.json());
+    expect(savedBody).not.toContain("calendly-live-token-6LFA");
+    await app.request("/api/account/simulation", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+    const liveCreated = await app.request("/api/integrations", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ ...docs, name: "Calendly Live" }),
+    });
+    expect(liveCreated.status).toBe(200);
+    const liveRun = (await liveCreated.json()) as { id: string; integrationId: string };
+    expect(liveRun.integrationId).toBeTruthy();
+    const detailResponse = await app.request(`/api/integrations/${liveRun.integrationId}`, { headers: { cookie } });
+    expect(detailResponse.status).toBe(200);
+    const detail = (await detailResponse.json()) as {
+      savedCredential?: boolean;
+      reusableKey?: { sourceName: string; hint: string } | null;
+      error?: string;
+    };
+    expect(detail.savedCredential).toBe(false);
+    expect(detail.reusableKey).toMatchObject({ sourceName: "Calendly", hint: "••••6LFA" });
+    const reused = await app.request(`/api/integrations/${liveRun.integrationId}/reuse-key`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(reused.status).toBe(200);
+    const reusedBody = JSON.stringify(await reused.json());
+    expect(reusedBody).not.toContain("calendly-live-token-6LFA");
+    expect(reusedBody).toContain("••••6LFA");
+    const after = await (await app.request(`/api/integrations/${liveRun.integrationId}`, { headers: { cookie } })).json() as {
+      savedCredential?: boolean;
+      reusableKey?: { sourceName: string; hint: string } | null;
+    };
+    expect(after.savedCredential).toBe(true);
+    expect(after.reusableKey).toBeNull();
+  });
 });

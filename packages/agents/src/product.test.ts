@@ -2,7 +2,7 @@ import { resetMemoryStore } from "@nest/db";
 import { encryptToken } from "@nest/gateway";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { integrationSecretHost } from "./credentials";
-import { GITHUB_PR_SECRET, continueAfterCredentials, decideProduct, raiseBudgetHold, resolveGithubToken, startProductRun } from "./product";
+import { GITHUB_PR_SECRET, adoptReusableVendorToken, continueAfterCredentials, decideProduct, raiseBudgetHold, resolveGithubToken, startProductRun } from "./product";
 
 const publishIntegrationPullRequest = vi.fn();
 const mergeIntegrationPullRequest = vi.fn();
@@ -489,5 +489,33 @@ describe("GitHub token for Test pull requests", () => {
     expect(opened.state).toBe("MERGE");
     expect(opened.product?.pr.url).toBe("https://github.com/nest-integrations-demo/integrations/pull/8");
     expect(publishIntegrationPullRequest.mock.calls[0][0]).toMatchObject({ token: "ghp_settings_token_NQaz" });
+  });
+
+  it("copies the Test vendor key onto a Live integration without exposing the secret", async () => {
+    const store = resetMemoryStore();
+    const testing = await startProductRun(store, {
+      userId,
+      owner: "Tester",
+      name: "Calendly",
+      approval: "ask",
+      source,
+      docsUrl: source.label,
+    });
+    await store.saveSecret(userId, integrationSecretHost(testing.integrationId, "api-key"), "cipher-calendly-key", "••••6LFA");
+    const live = await startProductRun(store, {
+      userId,
+      owner: "Tester",
+      name: "Calendly Live",
+      approval: "ask",
+      source,
+      docsUrl: source.label,
+      live: true,
+    });
+    const adopted = await adoptReusableVendorToken(store, userId, live.integrationId);
+    expect(adopted).toMatchObject({ sourceName: "Calendly", hint: "••••6LFA", ciphertext: "cipher-calendly-key" });
+    expect(await store.readSecret(userId, integrationSecretHost(live.integrationId, "api-key"))).toBe("cipher-calendly-key");
+    const hints = await store.listSecrets(userId);
+    expect(JSON.stringify(hints)).toContain("••••6LFA");
+    expect(JSON.stringify(hints)).not.toContain("cipher-calendly-key");
   });
 });

@@ -197,3 +197,102 @@ export function missingCredentialFields(
 export function credentialCardBody(host: string, fields: CredentialField[]): string {
   return JSON.stringify({ host, fields });
 }
+
+export interface VendorIntegrationRef {
+  id: string;
+  app: string;
+  name: string;
+  host: string;
+  docsUrl: string;
+  sample?: boolean;
+}
+
+export interface ReusableVendorSecret {
+  sourceIntegrationId: string;
+  sourceName: string;
+  fieldId: string;
+  host: string;
+  hint: string;
+}
+
+function bareName(value: string) {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/\s+(test|live|prod|production)$/i, "")
+    .replace(/[^a-z0-9]+/g, "");
+}
+
+function isGenericHost(host: string) {
+  const value = host.trim().toLowerCase();
+  return !value || value.endsWith(".api") || value === "example.com" || value === "localhost";
+}
+
+function docsVendorKey(url: string) {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, "").toLowerCase();
+    if (!host || host.endsWith("example.com")) return "";
+    if (host.endsWith("github.com")) return "github";
+    if (host.endsWith("calendly.com")) return "calendly";
+    return host;
+  } catch {
+    return "";
+  }
+}
+
+export function sameVendor(left: VendorIntegrationRef, right: VendorIntegrationRef) {
+  if (left.id === right.id) return false;
+  if (left.sample || right.sample) return false;
+  const keys = (row: VendorIntegrationRef) => {
+    const list: string[] = [];
+    const app = bareName(row.app);
+    const name = bareName(row.name);
+    if (app && app !== "api") list.push(`app:${app}`);
+    if (name && name !== "api") list.push(`name:${name}`);
+    if (row.host && !isGenericHost(row.host)) list.push(`host:${row.host.toLowerCase()}`);
+    const docs = docsVendorKey(row.docsUrl);
+    if (docs) list.push(`docs:${docs}`);
+    return list;
+  };
+  const other = new Set(keys(right));
+  return keys(left).some((key) => other.has(key));
+}
+
+/** A token already saved on this user's Test integration for the same vendor, if any. */
+export function reusableVendorSecret(
+  current: VendorIntegrationRef,
+  integrations: VendorIntegrationRef[],
+  secrets: Array<{ host: string; hint: string }>,
+  testIntegrationIds: Iterable<string>,
+): ReusableVendorSecret | null {
+  const tests = new Set(testIntegrationIds);
+  const siblings = integrations.filter((row) => tests.has(row.id) && sameVendor(current, row));
+  for (const sibling of siblings) {
+    for (const fieldId of TOKEN_FIELD_IDS) {
+      const host = integrationSecretHost(sibling.id, fieldId);
+      const secret = secrets.find((item) => item.host === host);
+      if (secret?.hint) {
+        return {
+          sourceIntegrationId: sibling.id,
+          sourceName: sibling.name.trim() || sibling.app,
+          fieldId,
+          host,
+          hint: secret.hint,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/** Integrations that only have Test (simulated) runs, so their keys can be reused on Live. */
+export function testOnlyIntegrationIds(runs: Array<{ integrationId: string; simulated: boolean }>) {
+  const seen = new Map<string, { test: boolean; live: boolean }>();
+  for (const run of runs) {
+    const row = seen.get(run.integrationId) ?? { test: false, live: false };
+    if (run.simulated) row.test = true;
+    else row.live = true;
+    seen.set(run.integrationId, row);
+  }
+  return [...seen.entries()].filter(([, flags]) => flags.test && !flags.live).map(([id]) => id);
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callModel, gatherDocs, normaliseSpec, parseFiles, staticReview } from "./live";
+import { callModel, emptyReadDetail, gatherDocs, normaliseSpec, parseFiles, sanitiseGeneratedFiles, staticReview } from "./live";
 
 describe("live agents", () => {
   it("reads cost and tokens from the OpenRouter usage report and falls back on failure", async () => {
@@ -104,5 +104,44 @@ describe("pull request checks", () => {
     expect(red.checks[0].status).toBe("fail");
     const green = await readPullRequestChecks(input, runs([{ name: "Nest integrations", status: "completed", conclusion: "success", html_url: "https://ci" }, { name: "Demo", status: "completed", conclusion: "success" }]));
     expect(green).toEqual({ ciUrl: "https://ci", checks: [{ name: "Nest integrations", status: "pass" }] });
+  });
+});
+
+
+describe("sanitiseGeneratedFiles", () => {
+  it("removes a Logger self-import so tsc does not raise TS2440", () => {
+    const files = sanitiseGeneratedFiles([
+      {
+        name: "client.ts",
+        body: 'import { Logger, ApiError } from "./client.ts";\nexport interface Logger { info(msg: string): void }\nexport class ApiError extends Error { status = 1; body: unknown }\n',
+      },
+    ]);
+    expect(files[0]?.body).not.toMatch(/import\s*\{[^}]*Logger/);
+    expect(files[0]?.body).toContain("export interface Logger");
+    expect(files[0]?.body).toContain("import { ApiError } from \"./client.ts\"");
+  });
+
+  it("strips a pagination test whose title claims a Link header", () => {
+    const files = sanitiseGeneratedFiles([
+      {
+        name: "client.test.ts",
+        body: `import { expect, it } from "vitest";
+it("sends the auth header", async () => { expect(1).toBe(1); });
+it("should handle pagination with Link header", async () => {
+  expect([{ id: 1 }, { id: 2 }]).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+});
+`,
+      },
+    ]);
+    expect(files[0]?.body).toContain("sends the auth header");
+    expect(files[0]?.body).not.toContain("pagination with Link header");
+    expect(files[0]?.body).not.toContain("id: 3");
+  });
+});
+
+describe("emptyReadDetail", () => {
+  it("says the read worked when no users were mapped", () => {
+    expect(emptyReadDetail(0)).toBe("The read worked and no records were found.");
+    expect(emptyReadDetail(2)).toBe("2 users");
   });
 });
