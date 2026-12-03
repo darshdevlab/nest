@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -29,8 +29,10 @@ export function SettingsView() {
   const [agents, setAgents] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
+  const loadId = useRef(0);
 
   useEffect(() => {
+    const id = ++loadId.current;
     Promise.all([
       api<{ name: string; email: string }>("/api/session"),
       api<{ review: "auto" | "always" }>("/api/system/halt"),
@@ -38,6 +40,7 @@ export function SettingsView() {
       api<{ runCapUsd: number; safetyCeilingUsd?: number; agents: Record<string, number> }>("/api/budgets"),
     ])
       .then(([session, flags, key, budgets]) => {
+        if (id !== loadId.current) return;
         setName(session.name);
         setEmail(session.email);
         setReview(flags.review);
@@ -46,7 +49,9 @@ export function SettingsView() {
         setCeiling((budgets.safetyCeilingUsd ?? 5).toFixed(2));
         setAgents(Object.fromEntries(Object.entries(budgets.agents).map(([id, value]) => [id, value.toFixed(2)])));
       })
-      .catch((reason: Error) => setError(reason.message));
+      .catch((reason: Error) => {
+        if (id === loadId.current) setError(reason.message);
+      });
   }, []);
 
   async function changePassword(event: FormEvent<HTMLFormElement>) {
@@ -82,6 +87,7 @@ export function SettingsView() {
   async function saveKey(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    loadId.current += 1;
     setPending("key");
     setError(null);
     try {

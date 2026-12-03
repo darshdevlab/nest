@@ -83,9 +83,11 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   await page.screenshot({ path: "/opt/cursor/artifacts/run-g1.png" });
 
   await page.getByRole("link", { name: "Settings" }).first().click();
-  await page.getByLabel("OpenRouter API key").fill("sk-or-test-key-1234");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByTestId("provider-key-hint")).toHaveText("••••1234");
+  const provider = page.locator("[data-tour=token]");
+  await expect(provider.getByTestId("provider-key-hint")).toHaveText("No key saved");
+  await provider.getByLabel("OpenRouter API key").fill("sk-or-test-key-1234");
+  await provider.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(provider.getByTestId("provider-key-hint")).toHaveText("••••1234");
   await page.locator("header:visible").getByTestId("theme-toggle").click();
   await page.screenshot({ path: "/opt/cursor/artifacts/settings-dark.png" });
 });
