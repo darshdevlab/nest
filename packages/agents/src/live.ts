@@ -65,6 +65,12 @@ const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 /** After a failed repair, hand the next repair to a stronger general model. */
 export const REPAIR_ESCALATION = "openai/gpt-6.1-terra";
 
+/** A model needs at least this much wall time left or it is skipped as out of time. */
+export const MODEL_CHAIN_START_MIN_MS = 20_000;
+
+/** When one model is skipped as out of time, later fallbacks still get this much budget. */
+export const MODEL_CHAIN_FALLBACK_BUDGET_MS = 60_000;
+
 export function agentModels(agentId: string): string[] {
   const agent = ROSTER.find((item) => item.id === agentId);
   if (!agent) throw new Error(`Unknown agent ${agentId}`);
@@ -95,7 +101,10 @@ export async function callModel<T>(input: {
   /** Wall clock budget for the whole chain, so a slow model cannot outlive the function. */
   budgetMs?: number;
 }): Promise<ModelCall<T>> {
-  const deadline = Date.now() + (input.budgetMs ?? 170_000);
+  const startedAt = Date.now();
+  const budgetMs = input.budgetMs ?? 170_000;
+  let deadline = startedAt + budgetMs;
+  const hardStop = startedAt + budgetMs + MODEL_CHAIN_FALLBACK_BUDGET_MS;
   const doFetch = input.fetchImpl ?? fetch;
   const failures: string[] = [];
   let spent = 0;
@@ -104,9 +113,11 @@ export async function callModel<T>(input: {
   for (const model of input.models) {
     const started = Date.now();
     const left = deadline - started;
-    if (left < 20_000) {
+    if (left < MODEL_CHAIN_START_MIN_MS) {
       failures.push(`${model}: skipped, out of time`);
-      break;
+      // Do not abort the chain. Give later fallbacks a fair remaining budget, capped so one overrun cannot run forever.
+      deadline = Math.max(deadline, Math.min(hardStop, started + MODEL_CHAIN_FALLBACK_BUDGET_MS));
+      continue;
     }
     try {
       const response = await doFetch(OPENROUTER_URL, {
@@ -165,7 +176,7 @@ export async function callModel<T>(input: {
       failures.push(`${model}: ${error instanceof Error ? error.message : "failed"}`);
     }
   }
-  throw new ModelChainError(`Every model in the chain failed. ${failures.join(" | ").slice(0, 400)}`, Number(spent.toFixed(6)), tokensIn, tokensOut);
+  throw new ModelChainError(`Every model in the chain failed. ${failures.join(" | ").slice(0, 1200)}`, Number(spent.toFixed(6)), tokensIn, tokensOut);
 }
 
 export class ModelChainError extends Error {
@@ -704,14 +715,14 @@ Write exactly these four files:
    - Retries on 429 and 5xx up to maxRetries (default 3). On 429 honour the documented retry header (seconds) else back off 500ms * 2^attempt. Use options.sleep when given.
    - Throws ApiError on other non 2xx with the parsed body.
    - Logs every request with method, path, status and ms through the logger (default console). Never logs the token or the auth header.
-   - paginate follows the documented pagination until there is no next page and returns all items from the documented collection field. Cursor APIs: pass the spec's nextField value as requestParam, guard against repeated cursors. Page number APIs: if a Link header with rel="next" is present follow it, otherwise request the next page number and stop on an empty page or a page shorter than the page size you asked for.
+   - paginate follows the documented pagination until there is no next page and returns all items from the documented collection field. After every list response, read the Link header with headers.get("link") or headers.get("Link"). If any comma-separated part contains rel="next" (quotes optional), you must make another request: follow that URL, or request the same list path with that URL's query string, for example page=2. Do not return after the first page when a next link is present. The sandbox fails the "Followed page 2" check unless a second distinct request is made to the same list path. Cursor APIs: if there is no next link, pass the spec's nextField value as requestParam, and guard against repeated cursors. Page number APIs: if there is no next link, request the next page number and stop on an empty page or a page shorter than the page size you asked for. Stop only when there is no next link, no next cursor, or the page is empty or short.
 2. resources.ts: typed interfaces for the documented response bodies and one function per endpoint, taking the ApiClient.
 3. sync.ts:
    export interface UserRow { id: string; email: string; name: string; role: string; lastActive: string | null }
    export interface UsageRow { userId: string; email: string; metric: string; value: number }
    export async function readAll(client: ApiClient, options?: { maxPages?: number }): Promise<{ users: UserRow[]; usage: UsageRow[]; counts: Record<string, number> }>
    It reads the current user, then the organization members or users (passing required filters from earlier responses), then the usage signal, and maps them into rows. counts holds how many records each endpoint returned.
-4. client.test.ts: vitest tests with a fake fetch covering the auth header, pagination across two pages, one 429 then success, and an error status. In the pagination test the fixture must serve a real page 2: page 1 includes a next cursor or a Link header with rel="next", and the page 2 response body has the remaining items. The expected list is exactly the items from page 1 plus the items from page 2, in that order. Never expect an item the mock does not return. A short first page with no Link header and no next cursor ends pagination, so a test that expects page 2 after it is wrong. If the response is a JSON array, that array is the item list. The file must be valid TypeScript that passes tsc --strict. Do not leave truncated functions, extra closing parentheses, or other syntax errors in client.test.ts. The sandbox also injects pagination.test.ts against the documented baseUrl, for example https://api.github.com. ApiClient must accept that documented base URL; do not reject it.
+4. client.test.ts: vitest tests with a fake fetch covering the auth header, pagination across two pages, one 429 then success, and an error status. In the pagination test the fixture must serve a real page 2: page 1 includes a next cursor or a Link header with rel="next", and the page 2 response body has the remaining items. The expected list is exactly the items from page 1 plus the items from page 2, in that order. Never expect an item the mock does not return. A short first page with no Link header and no next cursor ends pagination, so a test that expects page 2 after it is wrong. If the response is a JSON array, that array is the item list. The file must be valid TypeScript that passes tsc --strict. Do not leave truncated functions, extra closing parentheses, or other syntax errors in client.test.ts. The sandbox also injects pagination.test.ts against the documented baseUrl, for example https://api.github.com. ApiClient must accept that documented base URL; do not reject it. That injected test and the contract harness both require paginate to follow rel=next and request page 2.
 Quality bar, checked in the sandbox: the files must pass tsc --strict, the tests must pass with vitest run, and the code runs against responses shaped like the documented examples.
 - Never import a file from itself. Every call must match the callee's signature exactly; if sync.ts passes maxPages, the resources.ts functions must accept an optional maxPages and pass it to paginate.
 - In sync.ts, a per member or per item usage read that returns 403 or 404 means that one record is not visible to this token: log a warning, count it as no usage for that member, and continue. The first read and the member list read still throw.

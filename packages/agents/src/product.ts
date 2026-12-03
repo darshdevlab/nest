@@ -1355,7 +1355,7 @@ async function liveBuild(store: Store, run: Run, deadline = Date.now() + 280_000
       }
       if (overCap(run)) return liveStop(store, run, `This run reached its $${LIVE_RUN_CAP_USD} model cap. I stopped before the Developer.`);
       const repair = state.files?.length && state.contract
-        ? `\n\nYour previous files failed these sandbox checks. Fix them and return all four files again.\nFailures: ${failures.join("; ")}\nPrevious files:\n${JSON.stringify(state.files)}`
+        ? `\n\nYour previous files failed these sandbox checks. Fix them and return all four files again.\nFailures: ${failures.join("; ")}\nIf Followed page 2 failed, paginate did not request the next page. After each list response, if the Link header has rel="next", follow that URL or request the same list path with that query, for example page=2. Do not stop after one page when a next page exists.\nPrevious files:\n${JSON.stringify(state.files)}`
         : "";
       let call: ModelCall<{ files?: LiveFile[]; notes?: string }>;
       try {

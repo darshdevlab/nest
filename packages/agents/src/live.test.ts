@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdtemp, writeFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { callModel, contractBaseUrl, contractListPath, contractPageMethod, emptyReadDetail, fetchInputUrl, gatherDocs, normaliseSpec, paginationContractTest, paginationFixtureResponse, parseFiles, sanitiseGeneratedFiles, staticReview } from "./live";
+import { callModel, contractBaseUrl, contractListPath, contractPageMethod, emptyReadDetail, fetchInputUrl, gatherDocs, ModelChainError, normaliseSpec, paginationContractTest, paginationFixtureResponse, parseFiles, sanitiseGeneratedFiles, staticReview, DEVELOPER_SYSTEM } from "./live";
 
 const execFileAsync = promisify(execFile);
 
@@ -85,6 +85,126 @@ describe("live agents", () => {
     expect(out.files).toEqual([{ name: "client.ts", body: "export const a = 1;\n" }, { name: "sync.ts", body: "export const b = 2;\n" }]);
     expect(out.notes).toBe("Short notes.");
     expect(() => parseFiles("nothing")).toThrow();
+  });
+});
+
+describe("callModel fallback chain", () => {
+  const files = "=== FILE: client.ts ===\nexport const ok = 1;\n=== END FILE ===";
+
+  function reply(model: string, content: string, finish_reason?: string) {
+    return new Response(
+      JSON.stringify({
+        model,
+        choices: [{ message: { content }, finish_reason }],
+        usage: { prompt_tokens: 1, completion_tokens: content ? 2 : 0, cost: 0 },
+      }),
+      { status: 200 },
+    );
+  }
+
+  it("treats an empty or no-file-blocks completion as a failed attempt and tries the next model", async () => {
+    const seen: string[] = [];
+    const fake = (async (_url: string, init: { body: string }) => {
+      const model = JSON.parse(init.body).model as string;
+      seen.push(model);
+      if (model === "qwen/qwen3-coder") return reply(model, "", undefined);
+      return reply(model, files, "stop");
+    }) as unknown as typeof fetch;
+    const call = await callModel({
+      apiKey: "k",
+      models: ["qwen/qwen3-coder", "moonshotai/kimi-k3.1-pro"],
+      system: "s",
+      user: "u",
+      maxTokens: 10,
+      fetchImpl: fake,
+      parse: parseFiles,
+    });
+    expect(seen).toEqual(["qwen/qwen3-coder", "moonshotai/kimi-k3.1-pro"]);
+    expect(call.model).toBe("moonshotai/kimi-k3.1-pro");
+    expect(call.data.files[0]?.name).toBe("client.ts");
+  });
+
+  it("does not abort the rest of the chain when one model is skipped as out of time", async () => {
+    const seen: string[] = [];
+    let now = 1_000_000;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const fake = (async (_url: string, init: { body: string }) => {
+      const model = JSON.parse(init.body).model as string;
+      seen.push(model);
+      if (model === "qwen/qwen3-coder") {
+        now += 55_000;
+        return reply(model, "", undefined);
+      }
+      if (model === "deepseek/deepseek-v4.1-flash-1017") {
+        throw new Error("DeepSeek should have been skipped as out of time");
+      }
+      return reply(model, files, "stop");
+    }) as unknown as typeof fetch;
+    try {
+      const call = await callModel({
+        apiKey: "k",
+        models: ["qwen/qwen3-coder", "deepseek/deepseek-v4.1-flash-1017", "moonshotai/kimi-k3.1-pro", "openai/gpt-6.1-terra"],
+        system: "s",
+        user: "u",
+        maxTokens: 10,
+        fetchImpl: fake,
+        parse: parseFiles,
+        budgetMs: 60_000,
+      });
+      expect(seen).toEqual(["qwen/qwen3-coder", "moonshotai/kimi-k3.1-pro"]);
+      expect(call.model).toBe("moonshotai/kimi-k3.1-pro");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("lists every skipped and attempted model when the chain fails", async () => {
+    const seen: string[] = [];
+    let now = 1_000_000;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const fake = (async (_url: string, init: { body: string }) => {
+      const model = JSON.parse(init.body).model as string;
+      seen.push(model);
+      if (model === "qwen/qwen3-coder") {
+        now += 55_000;
+        return reply(model, "", undefined);
+      }
+      return reply(model, "no files here", "stop");
+    }) as unknown as typeof fetch;
+    try {
+      await expect(
+        callModel({
+          apiKey: "k",
+          models: ["qwen/qwen3-coder", "deepseek/deepseek-v4.1-flash-1017", "moonshotai/kimi-k3.1-pro"],
+          system: "s",
+          user: "u",
+          maxTokens: 10,
+          fetchImpl: fake,
+          parse: parseFiles,
+          budgetMs: 60_000,
+        }),
+      ).rejects.toSatisfy((error: unknown) => {
+        expect(error).toBeInstanceOf(ModelChainError);
+        const message = error instanceof Error ? error.message : "";
+        expect(message).toContain("Every model in the chain failed");
+        expect(message).toContain("qwen/qwen3-coder: No file blocks found (0 chars, finish unknown)");
+        expect(message).toContain("deepseek/deepseek-v4.1-flash-1017: skipped, out of time");
+        expect(message).toContain("moonshotai/kimi-k3.1-pro: No file blocks found");
+        return true;
+      });
+      expect(seen).toEqual(["qwen/qwen3-coder", "moonshotai/kimi-k3.1-pro"]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe("developer pagination prompt", () => {
+  it("requires the client to follow a rel=next Link header or request page 2", () => {
+    expect(DEVELOPER_SYSTEM).toContain('rel="next"');
+    expect(DEVELOPER_SYSTEM).toContain("Followed page 2");
+    expect(DEVELOPER_SYSTEM).toContain("second distinct request");
+    expect(DEVELOPER_SYSTEM).not.toMatch(/[\u2013\u2014]/);
   });
 });
 
