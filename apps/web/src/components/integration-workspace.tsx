@@ -272,7 +272,8 @@ export function IntegrationWorkspace({ id }: { id: string }) {
   const messages = useMemo(() => {
     const hasPullRequest = Boolean(detail?.product?.pr?.url);
     const server = (detail?.chats ?? []).flatMap((message) => {
-      if (!hasPullRequest && (message.kind === "uat" || /ava\.patel|Sandbox UAT|success rate 98%|p95 140/.test(message.body))) return [];
+      if (!hasPullRequest && (message.kind === "uat" || message.kind === "pr" || /ava\.patel|Sandbox UAT|success rate 98%|p95 140/.test(message.body))) return [];
+      if (!hasPullRequest && message.role === "agent" && /version \d+ is live|merge approved|in production|promoted|approve production/i.test(message.body)) return [];
       if (!hasPullRequest && /GITHUB_TOKEN|nest-integrations-demo/.test(message.body)) {
         return [{ ...message, body: "Waiting for GitHub access to open the pull request. Ask your admin to connect GitHub in Settings." }];
       }
