@@ -19,3 +19,4 @@ export type {
   ToolCall,
   ToolDecision,
 } from "./types";
+export { keyUsage } from "./live";

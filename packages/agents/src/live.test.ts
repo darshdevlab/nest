@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { callModel, gatherDocs, normaliseSpec, staticReview } from "./live";
+
+describe("live agents", () => {
+  it("reads cost and tokens from the OpenRouter usage report and falls back on failure", async () => {
+    const seen: string[] = [];
+    const fake = (async (_url: string, init: { body: string }) => {
+      const model = JSON.parse(init.body).model as string;
+      seen.push(model);
+      if (model === "bad/model") return new Response(JSON.stringify({ error: { message: "down" } }), { status: 503 });
+      return new Response(
+        JSON.stringify({ model, choices: [{ message: { content: '```json\n{"ok":true}\n```' } }], usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0012 } }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+    const call = await callModel<{ ok: boolean }>({ apiKey: "k", models: ["bad/model", "good/model"], system: "s", user: "u", maxTokens: 10, fetchImpl: fake });
+    expect(seen).toEqual(["bad/model", "good/model"]);
+    expect(call).toMatchObject({ model: "good/model", data: { ok: true }, costUsd: 0.0012, tokensIn: 10, tokensOut: 5 });
+  });
+
+  it("follows the markdown alternate and llms.txt index, skipping write pages", async () => {
+    const pages: Record<string, string> = {
+      "https://docs.test/intro": '<html><head><link rel="alternate" type="text/markdown" href="https://docs.test/intro.md"></head></html>',
+      "https://docs.test/intro.md": "# Intro",
+      "https://docs.test/llms.txt": "- [Get current user](https://docs.test/me.md): Users\n- [Delete user](https://docs.test/del.md): Users\n- [Pagination](https://docs.test/pages.md): Conventions",
+      "https://docs.test/me.md": "GET /users/me",
+      "https://docs.test/pages.md": "next_page_token",
+    };
+    const fake = (async (url: string) =>
+      pages[url] ? new Response(pages[url], { status: 200, headers: { "content-type": url.endsWith("intro") ? "text/html" : "text/markdown" } }) : new Response("", { status: 404 })) as unknown as typeof fetch;
+    const docs = await gatherDocs("https://docs.test/intro", fake);
+    expect(docs.pages).toEqual(["https://docs.test/intro.md", "https://docs.test/me.md", "https://docs.test/pages.md"]);
+    expect(docs.text).not.toContain("del.md");
+  });
+
+  it("keeps only GET endpoints and flags write calls in review", () => {
+    const spec = normaliseSpec(
+      { baseUrl: "https://api.x.com/", endpoints: [{ method: "GET", path: "users", purpose: "", list: true, requiredQuery: [], example: {} }, { method: "POST", path: "/users", purpose: "", list: false, requiredQuery: [], example: {} }], pagination: { style: "cursor", requestParam: "page_token", nextField: "pagination.next_page_token", countParam: "count", maxCount: 100 } },
+      "X",
+    );
+    expect(spec.host).toBe("api.x.com");
+    expect(spec.endpoints.map((item) => item.path)).toEqual(["/users"]);
+    const review = staticReview([{ name: "client.ts", body: 'fetch(u, { method: "POST" }); if (s === 429) {} next_page_token' }], spec);
+    expect(review.find((check) => check.name === "Read only")?.pass).toBe(false);
+    expect(review.find((check) => check.name === "Pagination")?.pass).toBe(true);
+  });
+});

@@ -1,6 +1,22 @@
 import { randomUUID } from "node:crypto";
 import type { Alert, ProductRow, Run, RunProduct, Store } from "@nest/db";
-import { GatewayError } from "@nest/gateway";
+import { GatewayError, decryptToken } from "@nest/gateway";
+import {
+  ARCHITECT_SYSTEM,
+  DEVELOPER_SYSTEM,
+  DOC_READER_SYSTEM,
+  agentModels,
+  callModel,
+  gatherDocs,
+  normaliseSpec,
+  runInSandbox,
+  staticReview,
+  type LiveDesign,
+  type LiveFile,
+  type LiveSpec,
+  type ModelCall,
+  type SandboxReport,
+} from "./live";
 import { credentialCardBody, credentialFieldsFromDocs, integrationSecretHost, type CredentialField } from "./credentials";
 import { integrationPullRequest, planPullDetail } from "./sample-pr";
 import { ROSTER } from "./roster";
@@ -932,6 +948,7 @@ export async function decideProduct(store: Store, run: Run, action: ProductActio
     if (run.product.gate !== "brief" && run.product.gate !== "credential") {
       throw new GatewayError("The brief is not waiting.", "gate");
     }
+    if (!run.simulated) return liveReady(store, run);
     return scriptedReady(store, run);
   }
   if (action === "reject") {
@@ -956,6 +973,7 @@ export async function decideProduct(store: Store, run: Run, action: ProductActio
   }
   if (action === "approve-plan") {
     if (run.state !== "G1" || run.product.gate !== "plan") throw new GatewayError("The plan is not waiting.", "gate");
+    if (!run.simulated) return liveBuild(store, run);
     return scriptedBuild(store, run, false);
   }
   if (action === "approve-merge") {
@@ -967,12 +985,424 @@ export async function decideProduct(store: Store, run: Run, action: ProductActio
   return scriptedPromote(store, run);
 }
 
+/* ---------------- Live runs: real agents ---------------- */
+
+interface LiveState {
+  pages: string[];
+  spec?: LiveSpec;
+  design?: LiveDesign;
+  files?: LiveFile[];
+  review?: Array<{ name: string; pass: boolean; detail: string }>;
+  contract?: SandboxReport;
+  liveRead?: SandboxReport;
+  loops: number;
+  models: Record<string, string>;
+}
+
+const LIVE_RUN_CAP_USD = 1.5;
+
+function liveState(run: Run): LiveState {
+  const design = (run.design ?? {}) as { live?: LiveState };
+  if (!design.live) {
+    design.live = { pages: [], loops: 0, models: {} };
+    run.design = design;
+  }
+  return design.live;
+}
+
+async function providerKey(store: Store, run: Run): Promise<string | null> {
+  const stored = await store.readProviderKey(run.userId);
+  if (!stored) return null;
+  try {
+    return decryptToken(stored, process.env.TOKEN_ENCRYPTION_KEY ?? "");
+  } catch {
+    return null;
+  }
+}
+
+async function charge<T>(store: Store, run: Run, agent: string, call: ModelCall<T>, what: string) {
+  run.costUsd = Number((run.costUsd + call.costUsd).toFixed(6));
+  run.tokensIn += call.tokensIn;
+  run.tokensOut += call.tokensOut;
+  run.agentSpend = { ...(run.agentSpend ?? {}), [agent]: Number((((run.agentSpend ?? {})[agent] ?? 0) + call.costUsd).toFixed(6)) };
+  liveState(run).models[agent] = call.model;
+  await store.addSpend({
+    userId: run.userId,
+    integrationId: run.integrationId,
+    runId: run.id,
+    agent,
+    durationMs: call.ms,
+    tokensIn: call.tokensIn,
+    tokensOut: call.tokensOut,
+    costUsd: call.costUsd,
+    simulated: false,
+  });
+  await store.appendAudit({
+    userId: run.userId,
+    runId: run.id,
+    agent,
+    model: call.model,
+    tool: "model_call",
+    args: { tokensIn: call.tokensIn, tokensOut: call.tokensOut, ms: call.ms },
+    decision: `${what} Real OpenRouter call, $${call.costUsd.toFixed(4)}.`,
+    costUsd: call.costUsd,
+  });
+  run.steps.push({ id: randomUUID(), agent, state: run.state, message: what, model: call.model });
+}
+
+async function liveStop(store: Store, run: Run, message: string): Promise<Run> {
+  run.state = "NEEDS_HUMAN";
+  run.error = message;
+  if (run.product && run.product.gate !== "credential") run.product.gate = "brief";
+  await talk(store, run, "orchestrator", message);
+  const integration = await store.getIntegration(run.userId, run.integrationId);
+  if (integration) {
+    integration.status = "Failing";
+    await store.saveIntegration(integration);
+  }
+  await store.saveRun(run);
+  return run;
+}
+
+function overCap(run: Run) {
+  return run.costUsd >= LIVE_RUN_CAP_USD;
+}
+
+function liveCredentialField(spec: LiveSpec): CredentialField {
+  const label = /personal access token/i.test(spec.auth.howToGet) ? `${spec.service} personal access token` : `${spec.service} API token`;
+  return {
+    id: "api-key",
+    label,
+    hint: "Paste it here. Nest encrypts it and never shows it again.",
+    purpose: `used to read ${spec.endpoints.map((item) => item.path).join(", ")}`,
+    endpoints: spec.endpoints.map((item) => `GET ${item.path}`),
+  };
+}
+
+function filesAsPatches(files: LiveFile[]) {
+  return files.map((file) => ({
+    name: file.name,
+    patch: `@@ -0,0 +1,${file.body.split("\n").length} @@\n${file.body.split("\n").map((line) => `+${line}`).join("\n")}`,
+  }));
+}
+
 async function liveReady(store: Store, run: Run): Promise<Run> {
-  return scriptedReady(store, run);
+  const product = run.product;
+  if (!product) return run;
+  const apiKey = await providerKey(store, run);
+  if (!apiKey) {
+    const messages = await store.listMessages(run.userId, run.id);
+    if (!messages.some((message) => message.body.includes("Add an OpenRouter key in Settings"))) {
+      await talk(store, run, "orchestrator", OPENROUTER_SENTENCE);
+    }
+    product.gate = "brief";
+    run.state = "INTAKE";
+    await store.saveRun(run);
+    return run;
+  }
+  const state = liveState(run);
+  const label = await integrationLabel(store, run);
+  if (state.files?.length) return liveBuild(store, run);
+  if (!state.spec) {
+    run.state = "SPEC";
+    run.error = null;
+    let docsText = product.source.kind === "url" ? "" : product.source.text;
+    if (product.source.kind === "url") {
+      try {
+        const gathered = await gatherDocs(product.source.label);
+        docsText = gathered.text;
+        state.pages = gathered.pages;
+      } catch (error) {
+        return liveStop(store, run, `I could not read the docs at ${product.source.label}. ${error instanceof Error ? error.message : ""}`.trim());
+      }
+    }
+    if (overCap(run)) return liveStop(store, run, `This run reached its $${LIVE_RUN_CAP_USD} model cap. I stopped before the Doc Reader.`);
+    let call: ModelCall<Partial<LiveSpec>>;
+    try {
+      call = await callModel<Partial<LiveSpec>>({
+        apiKey,
+        models: agentModels("doc-reader"),
+        system: DOC_READER_SYSTEM,
+        user: `Integration name: ${label}\nDocs pages read: ${state.pages.join(", ") || "pasted text"}\n\n${docsText}`,
+        maxTokens: 6000,
+      });
+    } catch (error) {
+      return liveStop(store, run, `Doc Reader failed. ${error instanceof Error ? error.message : ""}`);
+    }
+    const spec = normaliseSpec(call.data, label);
+    if (!spec.baseUrl || !spec.endpoints.length) {
+      await charge(store, run, "doc-reader", call, "Read the docs but found no GET endpoints.");
+      return liveStop(store, run, "The Doc Reader found no read endpoints in those docs. Paste the API reference and press Ready to build again.");
+    }
+    state.spec = spec;
+    product.source = { ...product.source, text: docsText.slice(0, 20000) };
+    product.endpoints = spec.endpoints.map((item) => ({ method: "GET", path: item.path }));
+    product.auth = `${spec.auth.scheme} token on ${spec.auth.header}`;
+    product.pagination = spec.pagination.style === "none" ? "No pagination" : `${spec.pagination.style}: ${spec.pagination.nextField || "Link header"} via ${spec.pagination.requestParam || "next link"}`;
+    product.risk = "Read only. GET requests only, through the Tool Gateway.";
+    await charge(store, run, "doc-reader", call, `Read ${state.pages.length} docs pages into a typed spec.`);
+    const reads = spec.endpoints.map((item) => `GET ${item.path}`).join(", ");
+    await talk(
+      store,
+      run,
+      "doc-reader",
+      `Read ${state.pages.length} pages of the ${spec.service} docs. Base URL ${spec.baseUrl}. Auth is a ${spec.auth.scheme} token on ${spec.auth.header}. Reads: ${reads}. Pagination: ${product.pagination}. Rate limit: ${spec.rateLimit.notes || "429 with " + spec.rateLimit.retryAfterHeader}. Real model call on ${call.model}, $${call.costUsd.toFixed(4)}.`,
+      "activity",
+    );
+    await store.addDecision({
+      userId: run.userId,
+      agent: "doc-reader",
+      integrationId: run.integrationId,
+      runId: run.id,
+      decision: `Read ${reads} for ${label}`,
+      reason: spec.notes.slice(0, 300) || `The docs list ${reads}.`,
+    });
+    const integration = await store.getIntegration(run.userId, run.integrationId);
+    if (integration) {
+      integration.host = spec.host || integration.host;
+      integration.app = spec.service || integration.app;
+      await store.saveIntegration(integration);
+    }
+    await store.saveRun(run);
+  }
+  if (!state.design) {
+    run.state = "DESIGN";
+    if (overCap(run)) return liveStop(store, run, `This run reached its $${LIVE_RUN_CAP_USD} model cap. I stopped before the Architect.`);
+    let call: ModelCall<Partial<LiveDesign>>;
+    try {
+      call = await callModel<Partial<LiveDesign>>({
+        apiKey,
+        models: agentModels("architect"),
+        system: ARCHITECT_SYSTEM,
+        user: JSON.stringify({ integration: label, spec: { ...state.spec, endpoints: state.spec!.endpoints.map(({ example: _example, ...rest }) => rest) } }),
+        maxTokens: 3500,
+      });
+    } catch (error) {
+      return liveStop(store, run, `Architect failed. ${error instanceof Error ? error.message : ""}`);
+    }
+    const design: LiveDesign = {
+      trd: String(call.data.trd ?? ""),
+      hld: String(call.data.hld ?? ""),
+      lld: String(call.data.lld ?? ""),
+      risk: String(call.data.risk ?? product.risk),
+      planSteps: Array.isArray(call.data.planSteps) ? call.data.planSteps.slice(0, 8).map((item) => ({ agent: String(item.agent ?? "developer"), title: String(item.title ?? ""), detail: String(item.detail ?? "") })) : [],
+    };
+    state.design = design;
+    product.trd = design.trd;
+    product.hld = design.hld;
+    product.lld = design.lld;
+    product.risk = design.risk || product.risk;
+    if (design.planSteps.length) product.planSteps = design.planSteps;
+    run.design = { ...(run.design as object), trd: design.trd, hld: design.hld, lld: design.lld, live: state };
+    await charge(store, run, "architect", call, "Wrote the TRD, HLD and LLD.");
+    await talk(store, run, "architect", `Wrote the TRD, HLD and LLD for ${label}. ${design.risk} Real model call on ${call.model}, $${call.costUsd.toFixed(4)}.`, "activity");
+    await talk(store, run, "orchestrator", `Plan and TRD are ready for ${label}.`, "plan");
+  }
+  product.gate = "plan";
+  run.state = "G1";
+  const integration = await store.getIntegration(run.userId, run.integrationId);
+  if (integration) {
+    integration.status = "Waiting approval";
+    await store.saveIntegration(integration);
+  }
+  product.docApproval = null;
+  await notify(store, run.userId, run.integrationId, "info", "plan", `Plan ready for ${label}.`);
+  if (product.approval === "auto") return liveBuild(store, run);
+  await talk(store, run, "orchestrator", `Approve the plan for ${label}, or tell me what to change.`);
+  await store.saveRun(run);
+  return run;
 }
 
 async function liveBuild(store: Store, run: Run): Promise<Run> {
-  return scriptedBuild(store, run, false);
+  const product = run.product;
+  if (!product) return run;
+  const state = liveState(run);
+  const spec = state.spec;
+  const label = await integrationLabel(store, run);
+  if (!spec || !state.design) return liveReady(store, run);
+  const apiKey = await providerKey(store, run);
+  if (!apiKey) return liveStop(store, run, OPENROUTER_SENTENCE);
+  run.g1 = "approve";
+  product.docApproval = { trd: "Architect", hld: "Architect", lld: "Architect" };
+  const building = await store.getIntegration(run.userId, run.integrationId);
+  if (building) {
+    building.status = "Building";
+    await store.saveIntegration(building);
+  }
+  let failures: string[] = [];
+  while (!state.contract?.ok) {
+    if (state.files?.length && state.contract && state.loops >= 2) {
+      return liveStop(store, run, `Sandbox tests still fail after ${state.loops} repair loops: ${failures.join("; ").slice(0, 400)}`);
+    }
+    if (!state.files?.length || state.contract) {
+      run.state = "BUILD";
+      if (overCap(run)) return liveStop(store, run, `This run reached its $${LIVE_RUN_CAP_USD} model cap. I stopped before the Developer.`);
+      const repair = state.files?.length && state.contract
+        ? `\n\nYour previous files failed these sandbox checks. Fix them and return all four files again.\nFailures: ${failures.join("; ")}\nPrevious files:\n${JSON.stringify(state.files)}`
+        : "";
+      let call: ModelCall<{ files?: LiveFile[]; notes?: string }>;
+      try {
+        call = await callModel<{ files?: LiveFile[]; notes?: string }>({
+          apiKey,
+          models: agentModels("developer"),
+          system: DEVELOPER_SYSTEM,
+          user: `Spec:\n${JSON.stringify(spec)}\n\nLLD:\n${state.design.lld}${repair}`,
+          maxTokens: 12000,
+        });
+      } catch (error) {
+        return liveStop(store, run, `Developer failed. ${error instanceof Error ? error.message : ""}`);
+      }
+      const files = (call.data.files ?? [])
+        .filter((file) => typeof file?.name === "string" && typeof file?.body === "string")
+        .map((file) => ({ name: file.name.replace(/^.*\//, ""), body: file.body }));
+      if (state.contract) state.loops += 1;
+      state.files = files;
+      state.contract = undefined;
+      await charge(store, run, "developer", call, state.loops ? `Repaired the client, loop ${state.loops}.` : "Wrote the typed client, resources, sync, and tests.");
+      await talk(
+        store,
+        run,
+        "developer",
+        `${state.loops ? `Repair loop ${state.loops}. ` : ""}Wrote ${files.map((file) => file.name).join(", ")} (${files.reduce((sum, file) => sum + file.body.split("\n").length, 0)} lines). Real model call on ${call.model}, $${call.costUsd.toFixed(4)}.`,
+        "activity",
+      );
+      run.plan = { ...(run.plan as object), files: files.map((file) => ({ ...file, simulated: false })) };
+      product.samples = files.map((file) => ({ name: file.name, body: file.body }));
+      product.pr = { ...product.pr, files: filesAsPatches(files) };
+      await store.saveRun(run);
+    }
+    run.state = "TEST";
+    state.review = staticReview(state.files!, spec);
+    const report = await runInSandbox({ files: state.files!, spec, mode: "contract" });
+    state.contract = report;
+    product.sandboxLogs = [...report.logs.slice(-12), ...(report.error ? [`error ${report.error}`] : [])];
+    const failed = [...report.checks.filter((check) => !check.pass).map((check) => `${check.name} (${check.detail})`), ...(report.error ? [report.error] : [])];
+    const staticFailed = state.review.filter((check) => !check.pass).map((check) => `${check.name} (${check.detail})`);
+    failures = [...failed, ...staticFailed];
+    if (report.error && /credentials are not available|Sandbox failed|quota|limit/i.test(report.error) && !report.checks.length) {
+      return liveStop(store, run, `Vercel Sandbox did not start: ${report.error}`);
+    }
+    if (staticFailed.length && report.ok) report.ok = false;
+    await store.appendAudit({
+      userId: run.userId,
+      runId: run.id,
+      agent: "tester",
+      model: null,
+      tool: "sandbox_contract",
+      args: { checks: report.checks, review: state.review },
+      decision: report.ok ? "Contract tests passed in Vercel Sandbox." : `Contract tests failed: ${failures.join("; ").slice(0, 300)}`,
+      costUsd: 0,
+    });
+    run.steps.push(step("tester", report.ok ? "Contract tests passed in Vercel Sandbox." : "Contract tests failed in Vercel Sandbox.", "TEST"));
+    await talk(
+      store,
+      run,
+      "tester",
+      report.ok
+        ? `Ran the generated code in Vercel Sandbox with no network, against responses shaped from the docs. ${report.checks.map((check) => `${check.name}: pass`).join(". ")}. QA review: ${state.review.map((check) => `${check.name} ${check.pass ? "pass" : "fail"}`).join(", ")}.`
+        : `Sandbox contract tests failed: ${failures.join("; ").slice(0, 500)}. Sending it back to the Developer.`,
+      "activity",
+    );
+    await store.saveRun(run);
+  }
+  const field = liveCredentialField(spec);
+  const ciphertext = await store.readSecret(run.userId, integrationSecretHost(run.integrationId, field.id));
+  if (!ciphertext) {
+    if (product.gate !== "credential") {
+      await talk(store, run, "orchestrator", credentialAsk(label, [field]));
+      await talk(store, run, "orchestrator", credentialCardBody(spec.host, [field]), "credential");
+    }
+    product.gate = "credential";
+    run.state = "NEEDS_TOKEN";
+    const waiting = await store.getIntegration(run.userId, run.integrationId);
+    if (waiting) {
+      waiting.status = "Needs token";
+      await store.saveIntegration(waiting);
+    }
+    await store.saveRun(run);
+    return run;
+  }
+  return liveVerify(store, run, ciphertext);
+}
+
+async function liveVerify(store: Store, run: Run, ciphertext: string): Promise<Run> {
+  const product = run.product;
+  const state = liveState(run);
+  if (!product || !state.spec || !state.files?.length) return run;
+  const label = await integrationLabel(store, run);
+  let token = "";
+  try {
+    token = decryptToken(ciphertext, process.env.TOKEN_ENCRYPTION_KEY ?? "");
+  } catch {
+    return liveStop(store, run, "The saved token could not be decrypted. Paste it again in the card.");
+  }
+  run.state = "TEST";
+  const report = await runInSandbox({ files: state.files, spec: state.spec, mode: "live", token });
+  token = "";
+  state.liveRead = report;
+  product.sandboxLogs = [...report.logs.slice(-15), ...(report.error ? [`error ${report.error}`] : [])];
+  await store.appendAudit({
+    userId: run.userId,
+    runId: run.id,
+    agent: "tester",
+    model: null,
+    tool: "sandbox_live_read",
+    args: { counts: report.counts, checks: report.checks },
+    decision: report.ok ? `Live read passed: ${report.users.length} users.` : `Live read failed: ${report.error ?? "no users"}`,
+    costUsd: 0,
+  });
+  if (!report.ok) {
+    product.gate = "credential";
+    run.state = "NEEDS_TOKEN";
+    await store.saveRun(run);
+    return liveStop(store, run, `The live read in Vercel Sandbox failed: ${report.error ?? report.checks.filter((check) => !check.pass).map((check) => check.detail).join(", ")}. Check the token and press Ready to build again.`);
+  }
+  const usageByEmail = new Map<string, number>();
+  for (const row of report.usage) {
+    const email = String(row.email ?? "");
+    usageByEmail.set(email, (usageByEmail.get(email) ?? 0) + Number(row.value ?? 0));
+  }
+  const rows: ProductRow[] = report.users.map((user, index) => ({
+    id: String(user.id ?? `row-${index}`),
+    user: String(user.email || user.name || user.id || "unknown"),
+    licence: "Seat",
+    role: String(user.role ?? "member"),
+    lastActive: user.lastActive ? String(user.lastActive) : new Date(0).toISOString(),
+    logins: 0,
+    events: usageByEmail.get(String(user.email ?? "")) ?? 0,
+  }));
+  product.rows = rows;
+  run.records = rows.map((row) => ({ user: row.user, licence: row.licence, usage: row.events, lastActive: row.lastActive, role: row.role, events: row.events }));
+  await store.replaceRecords(
+    run.userId,
+    run.integrationId,
+    "data",
+    rows.map((row) => ({
+      id: randomUUID(),
+      integrationId: run.integrationId,
+      schema: "data" as const,
+      app: state.spec?.service || "API",
+      user: row.user,
+      licence: `${row.licence} · ${row.role}`,
+      lastActive: row.lastActive,
+      usage: row.events,
+    })),
+  );
+  run.sandbox = { ok: true, simulated: false, logs: product.sandboxLogs };
+  run.steps.push(step("tester", `Live read passed in Vercel Sandbox: ${rows.length} users.`, "TEST"));
+  await talk(
+    store,
+    run,
+    "tester",
+    `Live read passed in Vercel Sandbox. The generated code read ${Object.entries(report.counts).map(([key, value]) => `${value} ${key}`).join(", ") || `${rows.length} users`} from ${state.spec.host}. The token was injected by the sandbox firewall and never entered the sandbox.`,
+    "activity",
+  );
+  await notify(store, run.userId, run.integrationId, "info", "sandbox", `${label} read real data in the sandbox.`);
+  await store.saveRun(run);
+  const opened = await openRealPullRequest(store, run);
+  await store.saveRun(run);
+  if (!opened) return run;
+  return run;
 }
 
 async function liveMerge(store: Store, run: Run): Promise<Run> {
@@ -1102,6 +1532,7 @@ export async function continueAfterCredentials(store: Store, run: Run): Promise<
   if (!run.product) return run;
   if (run.product.gate !== "credential" && run.product.gate !== "brief") return run;
   if (!run.simulated) return liveReady(store, run);
+  /* live runs continue in liveBuild once a token exists */
   return scriptedReady(store, run);
 }
 

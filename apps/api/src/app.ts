@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, continueAfterCredentials, credentialFieldsFromDocs, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
+import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, keyUsage, continueAfterCredentials, credentialFieldsFromDocs, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
 import { dedupeIntegrations, integrationKey, runWithQueryStat, type Integration, type Run, type RunProduct, type RunSummary, type Store } from "@nest/db";
 import {
@@ -11,6 +11,7 @@ import {
   tokenHint,
   usingOpenRouter,
   validateDocsUrl,
+  decryptToken,
 } from "@nest/gateway";
 import { getAuth } from "./auth";
 import { getBackend, getStore } from "./store";
@@ -229,7 +230,7 @@ export function createApp(hooks?: AppHooks) {
       name: c.get("name"),
       organization: membership?.organization ?? null,
       role: membership?.role ?? null,
-      llm: usingOpenRouter() ? "openrouter" : "mock",
+      llm: !fresh.simulation && (usingOpenRouter() || Boolean(await store.providerKeyHint(userId))) ? "openrouter" : "mock",
       tourCompleted: fresh.tourCompleted,
       simulation: fresh.simulation,
     });
@@ -595,10 +596,11 @@ export function createApp(hooks?: AppHooks) {
   app.get("/cost", async (c) => {
     const runs = await runViews(c.get("store"), c.get("userId"));
     const spentUsd = runs.reduce((sum, run) => sum + run.costUsd, 0);
+    const realKey = usingOpenRouter() || Boolean(await c.get("store").providerKeyHint(c.get("userId")));
     return c.json({
       spentUsd,
       capUsd: RUN_BUDGET_USD,
-      simulated: !usingOpenRouter(),
+      simulated: !realKey,
     });
   });
 
@@ -741,8 +743,17 @@ export function createApp(hooks?: AppHooks) {
   });
 
   app.get("/provider-key", async (c) => {
-    const hint = await c.get("store").providerKeyHint(c.get("userId"));
-    return c.json({ hint });
+    const store = c.get("store");
+    const hint = await store.providerKeyHint(c.get("userId"));
+    if (!hint || c.req.query("usage") !== "1") return c.json({ hint });
+    const stored = await store.readProviderKey(c.get("userId"));
+    let usage: { usageUsd: number; limitUsd: number | null } | null = null;
+    try {
+      usage = stored ? await keyUsage(decryptToken(stored, process.env.TOKEN_ENCRYPTION_KEY ?? "")) : null;
+    } catch {
+      usage = null;
+    }
+    return c.json({ hint, usageUsd: usage?.usageUsd ?? null, limitUsd: usage?.limitUsd ?? null });
   });
 
   app.post("/provider-key", async (c) => {
