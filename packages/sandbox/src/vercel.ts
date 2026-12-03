@@ -169,6 +169,7 @@ async function createVercelSandbox(options: {
   const box = await Sandbox.create({
     timeout: options.timeout,
     resources: options.resources,
+    persistent: false,
     networkPolicy: options.networkPolicy as never,
   });
   return {
@@ -187,6 +188,7 @@ async function createVercelSandbox(options: {
     },
     async stop() {
       await box.stop();
+      await box.delete({ deleteOrphanSnapshots: true } as never).catch(() => undefined);
     },
   };
 }

@@ -583,7 +583,7 @@ export async function runInSandbox(input: {
   const { Sandbox } = await import("@vercel/sandbox");
   let box: Awaited<ReturnType<typeof Sandbox.create>> | null = null;
   try {
-    box = await Sandbox.create({ timeout: 5 * 60 * 1000, resources: { vcpus: 1 }, networkPolicy: networkPolicy as never });
+    box = await Sandbox.create({ timeout: 5 * 60 * 1000, resources: { vcpus: 1 }, persistent: false, networkPolicy: networkPolicy as never });
     const writes = [
       ...input.files.map((file) => ({ path: `/vercel/sandbox/gen/${file.name}`, content: Buffer.from(file.body) })),
       { path: "/vercel/sandbox/harness.mjs", content: Buffer.from(sandboxHarness(input.spec, input.mode)) },
@@ -631,7 +631,9 @@ export async function runInSandbox(input: {
   } catch (error) {
     return { ...empty, error: error instanceof Error ? error.message.slice(0, 400) : "Sandbox failed." };
   } finally {
+    // Throwaway box: delete it and any snapshot so Hobby snapshot storage never fills up.
     await box?.stop().catch(() => undefined);
+    await box?.delete({ deleteOrphanSnapshots: true } as never).catch(() => undefined);
   }
 }
 
