@@ -220,20 +220,58 @@ function stripHtml(html: string): string {
     .trim();
 }
 
-async function getText(url: string, fetchImpl: typeof fetch): Promise<{ text: string; html: boolean } | null> {
+type DocsPage = { text: string; html: boolean; finalUrl: string; linkHeader: string | null };
+
+async function readDocsPage(url: string, fetchImpl: typeof fetch): Promise<({ ok: true } & DocsPage) | { ok: false; error: string }> {
   try {
     const response = await fetchImpl(url, {
       redirect: "follow",
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(20_000),
       headers: { accept: "text/markdown, text/plain, text/html", "user-agent": "NestDocReader/1.0" },
     });
-    if (!response.ok) return null;
+    if (!response.ok) return { ok: false, error: `The docs URL returned ${response.status}.` };
     const type = response.headers.get("content-type") ?? "";
     const text = await response.text();
-    return { text, html: /html/i.test(type) || /^\s*<!doctype html/i.test(text) };
-  } catch {
-    return null;
+    return {
+      ok: true,
+      text,
+      html: /html/i.test(type) || /^\s*<!doctype html/i.test(text),
+      finalUrl: response.url || url,
+      linkHeader: response.headers.get("link"),
+    };
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "";
+    const message = error instanceof Error ? error.message : String(error);
+    if (name === "TimeoutError" || name === "AbortError" || /timeout/i.test(message)) {
+      return { ok: false, error: "The docs request timed out." };
+    }
+    return { ok: false, error: "The docs host could not be reached." };
   }
+}
+
+async function getText(url: string, fetchImpl: typeof fetch): Promise<DocsPage | null> {
+  const page = await readDocsPage(url, fetchImpl);
+  return page.ok ? page : null;
+}
+
+function markdownAlternateUrl(page: DocsPage, fallbackBase: string): string | null {
+  const base = page.finalUrl || fallbackBase;
+  if (page.html) {
+    const href = page.text.match(/<link[^>]+rel="alternate"[^>]+type="text\/markdown"[^>]+href="([^"]+)"/i)?.[1]
+      ?? page.text.match(/<link[^>]+type="text\/markdown"[^>]+rel="alternate"[^>]+href="([^"]+)"/i)?.[1]
+      ?? null;
+    if (href) {
+      try { return new URL(href, base).toString(); } catch { /* keep looking */ }
+    }
+  }
+  if (!page.linkHeader) return null;
+  for (const part of page.linkHeader.split(",")) {
+    if (!/rel=["']?alternate["']?/i.test(part) || !/text\/markdown/i.test(part)) continue;
+    const match = part.match(/<([^>]+)>/);
+    if (!match) continue;
+    try { return new URL(match[1], base).toString(); } catch { /* skip */ }
+  }
+  return null;
 }
 
 const READ_WORDS = [
@@ -287,12 +325,10 @@ export function focusDocs(text: string, limit: number): string {
 export async function gatherDocs(url: string, fetchImpl: typeof fetch = fetch): Promise<{ text: string; pages: string[] }> {
   const pages: string[] = [];
   const parts: string[] = [];
-  const first = await getText(url, fetchImpl);
-  if (!first) throw new Error("The docs host could not be reached.");
-  let markdownUrl: string | null = null;
-  if (first.html) {
-    markdownUrl = first.text.match(/<link[^>]+rel="alternate"[^>]+type="text\/markdown"[^>]+href="([^"]+)"/i)?.[1] ?? null;
-  }
+  const first = await readDocsPage(url, fetchImpl);
+  if (!first.ok) throw new Error(first.error);
+  const startUrl = first.finalUrl || url;
+  const markdownUrl = markdownAlternateUrl(first, startUrl);
   if (markdownUrl) {
     const md = await getText(markdownUrl, fetchImpl);
     if (md && !md.html) {
@@ -301,17 +337,17 @@ export async function gatherDocs(url: string, fetchImpl: typeof fetch = fetch): 
     }
   }
   if (!pages.length) {
-    parts.push(`# Source ${url}\n${first.html ? stripHtml(first.text).slice(0, 8000) : focusDocs(first.text, 10000)}`);
-    pages.push(url);
+    parts.push(`# Source ${startUrl}\n${first.html ? stripHtml(first.text).slice(0, 8000) : focusDocs(first.text, 10000)}`);
+    pages.push(startUrl);
   }
-  const origin = new URL(url).origin;
+  const origin = new URL(startUrl).origin;
   const index = await getText(`${origin}/llms.txt`, fetchImpl);
   if (index && !index.html) {
     const links = index.text
       .split("\n")
       .map((line) => ({ line, href: line.match(/\((https?:\/\/[^)\s]+)\)/)?.[1] ?? null, score: scoreLine(line) }))
-      .map((item) => ({ ...item, score: item.score + (item.href && sameSection(item.href, url) ? 4 : 0) - (/\b(ssh|gpg|git clone)\b/i.test(item.line) ? 20 : 0) }))
-      .filter((item) => item.href && item.href !== url && item.score >= 4)
+      .map((item) => ({ ...item, score: item.score + (item.href && sameSection(item.href, startUrl) ? 4 : 0) - (/\b(ssh|gpg|git clone)\b/i.test(item.line) ? 20 : 0) }))
+      .filter((item) => item.href && item.href !== url && item.href !== startUrl && item.score >= 4)
       .sort((a, b) => b.score - a.score)
       .slice(0, 7);
     const fetched = await Promise.all(links.map(async (item) => ({ href: item.href!, page: await getText(item.href!, fetchImpl) })));

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Run, RunMessage, Store } from "@nest/db";
-import { usingOpenRouter } from "@nest/gateway";
+import { usingOpenRouter, validateDocsUrl } from "@nest/gateway";
 import { ROSTER } from "./roster";
 
 const QUESTION =
@@ -149,6 +149,26 @@ export async function respondToRun(
     return finish(store, run);
   }
 
+  const pasted = firstDocsUrl(trimmed);
+  if (run.product && pasted) {
+    const integration = await store.getIntegration(run.userId, run.integrationId);
+    if (integration) {
+      integration.docsUrl = pasted;
+      await store.saveIntegration(integration);
+    }
+    run.product.source = { kind: "url", label: pasted, text: `Source URL: ${pasted}` };
+    await store.saveRun(run);
+    await speak(
+      store,
+      run,
+      simulating,
+      "orchestrator",
+      `I saved the docs URL ${pasted}. Press Ready to build and I will read that page.`,
+      "normal",
+    );
+    return finish(store, run);
+  }
+
   const draft = scriptedReply(trimmed, label);
   await speak(store, run, simulating, "orchestrator", draft, "normal");
   return finish(store, run);
@@ -282,10 +302,25 @@ function changeIntent(text: string): "last-active" | "pagination" | null {
   return null;
 }
 
+function firstDocsUrl(text: string): string | null {
+  const matches = text.match(/https:\/\/[^\s)]+/gi);
+  if (!matches) return null;
+  for (const raw of matches) {
+    const clean = raw.replace(/[.,;]+$/, "");
+    try {
+      return validateDocsUrl(clean).toString();
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
 function scriptedReply(text: string, label: string | null): string {
   const on = label ? `On ${label}, ` : "";
-  if (/\bendpoints?\b|\/users\/me|\bmemberships?\b/i.test(text)) {
-    const named = text.match(/\/[a-z0-9/_-]+/i);
+  const withoutUrls = text.replace(/https?:\/\/[^\s)]+/gi, " ");
+  if (/\bendpoints?\b|\/users\/me|\bmemberships?\b/i.test(withoutUrls)) {
+    const named = withoutUrls.match(/\/[a-z0-9][a-z0-9/_-]*/i);
     return named
       ? `${on}I will sync ${named[0]}. Only that read leaves the sandbox.`
       : `${on}I will sync the GET endpoints you named. Only those reads leave the sandbox.`;

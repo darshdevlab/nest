@@ -33,6 +33,34 @@ describe("live agents", () => {
     expect(docs.text).not.toContain("del.md");
   });
 
+  it("says when the first docs page returns an HTTP error", async () => {
+    const fake = (async () => new Response("missing", { status: 404 })) as unknown as typeof fetch;
+    await expect(gatherDocs("https://docs.test/missing", fake)).rejects.toThrow(/returned 404/);
+  });
+
+  it("follows a markdown Link header after a redirect", async () => {
+    const fake = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "https://docs.test/old") {
+        return new Response('<html>overview</html>', {
+          status: 200,
+          headers: {
+            "content-type": "text/html",
+            link: '</intro.md>; rel="alternate"; type="text/markdown"',
+          },
+        });
+      }
+      if (url === "https://docs.test/intro.md" || url === "https://docs.test/old/intro.md") {
+        return new Response("# Intro\nGET /users/me", { status: 200, headers: { "content-type": "text/markdown" } });
+      }
+      if (url === "https://docs.test/llms.txt") return new Response("", { status: 404 });
+      return new Response("", { status: 404 });
+    }) as unknown as typeof fetch;
+    const docs = await gatherDocs("https://docs.test/old", fake);
+    expect(docs.pages[0]).toBe("https://docs.test/intro.md");
+    expect(docs.text).toContain("GET /users/me");
+  });
+
   it("keeps only GET endpoints and flags write calls in review", () => {
     const spec = normaliseSpec(
       { baseUrl: "https://api.x.com/", endpoints: [{ method: "GET", path: "users", purpose: "", list: true, requiredQuery: [], example: {} }, { method: "POST", path: "/users", purpose: "", list: false, requiredQuery: [], example: {} }], pagination: { style: "cursor", requestParam: "page_token", nextField: "pagination.next_page_token", countParam: "count", maxCount: 100 } },

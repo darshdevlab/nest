@@ -1,6 +1,7 @@
 import { resetMemoryStore } from "@nest/db";
 import { describe, expect, it } from "vitest";
 import { respondToRun } from "./chat";
+import { startProductRun } from "./product";
 import { startSimulation } from "./simulate";
 
 const userId = "user_test";
@@ -68,5 +69,28 @@ describe("run chat", () => {
     const result = await respondToRun(store, run, "Sync GET /users/me", "Tester");
     expect(result.messages.at(-1)?.body).toBe("Add an OpenRouter key to run in live mode.");
     expect(result.messages.at(-1)?.simulated).toBe(false);
+  });
+
+  it("saves a pasted docs URL and does not treat it as a sync path", async () => {
+    const store = resetMemoryStore();
+    const docsUrl = "https://developer.calendly.com/api-docs/4b402d5ab3edd-calendly-developer";
+    const run = await startProductRun(store, {
+      userId,
+      owner: "Tester",
+      name: "Calendly sales",
+      approval: "auto",
+      source: { kind: "url", label: "https://example.com/old", text: "Source URL: https://example.com/old" },
+      docsUrl: "https://example.com/old",
+    });
+    const result = await respondToRun(store, run, `Please read ${docsUrl}`, "Tester");
+    const user = result.messages.find((message) => message.role === "user");
+    expect(user?.body).toContain(docsUrl);
+    expect(result.messages.at(-1)?.body).toBe(
+      `I saved the docs URL ${docsUrl}. Press Ready to build and I will read that page.`,
+    );
+    expect(result.messages.at(-1)?.body).not.toContain("I will sync //developer");
+    expect(result.run.product?.source.label).toBe(docsUrl);
+    const integration = await store.getIntegration(userId, result.run.integrationId);
+    expect(integration?.docsUrl).toBe(docsUrl);
   });
 });

@@ -5,10 +5,20 @@ import { sanitizeUserCopy } from "@/lib/format";
 
 function visibleDoc(text: string) {
   return sanitizeUserCopy(text)
-    .replace(/https:\/\/[^\s)]+/g, "")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\s+([.,])/g, "$1")
     .trim();
+}
+
+function SourceUrl({ href }: { href: string }) {
+  return (
+    <p className="mb-3 text-sm leading-6 text-muted-foreground">
+      <span className="font-semibold text-foreground">Source URL: </span>
+      <a href={href} target="_blank" rel="noreferrer" className="break-all font-medium text-primary">
+        {href}
+      </a>
+    </p>
+  );
 }
 
 function FormattedMarkdown({ text }: { text: string }) {
@@ -144,12 +154,14 @@ export function DocumentList({
                   <h2 className="text-base font-semibold">{doc.title}</h2>
                   {doc.approvedBy ? <span className="inline-flex rounded-full bg-[#e7f6ef] px-2 py-0.5 text-xs font-semibold text-[#0b6b4f]">Approved by {doc.approvedBy}</span> : null}
                 </div>
+                {doc.href ? <SourceUrl href={doc.href} /> : null}
                 <FormattedMarkdown text={doc.body} />
               </article>
             ) : doc.href ? (
-              <a key={doc.id} href={doc.href} target="_blank" rel="noreferrer" className="block rounded-xl border border-border bg-card px-3 py-2 text-sm font-semibold text-primary">
-                <span className="block truncate">{doc.title}</span>
-              </a>
+              <article key={doc.id} className="rounded-2xl border border-border bg-card p-4" data-testid="doc-reader">
+                <h2 className="mb-3 text-base font-semibold">{doc.title}</h2>
+                <SourceUrl href={doc.href} />
+              </article>
             ) : null,
           )
         : docs.map((doc) =>
@@ -159,9 +171,10 @@ export function DocumentList({
                 {doc.approvedBy ? <span className="mt-1 inline-flex rounded-full bg-[#e7f6ef] px-2 py-0.5 text-xs font-semibold text-[#0b6b4f]">Approved by {doc.approvedBy}</span> : null}
               </button>
             ) : doc.href ? (
-              <a key={doc.id} href={doc.href} target="_blank" rel="noreferrer" className="block rounded-xl border border-border bg-card px-3 py-2 text-sm font-semibold text-primary">
-                <span className="block truncate">{doc.title}</span>
-              </a>
+              <article key={doc.id} className="rounded-xl border border-border bg-card px-3 py-2">
+                <span className="block truncate text-sm font-semibold">{doc.title}</span>
+                <SourceUrl href={doc.href} />
+              </article>
             ) : null,
           )}
       {current?.body && !inline ? <DocumentReader title={current.title} markdown={current.body} approvedBy={current.approvedBy} onClose={() => setOpen(null)} /> : null}

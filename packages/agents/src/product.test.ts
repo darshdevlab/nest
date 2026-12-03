@@ -209,6 +209,85 @@ describe("product flow", () => {
     expect(after.some((message) => message.body.includes("free fallback"))).toBe(true);
   });
 
+  it("reads Calendly docs that list GET https://api.calendly.com paths", async () => {
+    const store = resetMemoryStore();
+    const docsUrl = "https://developer.calendly.com/api-docs/4b402d5ab3edd-calendly-developer";
+    const started = await startProductRun(store, {
+      userId,
+      owner: "Tester",
+      name: "Calendly sales",
+      approval: "auto",
+      source: { kind: "url", label: docsUrl, text: `Source URL: ${docsUrl}` },
+      docsUrl,
+    });
+    expect(started.product?.trd).toBe("Docs have not been read yet.");
+    const saved = await store.getIntegration(userId, started.integrationId);
+    expect(saved?.docsUrl).toBe(docsUrl);
+    await saveProvider(store);
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("4b402d5ab3edd")) {
+        return new Response(
+          '<html><head><link rel="alternate" type="text/markdown" href="https://developer.calendly.com/api-docs/overview/api/reference.md"></head><body>Introduction</body></html>',
+          { status: 200, headers: { "content-type": "text/html" } },
+        );
+      }
+      if (url.endsWith("/reference.md")) {
+        return new Response("# Introduction", { status: 200, headers: { "content-type": "text/markdown" } });
+      }
+      if (url.endsWith("/llms.txt")) {
+        return new Response(
+          "- [Get current user](https://developer.calendly.com/api-docs/calendly-api/users/get-current-user.md): Users",
+          { status: 200, headers: { "content-type": "text/plain" } },
+        );
+      }
+      if (url.endsWith("get-current-user.md")) {
+        return new Response("GET https://api.calendly.com/users/me\n", { status: 200, headers: { "content-type": "text/markdown" } });
+      }
+      return new Response("", { status: 404 });
+    }) as typeof fetch;
+    try {
+      const ready = await decideProduct(store, started, "ready", "Tester");
+      expect(ready.state).toBe("NEEDS_TOKEN");
+      expect(ready.product?.gate).toBe("credential");
+      expect(ready.product?.source.text).toContain("GET https://api.calendly.com/users/me");
+      expect(ready.product?.endpoints).toEqual([
+        { method: "GET", path: "/users/me" },
+        { method: "GET", path: "/organization_memberships" },
+      ]);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("says why a docs fetch failed instead of asking to paste blindly", async () => {
+    const store = resetMemoryStore();
+    const docsUrl = "https://developer.calendly.com/api-docs/missing";
+    const started = await startProductRun(store, {
+      userId,
+      owner: "Tester",
+      name: "Calendly sales",
+      approval: "auto",
+      source: { kind: "url", label: docsUrl, text: `Source URL: ${docsUrl}` },
+      docsUrl,
+    });
+    await saveProvider(store);
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => new Response("missing", { status: 404 })) as typeof fetch;
+    try {
+      const ready = await decideProduct(store, started, "ready", "Tester");
+      expect(ready.state).toBe("INTAKE");
+      expect(ready.product?.gate).toBe("brief");
+      const bodies = (await store.listMessages(userId, ready.id)).map((message) => message.body).join("\n");
+      expect(bodies).toContain("I could not read the docs at https://developer.calendly.com/api-docs/missing.");
+      expect(bodies).toContain("The docs URL returned 404.");
+      expect(bodies).not.toContain("I have not read that docs page yet");
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
   it("stops a product run when the kill switch is on", async () => {
     const store = resetMemoryStore();
     await store.setHalt(userId, true);

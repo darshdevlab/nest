@@ -214,7 +214,7 @@ function liveMonitor(syncedAt: string): RunProduct["monitor"] {
 }
 
 function docsLookRead(text: string) {
-  return /\b(GET|POST|PUT|PATCH|DELETE|HEAD)\s+\//i.test(text);
+  return parsedEndpoints(text).length > 0;
 }
 
 function docsAreCalendly(text: string) {
@@ -317,28 +317,6 @@ function clientFiles(endpoints: Array<{ method: string; path: string }>) {
 }
 
 const UNREAD_DOCS = "Docs have not been read yet.";
-
-async function fetchDocs(url: string): Promise<string | null> {
-  if (!/^https:\/\//i.test(url)) return null;
-  try {
-    const response = await fetch(url, {
-      signal: AbortSignal.timeout(5000),
-      redirect: "follow",
-      headers: { accept: "text/plain, text/html" },
-    });
-    if (!response.ok) return null;
-    const text = await response.text();
-    const stripped = text
-      .replace(/<script[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style[\s\S]*?<\/style>/gi, " ")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    return stripped.slice(0, 12000) || null;
-  } catch {
-    return null;
-  }
-}
 
 function buildProduct(approval: "auto" | "ask", source: RunProduct["source"], gate: RunProduct["gate"], label: string): RunProduct {
   const unread = !docsLookRead(source.text);
@@ -590,13 +568,14 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
     return run;
   }
   if (!docsLookRead(product.source.text)) {
-    const url = product.source.kind === "url" ? product.source.label : "";
-    const fetched = url ? await fetchDocs(url) : null;
+    const url = product.source.kind === "url" ? product.source.label.trim() : "";
     const messages = await store.listMessages(run.userId, run.id);
-    if (!fetched || !docsLookRead(fetched)) {
-      if (!messages.some((message) => message.body.includes("I have not read that docs page yet"))) {
-        await talk(store, run, "orchestrator", "I have not read that docs page yet. Paste the documentation, then press Ready to build again.");
+    const sayOnce = async (needle: string, body: string) => {
+      if (!messages.some((message) => message.body.includes(needle))) {
+        await talk(store, run, "orchestrator", body);
       }
+    };
+    const unread = async () => {
       product.trd = UNREAD_DOCS;
       product.hld = "";
       product.lld = "";
@@ -606,6 +585,28 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
       run.state = "INTAKE";
       await store.saveRun(run);
       return run;
+    };
+    if (!url) {
+      await sayOnce(
+        "There is no docs URL on this integration",
+        "There is no docs URL on this integration. Paste a https documentation URL or the API reference, then press Ready to build again.",
+      );
+      return unread();
+    }
+    let fetched = "";
+    try {
+      fetched = (await gatherDocs(url)).text;
+    } catch (error) {
+      const reason = error instanceof Error && error.message.trim() ? error.message.trim() : "The docs host could not be reached.";
+      await sayOnce("I could not read the docs", `I could not read the docs at ${url}. ${reason}`);
+      return unread();
+    }
+    if (!docsLookRead(fetched)) {
+      await sayOnce(
+        "found no API endpoints listed",
+        `I read the docs at ${url} but found no API endpoints listed. Paste the API reference, then press Ready to build again.`,
+      );
+      return unread();
     }
     product.source = { ...product.source, text: fetched };
     const labelForDocs = await integrationLabel(store, run);

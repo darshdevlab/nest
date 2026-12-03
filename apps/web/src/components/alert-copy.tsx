@@ -13,6 +13,16 @@ export interface AlertCopy {
 
 const URLS = /https:\/\/[^\s)]+/g;
 
+function isGithubNavUrl(url: string): boolean {
+  return /github\.com\/.+\/(pull|actions|commit)\//i.test(url);
+}
+
+function githubLinkLabel(url: string): string {
+  if (url.includes("/actions/")) return "View CI run";
+  if (url.includes("/commit/")) return "View commit";
+  return "View PR";
+}
+
 export const alertKindTitle: Record<string, string> = {
   approval: "Run needs approval",
   plan: "Plan ready",
@@ -67,8 +77,11 @@ export function parseAlertCopy(message: string, fallbackTitle: string): AlertCop
   const body = message
     .replace(URLS, (url) => {
       const clean = url.replace(/[.,]$/, "");
-      links.push({ label: clean.includes("/actions/") ? "View CI run" : clean.includes("/commit/") ? "View commit" : "View PR", href: clean });
-      return "";
+      if (isGithubNavUrl(clean)) {
+        links.push({ label: githubLinkLabel(clean), href: clean });
+        return "";
+      }
+      return clean;
     })
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\s+([.,])/g, "$1")
