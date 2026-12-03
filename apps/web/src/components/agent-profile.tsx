@@ -73,7 +73,7 @@ export function AgentProfile({ id }: { id: string }) {
           <p className="mt-2 text-sm">{agent.model}</p>
           <p className="mt-2 text-sm text-muted-foreground">{agent.why}</p>
           <p className="mt-2 text-sm text-muted-foreground">{agent.fit}</p>
-          <p className="mt-2 text-sm">About ${agent.budgetUsd.toFixed(2)} on a Calendly run.</p>
+          <p className="mt-2 text-sm">About ${agent.budgetUsd.toFixed(2)} of the per-run cap.</p>
           <p className="mt-2 text-sm text-muted-foreground">Free fallback: {agent.fallbacks.at(-1)}</p>
           <p className="mt-2 text-sm">Tools: {agent.tools === "none" ? "none" : "Tool Gateway"}</p>
         </section>

@@ -222,7 +222,7 @@ export function createMemoryStore(seed: Memory = empty()): Store {
         ...message,
         kind: message.kind ?? "text",
         id: randomUUID(),
-        createdAt: new Date().toISOString(),
+        createdAt: message.createdAt ?? new Date().toISOString(),
       };
       db.messages.push(row);
       return row;

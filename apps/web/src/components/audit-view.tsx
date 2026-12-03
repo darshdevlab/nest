@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { EmptyState } from "@/components/empty-state";
 import { SelectField } from "@/components/select-field";
 import { Card } from "@/components/ui/card";
+import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
-import { CALENDLY_RUN_ESTIMATE } from "@nest/agents/roster";
 
 interface SpendLine {
   id: string;
@@ -53,24 +53,27 @@ export function AuditView() {
   const [period, setPeriod] = useState<"7" | "30" | "all">("30");
   const [open, setOpen] = useState<string | null>(null);
   const [now, setNow] = useState<number | null>(null);
-  const [spentCap, setSpentCap] = useState(0);
+  const [runCap, setRunCap] = useState(2.5);
   const [error, setError] = useState<string | null>(null);
+  const { simulation } = useSimulation();
 
   useEffect(() => {
+    setLines([]);
+    setEvents([]);
     Promise.all([
       api<SpendLine[]>("/api/spend"),
       api<Integration[]>("/api/integrations"),
       api<EventRow[]>("/api/audit"),
-      api<{ spentUsd: number }>("/api/cost"),
+      api<{ runCapUsd: number }>("/api/budgets"),
     ])
-      .then(([spend, apps, audit, cost]) => {
+      .then(([spend, apps, audit, budgets]) => {
         setLines(spend);
         setIntegrations(apps);
         setEvents(audit);
-        setSpentCap(cost.spentUsd);
+        setRunCap(budgets.runCapUsd);
       })
       .catch((reason: Error) => setError(reason.message));
-  }, []);
+  }, [simulation]);
 
   useEffect(() => {
     setNow(Date.now());
@@ -123,14 +126,11 @@ export function AuditView() {
           </label>
         </div>
         <p className="text-sm text-muted-foreground" data-testid="cost-meter">
-          Gateway cap ${spentCap.toFixed(2)} of $5.00
-        </p>
-        <p className="text-sm text-muted-foreground" data-testid="run-cost-estimate">
-          {CALENDLY_RUN_ESTIMATE}
+          Per-run cap ${runCap.toFixed(2)}. Change it in Settings.
         </p>
       </Card>
       {error ? <p className="text-sm text-error-text">{error}</p> : null}
-      {byIntegration.length === 0 ? <EmptyState title="No spend yet" body="Runs write a line per agent, including test mode." /> : null}
+      {byIntegration.length === 0 ? <EmptyState title="No spend yet" body="Runs write a line per agent." /> : null}
       {byIntegration.map((row) => (
         <article key={row.app} className="rounded-2xl border border-border bg-card p-4">
           <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setOpen(open === row.app ? null : row.app)}>

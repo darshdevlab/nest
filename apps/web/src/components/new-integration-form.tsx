@@ -108,7 +108,7 @@ export function NewIntegrationForm() {
         {mode === "url" ? (
           <label className="flex flex-col gap-2">
             <span className="text-sm font-medium text-foreground">API docs URL</span>
-            <Input name="docsUrl" type="url" required placeholder="https://developer.calendly.com/api-docs" aria-label="API docs URL" data-tour="docs-url" />
+            <Input name="docsUrl" type="url" required placeholder="https://api.example.com/docs" aria-label="API docs URL" data-tour="docs-url" />
           </label>
         ) : null}
         {mode === "text" ? (

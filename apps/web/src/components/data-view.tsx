@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { EmptyState } from "@/components/empty-state";
 import { SelectField } from "@/components/select-field";
+import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
 
 interface RecordRow {
@@ -26,9 +27,11 @@ export function DataView() {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const { simulation } = useSimulation();
 
   useEffect(() => {
     let stop = false;
+    setRecords(null);
     api<{ integrations: IntegrationOption[]; selected: string; records: RecordRow[] }>(
       `/api/data${selected ? `?integration=${selected}` : ""}`,
     )
@@ -44,7 +47,7 @@ export function DataView() {
     return () => {
       stop = true;
     };
-  }, [selected]);
+  }, [selected, simulation]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -117,14 +120,14 @@ export function DataView() {
                 ))}
               </tbody>
             </table>
-            <div className="flex items-center justify-between px-4 py-3 text-sm">
-              <button type="button" className="font-semibold text-primary" onClick={() => setPage((value) => Math.max(0, value - 1))}>
+            <div className="flex items-center justify-between gap-3 px-6 py-4 text-sm">
+              <button type="button" className="rounded-lg px-3 py-2 font-semibold text-primary" onClick={() => setPage((value) => Math.max(0, value - 1))}>
                 Previous
               </button>
               <span>
                 {page + 1} / {Math.max(1, Math.ceil(filtered.length / pageSize))}
               </span>
-              <button type="button" className="font-semibold text-primary" onClick={() => setPage((value) => value + 1)}>
+              <button type="button" className="rounded-lg px-3 py-2 font-semibold text-primary" onClick={() => setPage((value) => value + 1)}>
                 Next
               </button>
             </div>
@@ -137,7 +140,7 @@ export function DataView() {
                 <XAxis dataKey="name" />
                 <YAxis allowDecimals={false} />
                 <Tooltip />
-                <Bar dataKey="value" fill="#2145ff" radius={6} />
+                <Bar dataKey="value" fill={simulation ? "#6d4cff" : "#2145ff"} radius={6} />
               </BarChart>
             </ResponsiveContainer>
           </div>

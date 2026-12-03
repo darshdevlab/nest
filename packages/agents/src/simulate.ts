@@ -223,6 +223,7 @@ export async function startSimulation(
     simulated: true,
     steps,
     product: null,
+    createdAt: new Date().toISOString(),
   };
   await store.saveIntegration({
     id: integrationId,

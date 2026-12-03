@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AgentPortrait } from "@/components/agent-portrait";
 import { DocumentList } from "@/components/document-sheet";
 import { InfraGraph } from "@/components/infra-graph";
+import { useSimulation } from "@/components/simulation-context";
 import { useToast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -65,8 +66,49 @@ function parseCard(body: string): Record<string, unknown> | null {
   }
 }
 
+const AGENT_NAMES: Record<string, string> = {
+  orchestrator: "Orchestrator",
+  "doc-reader": "Doc Reader",
+  architect: "Architect",
+  developer: "Developer",
+  tester: "Tester",
+  qa: "QA",
+  devops: "DevOps",
+  monitor: "Monitor",
+};
+
+function prStage(gate: string | undefined, status: string | undefined) {
+  if (gate === "done") return "Live";
+  if (status === "merged" || gate === "promote") return "Merged";
+  if (gate === "merge") return "Open";
+  return "Closed";
+}
+
+function PullHistory({ gate, status }: { gate?: string; status?: string }) {
+  const order = ["Open", "Closed", "Merged", "Live"];
+  const current = prStage(gate, status);
+  const index = order.indexOf(current);
+  return (
+    <ol className="mt-2 flex flex-wrap gap-1.5" data-testid="pr-history">
+      {order.map((name, item) => (
+        <li
+          key={name}
+          className={
+            item <= index
+              ? "rounded-full bg-tint px-2 py-0.5 text-xs font-semibold text-primary"
+              : "rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground"
+          }
+        >
+          {name}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function IntegrationWorkspace({ id }: { id: string }) {
   const toast = useToast();
+  const { simulation, ready } = useSimulation();
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -82,18 +124,25 @@ export function IntegrationWorkspace({ id }: { id: string }) {
   }
 
   useEffect(() => {
+    if (!ready) return;
     let stop = false;
+    setDetail(null);
     load().catch((reason: Error) => {
       if (!stop) setError(reason.message);
     });
     const timer = window.setInterval(() => {
-      load().catch(() => undefined);
+      load().catch((reason: Error) => {
+        if (!stop) {
+          setDetail(null);
+          setError(reason.message);
+        }
+      });
     }, 1500);
     return () => {
       stop = true;
       window.clearInterval(timer);
     };
-  }, [id]);
+  }, [id, ready, simulation]);
 
   const run = detail?.runs.find((item) => item.id === detail.runId) ?? detail?.runs.at(-1) ?? null;
   const messages = useMemo(() => {
@@ -171,12 +220,7 @@ export function IntegrationWorkspace({ id }: { id: string }) {
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           <div ref={scroller} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4 md:px-6" data-testid="run-chat">
-            {!detail ? (
-              <div className="flex flex-col gap-3" data-testid="chat-skeleton">
-                <div className="h-16 animate-pulse rounded-2xl bg-muted" />
-                <div className="h-16 w-2/3 animate-pulse rounded-2xl bg-muted" />
-              </div>
-            ) : null}
+            {!detail && !error ? <p className="text-sm text-muted-foreground">Opening the chat.</p> : null}
             {messages.map((message) => (
               <MessageCard key={message.id} message={message} product={product} pending={pending} onCredential={saveCredential} onAct={act} />
             ))}
@@ -242,19 +286,17 @@ export function IntegrationWorkspace({ id }: { id: string }) {
           </form>
         </div>
         {panel ? (
-          <aside className="hidden w-[380px] shrink-0 flex-col gap-4 overflow-y-auto border-l border-border px-4 py-4 lg:flex">
+          <aside className="hidden w-[380px] shrink-0 flex-col overflow-hidden border-l border-border lg:flex">
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
             <div>
               <h2 className="text-sm font-semibold">Documents</h2>
               <div className="mt-3">
                 <DocumentList
                   docs={[
-                    { id: "trd", title: "TRD", body: product?.trd, approvedBy: product?.docApproval?.trd },
-                    { id: "hld", title: "HLD", body: product?.hld, approvedBy: product?.docApproval?.hld },
-                    { id: "lld", title: "LLD", body: product?.lld, approvedBy: product?.docApproval?.lld },
-                    ...(product?.source.label && product.source.label !== detail?.integration.docsUrl
-                      ? [{ id: "source", title: product.source.label, body: product.source.text }]
-                      : []),
-                    { id: "api", title: "API docs", href: detail?.integration.docsUrl },
+                    { id: "trd", title: "Requirements", body: product?.trd, approvedBy: product?.docApproval?.trd },
+                    { id: "hld", title: "High-level design", body: product?.hld, approvedBy: product?.docApproval?.hld },
+                    { id: "lld", title: "Low-level design", body: product?.lld, approvedBy: product?.docApproval?.lld },
+                    { id: "api", title: product?.source.label?.endsWith(".md") ? product.source.label : "API docs", body: product?.source.text, href: detail?.integration.docsUrl },
                   ].filter((doc) => doc.href || doc.body)}
                 />
               </div>
@@ -278,18 +320,17 @@ export function IntegrationWorkspace({ id }: { id: string }) {
             <div data-testid="pull-request">
               <h2 className="text-sm font-semibold">Pull request</h2>
               {product?.pr.url ? (
-                <a className="mt-1 block truncate text-sm font-semibold text-primary" href={product.pr.url}>
-                  {product.pr.url}
+                <a className="mt-2 block truncate text-sm font-semibold text-primary" href={product.pr.url} data-testid="pr-link">
+                  {product.pr.title} #{product.pr.number}
+                  {product.pr.url.includes("nest-integrations-demo") ? <span className="ml-2 rounded-full bg-tint px-2 py-0.5 text-xs font-semibold">Sample</span> : null}
                 </a>
               ) : (
-                <p className="mt-1 text-sm text-muted-foreground">No GitHub pull request yet.</p>
+                <p className="mt-1 text-sm text-muted-foreground">No pull request link yet.</p>
               )}
-              <p className="mt-1 text-xs text-muted-foreground">
-                {product?.gate === "done" ? "Live" : product?.pr.status === "merged" ? "Merged" : product?.gate === "merge" ? "Open" : "Closed"}
-              </p>
+              <PullHistory gate={product?.gate} status={product?.pr.status} />
               <h3 className="mt-3 text-sm font-semibold">Commits</h3>
               {(product?.commits ?? []).length === 0 ? (
-                <p className="mt-1 text-sm text-muted-foreground">Commits appear when GitHub opens a pull request.</p>
+                <p className="mt-1 text-sm text-muted-foreground">Commits appear with the pull request.</p>
               ) : (
                 <ul className="mt-2 flex flex-col gap-2 text-sm">
                   {product?.commits?.map((commit) => (
@@ -317,13 +358,16 @@ export function IntegrationWorkspace({ id }: { id: string }) {
                 </ul>
               )}
             </div>
-            <div>
+            </div>
+            <div className="shrink-0 border-t border-border px-4 py-3">
               <h2 className="text-sm font-semibold">Infra</h2>
-              <div className="mt-2">
+              <div className="mt-2 h-[220px] w-full">
                 <InfraGraph
+                  accent={simulation ? "#6d4cff" : "#2145ff"}
                   integration={detail?.integration.app}
-                  moving={Boolean(run && run.state !== "MONITOR")}
-                  active={run?.state === "TEST" || run?.state === "BUILD" ? "sandbox" : run?.state === "MONITOR" ? "neon" : "workflow"}
+                  status={detail?.integration.status}
+                  moving={detail?.integration.status === "Live" || Boolean(run && run.state !== "MONITOR")}
+                  active={detail?.integration.status === "Live" ? "integration" : "workflow"}
                 />
               </div>
             </div>
@@ -355,16 +399,19 @@ function MessageCard({
       </div>
     );
   }
-  if (message.kind === "activity" || message.kind === "handoff" || (message.agent && message.agent !== "orchestrator" && message.kind !== "text")) {
+  const cardKind = message.kind === "credential" || message.kind === "plan" || message.kind === "uat" || message.kind === "pr" || message.kind === "budget" || message.kind === "lesson";
+  if (!cardKind && message.role === "agent" && (message.kind === "activity" || message.kind === "handoff" || (message.agent && message.agent !== "orchestrator"))) {
     const when = message.createdAt ? new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
     return (
       <article className="flex gap-3 rounded-2xl border border-border bg-card px-4 py-3">
         <AgentPortrait agentId={message.agent ?? "orchestrator"} size="step" />
         <div className="min-w-0">
-          <p className="text-sm font-semibold capitalize">
-            {message.agent} {when ? <span className="font-normal text-muted-foreground">{when}</span> : null}
+          <p className="text-sm font-semibold">
+            {AGENT_NAMES[message.agent ?? ""] ?? message.agent} {when ? <span className="font-normal text-muted-foreground">{when}</span> : null}
           </p>
-          <p className="text-xs font-semibold text-primary">Handoff to the Orchestrator</p>
+          <p className="text-xs font-semibold text-primary">
+            {message.agent === "orchestrator" ? "Handoff from the Orchestrator" : "Handoff to the Orchestrator"}
+          </p>
           <p className="text-sm text-muted-foreground">{message.body}</p>
         </div>
       </article>
@@ -382,7 +429,7 @@ function MessageCard({
           void onCredential(value);
         }}
       >
-        <p className="text-sm font-semibold">Calendly personal access token</p>
+        <p className="text-sm font-semibold">API token</p>
         <p className="mt-1 text-xs text-muted-foreground">Masked. Stored encrypted. Never shown again.</p>
         <input
           type="password"
@@ -391,7 +438,7 @@ function MessageCard({
           value={token}
           onChange={(event) => setToken(event.target.value)}
           className="mt-3 h-11 w-full rounded-xl border border-border px-3 text-sm"
-          aria-label="Calendly personal access token"
+          aria-label="API token"
         />
         <Button type="submit" className="mt-3" data-testid="credential-save" disabled={pending === "credential" || token.trim().length < 8}>
           {pending === "credential" ? "Saving" : "Save token"}
@@ -444,17 +491,34 @@ function MessageCard({
     );
   }
   if (message.kind === "pr") {
-    const card = parseCard(message.body) as ProductState["pr"] | null;
+    const card = parseCard(message.body) as (ProductState["pr"] & { gate?: string; sample?: boolean; commits?: ProductState["commits"] }) | null;
     if (!card) return null;
+    const commits = card.commits?.length ? card.commits : product?.commits ?? [];
     return (
       <article className="rounded-2xl border border-border bg-card p-4" data-testid="pr-card">
-        <p className="text-sm font-semibold">{card.title || "Pull request"}</p>
+        <p className="text-sm font-semibold">Pull request {card.sample ? <span className="ml-1 rounded-full bg-tint px-2 py-0.5 text-xs text-primary">Sample</span> : null}</p>
         {card.url ? (
-          <a className="mt-1 block truncate text-sm font-semibold text-primary" href={card.url}>{card.url}</a>
+          <a className="mt-1 block truncate text-sm font-semibold text-primary" href={card.url} data-testid="chat-pr-link">
+            {card.title} #{card.number}
+          </a>
         ) : (
-          <p className="mt-1 text-sm text-muted-foreground">No GitHub pull request yet.</p>
+          <p className="mt-1 text-sm text-muted-foreground">No pull request link yet.</p>
         )}
-        <p className="text-xs text-muted-foreground">{card.status === "merged" ? "Merged" : "Open"}</p>
+        <PullHistory gate={card.gate} status={card.status} />
+        {commits.length ? (
+          <ul className="mt-3 flex flex-col gap-2 text-sm">
+            {commits.map((commit) => (
+              <li key={commit.id}>
+                {commit.url ? (
+                  <a className="font-semibold text-primary" href={commit.url}>{commit.id.slice(0, 7)}</a>
+                ) : (
+                  <span className="font-semibold">{commit.id.slice(0, 7)}</span>
+                )}
+                <span className="text-muted-foreground"> · {commit.agent}: {commit.reason}</span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </article>
     );
   }

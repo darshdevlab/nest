@@ -291,7 +291,7 @@ export function createDrizzleStore(db: Db): Store {
         ...message,
         kind: message.kind ?? "text",
         id: randomUUID(),
-        createdAt: new Date().toISOString(),
+        createdAt: message.createdAt ?? new Date().toISOString(),
       };
       await db.insert(runMessages).values(row);
       return row;

@@ -62,6 +62,7 @@ function emptyRun(userId: string, integrationId: string, scenario: Scenario, mod
     simulated: !usingOpenRouter(),
     steps: [],
     product: null,
+    createdAt: new Date().toISOString(),
   };
 }
 

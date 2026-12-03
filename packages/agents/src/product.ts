@@ -335,6 +335,7 @@ export async function startProductRun(
     simulated: !live,
     steps: [step("orchestrator", "Asked clarifying questions before the plan.", "INTAKE")],
     product,
+    createdAt: new Date().toISOString(),
   };
   await store.saveIntegration({
     id: integrationId,

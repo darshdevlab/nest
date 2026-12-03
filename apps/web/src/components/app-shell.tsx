@@ -46,7 +46,7 @@ export function AppShell({
   const [llm, setLlm] = useState<"mock" | "openrouter" | null>(null);
   const [ready, setReady] = useState(false);
   const [tourCompleted, setTourCompleted] = useState(true);
-  const [simulation, setSimulation] = useState(false);
+  const [simulation, setSimulation] = useState(true);
   const [unread, setUnread] = useState(0);
 
   useEffect(() => {
@@ -92,6 +92,9 @@ export function AppShell({
         body: JSON.stringify({ enabled }),
       });
       setSimulation(body.enabled);
+      api<Array<{ read?: boolean }>>("/api/alerts")
+        .then((rows) => setUnread(rows.filter((row) => row.read === false).length))
+        .catch(() => setUnread(0));
     } catch {
       setSimulation(previous);
     }
@@ -194,7 +197,7 @@ export function AppShell({
             {organization} · {role}
           </p>
         ) : null}
-        <ProfileMenu name={name} email={email} />
+        <ProfileMenu name={name} email={email} ready={ready && Boolean(name)} />
       </div>
       <ProductTour ready={ready} completed={tourCompleted} />
     </div>

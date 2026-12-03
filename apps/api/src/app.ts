@@ -224,7 +224,7 @@ export function createApp(hooks?: AppHooks) {
     if (!simulation && runs.length > 0 && runs.every((run) => run.simulated)) {
       return c.json({ error: "Integration not found." }, 404);
     }
-    const productRun = [...runs].reverse().find((run) => run.product) ?? null;
+    const productRun = newest(runs.filter((run) => run.product));
     const alerts = (await visibleAlerts(store, userId)).filter((alert) => alert.integrationId === integration.id);
     const chats = (
       await Promise.all(runs.map((run) => store.listMessages(userId, run.id)))
@@ -558,7 +558,7 @@ export function createApp(hooks?: AppHooks) {
         status: "Running",
         cpu: "1 vCPU",
         memory: "2048 MB",
-        egress: "api.calendly.com",
+        egress: "Customer host",
         calls: "GET or HEAD",
       }));
     return c.json({
@@ -588,7 +588,7 @@ export function createApp(hooks?: AppHooks) {
           status: liveSandboxes.length ? "Running" : "Idle",
           cpu: "1 vCPU",
           memory: "2048 MB",
-          egress: "api.calendly.com",
+          egress: "Customer host",
           calls: "GET or HEAD",
         },
         ...liveSandboxes,
@@ -605,23 +605,25 @@ export function createApp(hooks?: AppHooks) {
 
   app.post("/budgets", async (c) => {
     const body = await c.req.json().catch(() => ({}));
-    const runCapUsd = Math.min(5, Math.max(0.5, Number(body.runCapUsd) || 2.5));
+    const safetyCeilingUsd = Math.min(25, Math.max(1, Number(body.safetyCeilingUsd) || 5));
+    const runCapUsd = Math.min(safetyCeilingUsd, Math.max(0.5, Number(body.runCapUsd) || 2.5));
     const defaults = defaultAgentBudgets();
     const incoming = body.agents && typeof body.agents === "object" ? (body.agents as Record<string, unknown>) : {};
     const agents: Record<string, number> = { ...defaults };
     for (const [id, value] of Object.entries(incoming)) {
       if (!(id in defaults)) continue;
       const amount = Number(value);
-      if (Number.isFinite(amount) && amount >= 0 && amount <= 5) agents[id] = amount;
+      if (Number.isFinite(amount) && amount >= 0 && amount <= safetyCeilingUsd) agents[id] = amount;
     }
+    const stored = { ...agents, __ceiling: safetyCeilingUsd };
     const backend = await getBackend();
     await backend.query(
       `insert into ctl.budgets (user_id, run_cap_micro, agents)
        values ($1, $2, $3::jsonb)
        on conflict (user_id) do update set run_cap_micro = excluded.run_cap_micro, agents = excluded.agents`,
-      [c.get("userId"), Math.round(runCapUsd * 1_000_000), JSON.stringify(agents)],
+      [c.get("userId"), Math.round(runCapUsd * 1_000_000), JSON.stringify(stored)],
     );
-    return c.json({ runCapUsd, agents });
+    return c.json({ runCapUsd, safetyCeilingUsd, agents });
   });
 
   app.post("/system/halt", async (c) => {
@@ -645,8 +647,24 @@ async function readBudgets(userId: string) {
     .catch(() => []);
   const row = rows[0];
   const stored = row?.agents && typeof row.agents === "object" ? (row.agents as Record<string, number>) : {};
+  const safetyCeilingUsd = Number(stored.__ceiling ?? 5) || 5;
+  const agents = { ...defaults };
+  for (const [id, value] of Object.entries(stored)) {
+    if (id.startsWith("__") || !(id in defaults)) continue;
+    agents[id] = Number(value);
+  }
   const runCapUsd = Number(row?.run_cap_micro ?? 2_500_000) / 1_000_000;
-  return { runCapUsd, agents: { ...defaults, ...stored } };
+  return { runCapUsd, safetyCeilingUsd, agents };
+}
+
+function newest<T extends { createdAt?: string }>(rows: T[]): T | null {
+  return rows.reduce<T | null>((best, row) => {
+    if (!best) return row;
+    const left = best.createdAt ?? "";
+    const right = row.createdAt ?? "";
+    if (right >= left) return row;
+    return best;
+  }, null);
 }
 
 async function visibleIntegrations(store: Store, userId: string) {
@@ -669,31 +687,136 @@ async function visibleAlerts(store: Store, userId: string) {
   return alerts.filter((alert) => !alert.integrationId || shown.has(alert.integrationId));
 }
 
+const SAMPLE_REPO = "https://github.com/nest-integrations-demo/integrations";
+
+function sampleProduct(now: string) {
+  const commits = [
+    { id: "a11ce001", url: `${SAMPLE_REPO}/commit/a11ce001`, agent: "developer", reason: "Open the read client for GET /v1/items", at: now },
+    { id: "b22ce002", url: `${SAMPLE_REPO}/commit/b22ce002`, agent: "tester", reason: "Case items-empty failed: the client dropped an empty list", at: now },
+    { id: "c33ce003", url: `${SAMPLE_REPO}/commit/c33ce003`, agent: "developer", reason: "Tester: case items-empty failed, then Developer fix commit c33ce003", at: now },
+    { id: "d44ce004", url: `${SAMPLE_REPO}/commit/d44ce004`, agent: "qa", reason: "Approve the read-only contract", at: now },
+    { id: "e55ce005", url: `${SAMPLE_REPO}/commit/e55ce005`, agent: "devops", reason: "Merge sample pull request 12", at: now },
+  ];
+  return {
+    approval: "ask" as const,
+    gate: "done" as const,
+    source: {
+      kind: "url" as const,
+      label: "Demo API docs",
+      text: "Demo API docs. GET https://api.demo.nest/v1/items. The key is a dummy and is not a live credential. Sample, Test mode only.",
+    },
+    trd: "# Demo API\n\nThis is sample data for Test mode. The endpoint is GET https://api.demo.nest/v1/items. The key is a dummy and is not a live credential.\n\nSafeguards: read only. No live vendor.",
+    hld: "# Demo API\n\nThe sample stays inside Nest. Nothing calls a live vendor. Functions call the gateway, and the gateway stops at the customer host.",
+    lld: "# Demo API\n\nThe client calls GET /v1/items on api.demo.nest. The key is a dummy hint only.",
+    planSteps: [],
+    endpoints: [{ method: "GET", path: "/v1/items" }],
+    auth: "Dummy key, Test mode only.",
+    pagination: "None.",
+    fields: ["name"],
+    risk: "Sample only.",
+    docApproval: { trd: "Architect", hld: "Architect", lld: "Architect" },
+    commits,
+    pr: {
+      title: "Read Demo API items",
+      number: 12,
+      branch: "nest/demo-api-read",
+      status: "merged" as const,
+      checks: [{ name: "read only", status: "pass" as const }],
+      files: [],
+      url: `${SAMPLE_REPO}/pull/12`,
+      mergeSha: "e55ce005",
+    },
+    monitor: { lastSync: now, successRate: 1, latencyP95: 40, recordsSynced: 2, errorRate: 0, nextSync: "Sample only", history: [], series: [2, 2] },
+    rows: [],
+    samples: [],
+    sandboxLogs: [],
+  };
+}
+
+function sampleTranscript(now: number) {
+  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  const handoff = (agent: string, body: string, minutes: number) => ({
+    role: "agent" as const,
+    agent,
+    kind: "handoff",
+    simulated: true,
+    body,
+    createdAt: at(minutes),
+  });
+  return [
+    { role: "agent" as const, agent: "orchestrator", kind: "text", simulated: true, createdAt: at(40), body: "This is the sample Demo API. It is visible only in Test mode. The endpoint is GET https://api.demo.nest/v1/items and the key is a dummy. I am the only one who talks to you." },
+    handoff("orchestrator", "Handing the docs to the Doc Reader.", 38),
+    handoff("doc-reader", "Read GET /v1/items. Handing the notes back to the Orchestrator.", 36),
+    handoff("orchestrator", "Handing the design to the Architect.", 34),
+    handoff("architect", "TRD, HLD, and LLD are approved. Handing them back to the Orchestrator.", 32),
+    handoff("orchestrator", "Handing the client to the Developer.", 30),
+    handoff("developer", "Commit a11ce001 opens the read client. Handing it back to the Orchestrator.", 28),
+    handoff("orchestrator", "Handing the cases to the Tester.", 26),
+    handoff("tester", "Case items-empty failed. Handing the failure back to the Orchestrator.", 24),
+    handoff("orchestrator", "Handing the fix to the Developer.", 22),
+    handoff("developer", "Fix commit c33ce003 keeps an empty list. Handing it back to the Orchestrator.", 20),
+    handoff("orchestrator", "Handing the review to QA.", 18),
+    handoff("qa", "Safeguards pass. Handing the review back to the Orchestrator.", 16),
+    handoff("orchestrator", "Handing the merge to DevOps.", 14),
+    handoff("devops", "Sample pull request 12 is merged. Handing it back to the Orchestrator.", 12),
+    {
+      role: "agent" as const,
+      agent: "orchestrator",
+      kind: "pr",
+      simulated: true,
+      createdAt: at(11),
+      body: JSON.stringify({
+        title: "Read Demo API items",
+        number: 12,
+        url: `${SAMPLE_REPO}/pull/12`,
+        status: "merged",
+        gate: "done",
+        sample: true,
+        commits: [
+          { id: "a11ce001", url: `${SAMPLE_REPO}/commit/a11ce001`, agent: "developer", reason: "Open the read client for GET /v1/items" },
+          { id: "b22ce002", url: `${SAMPLE_REPO}/commit/b22ce002`, agent: "tester", reason: "Case items-empty failed: the client dropped an empty list" },
+          { id: "c33ce003", url: `${SAMPLE_REPO}/commit/c33ce003`, agent: "developer", reason: "Tester: case items-empty failed, then Developer fix commit c33ce003" },
+          { id: "d44ce004", url: `${SAMPLE_REPO}/commit/d44ce004`, agent: "qa", reason: "Approve the read-only contract" },
+          { id: "e55ce005", url: `${SAMPLE_REPO}/commit/e55ce005`, agent: "devops", reason: "Merge sample pull request 12" },
+        ],
+      }),
+    },
+    handoff("orchestrator", "Handing the sync to the Monitor.", 10),
+    handoff("monitor", "Sample sync is healthy. Two rows. Handing the status back to the Orchestrator.", 8),
+    { role: "agent" as const, agent: "orchestrator", kind: "text", simulated: true, createdAt: at(6), body: "The sample pull request is merged and live. Ask me about the rows or the commits." },
+  ];
+}
+
 async function ensureSample(store: Store, userId: string, owner: string) {
   if (!(await store.simulationEnabled(userId))) return;
   const rows = await store.listIntegrations(userId);
-  if (rows.some((row) => row.sample)) return;
-  const id = `demo_${userId}`;
   const now = new Date().toISOString();
-  await store.saveIntegration({
-    id,
-    userId,
-    app: "Demo API",
-    docsUrl: "https://example.com/demo-api",
-    status: "Live",
-    owner,
-    lastSync: now,
-    host: "api.demo.nest",
-    activeVersionId: null,
-    sample: true,
-  });
-  await store.replaceRecords(userId, id, "data", [
-    { id: `demo_row_1_${userId}`, integrationId: id, schema: "data", app: "Demo API", user: "sample.one@example.com", licence: "Sample · viewer", lastActive: now, usage: 4 },
-    { id: `demo_row_2_${userId}`, integrationId: id, schema: "data", app: "Demo API", user: "sample.two@example.com", licence: "Sample · viewer", lastActive: now, usage: 2 },
-  ]);
-  const key = process.env.TOKEN_ENCRYPTION_KEY ?? "";
-  if (key) await store.saveSecret(userId, "api.demo.nest", encryptToken("demo-sample-key", key), "••••demo");
-  const runId = `demo_run_${userId}`;
+  const existing = rows.find((row) => row.sample);
+  const id = existing?.id ?? `demo_${userId}`;
+  if (!existing) {
+    await store.saveIntegration({
+      id,
+      userId,
+      app: "Demo API",
+      docsUrl: "https://example.com/demo-api",
+      status: "Live",
+      owner,
+      lastSync: now,
+      host: "api.demo.nest",
+      activeVersionId: null,
+      sample: true,
+    });
+    await store.replaceRecords(userId, id, "data", [
+      { id: `demo_row_1_${userId}`, integrationId: id, schema: "data", app: "Demo API", user: "sample.one@example.com", licence: "Sample · viewer", lastActive: now, usage: 4 },
+      { id: `demo_row_2_${userId}`, integrationId: id, schema: "data", app: "Demo API", user: "sample.two@example.com", licence: "Sample · viewer", lastActive: now, usage: 2 },
+    ]);
+    const key = process.env.TOKEN_ENCRYPTION_KEY ?? "";
+    if (key) await store.saveSecret(userId, "api.demo.nest", encryptToken("demo-sample-key", key), "••••demo");
+  }
+  const runs = await store.listRuns(userId, id);
+  const runId = runs[0]?.id ?? `demo_run_${userId}`;
+  const prior = runs[0];
+  const product = sampleProduct(now);
   await store.saveRun({
     id: runId,
     userId,
@@ -702,52 +825,33 @@ async function ensureSample(store: Store, userId: string, owner: string) {
     scenario: "product",
     mode: "manual",
     spec: { app: "Demo API" },
-    design: null,
-    plan: null,
-    sandbox: null,
-    records: [],
-    costUsd: 0,
-    tokensIn: 0,
-    tokensOut: 0,
-    testLoops: 0,
-    qaLoops: 0,
-    toolCalls: 0,
-    g1: null,
-    g2: null,
+    design: prior?.design ?? null,
+    plan: prior?.plan ?? null,
+    sandbox: prior?.sandbox ?? null,
+    records: prior?.records ?? [],
+    costUsd: prior?.costUsd ?? 0,
+    tokensIn: prior?.tokensIn ?? 0,
+    tokensOut: prior?.tokensOut ?? 0,
+    testLoops: prior?.testLoops ?? 0,
+    qaLoops: prior?.qaLoops ?? 0,
+    toolCalls: prior?.toolCalls ?? 0,
+    g1: prior?.g1 ?? null,
+    g2: prior?.g2 ?? null,
     error: null,
     simulated: true,
-    steps: [],
-    product: {
-      approval: "ask",
-      gate: "done",
-      source: { kind: "url", label: "https://example.com/demo-api", text: "Demo API. GET /v1/items. Dummy key." },
-      trd: "# Demo API\n\nThis is sample data for Test mode. The endpoint is GET https://api.demo.nest/v1/items. The key is a dummy and is not a live credential.\n\n## Safeguards\nRead only. No live vendor.",
-      hld: "# Demo API\n\n## Nest\nThe sample stays inside Nest. Nothing calls a live vendor.",
-      lld: "# Demo API\n\n## Client\nGET /v1/items on api.demo.nest. The key is the dummy value stored as a hint only.",
-      planSteps: [],
-      endpoints: [{ method: "GET", path: "/v1/items" }],
-      auth: "Dummy key, Test mode only.",
-      pagination: "None.",
-      fields: ["name"],
-      risk: "Sample only.",
-      docApproval: { trd: "Architect", hld: "Architect", lld: "Architect" },
-      commits: [],
-      pr: { title: "Demo API", number: 0, branch: "", status: "open", checks: [], files: [], url: null, mergeSha: null },
-      monitor: { lastSync: now, successRate: 1, latencyP95: 0, recordsSynced: 2, errorRate: 0, nextSync: "Sample only", history: [], series: [2, 2] },
-      rows: [],
-      samples: [],
-      sandboxLogs: [],
-    },
+    steps: prior?.steps ?? [],
+    product: prior?.product ? { ...prior.product, ...product } : product,
+    createdAt: prior?.createdAt ?? now,
   });
-  await store.addMessage({
-    runId,
-    userId,
-    role: "agent",
-    agent: "orchestrator",
-    kind: "text",
-    simulated: true,
-    body: "This is the sample Demo API. It is visible only in Test mode. The endpoint is GET https://api.demo.nest/v1/items and the key is a dummy. Live mode shows none of this.",
-  });
+  const messages = await store.listMessages(userId, runId);
+  const transcript = sampleTranscript(Date.now());
+  const hasStory = messages.some((message) => message.body.includes("sample pull request 12"));
+  const hasPr = messages.some((message) => message.kind === "pr" && message.body.includes("pull/12"));
+  for (const message of transcript) {
+    if (!hasStory || (message.kind === "pr" && !hasPr)) {
+      await store.addMessage({ runId, userId, ...message });
+    }
+  }
 }
 
 export const app = createApp();

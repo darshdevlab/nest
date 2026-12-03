@@ -7,6 +7,7 @@ import { AgentPortrait } from "@/components/agent-portrait";
 import { InfraGraph } from "@/components/infra-graph";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/empty-state";
+import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
 
 const kinds: Record<string, string> = {
@@ -25,11 +26,13 @@ const kinds: Record<string, string> = {
 export function AlertsView() {
   const [alerts, setAlerts] = useState<Array<{ id: string; level: string; kind?: string; read?: boolean; message: string }> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { simulation } = useSimulation();
   useEffect(() => {
+    setAlerts(null);
     api<Array<{ id: string; level: string; kind?: string; read?: boolean; message: string }>>("/api/alerts")
       .then(setAlerts)
       .catch((reason: Error) => setError(reason.message));
-  }, []);
+  }, [simulation]);
 
   async function markRead() {
     const next = await api<typeof alerts>("/api/alerts/read", { method: "POST", body: "{}" });
@@ -82,8 +85,17 @@ export function ArmyView() {
       <p className="text-sm text-muted-foreground">Eight roles, one run. Open a card to see the model, context, memory, and lessons.</p>
       <ol className="flex flex-wrap gap-2" data-tour="timeline">
         {order.map((name, index) => (
-          <li key={name} className="rounded-full bg-tint px-3 py-1 text-sm font-medium text-foreground">
-            {index + 1}. {name}
+          <li key={name}>
+            <button
+              type="button"
+              className="rounded-full bg-tint px-3 py-1 text-sm font-medium text-foreground"
+              onClick={() => {
+                const match = roster.find((agent) => agent.name === name);
+                if (match) setOpen(match);
+              }}
+            >
+              {index + 1}. {name}
+            </button>
           </li>
         ))}
       </ol>
@@ -130,19 +142,25 @@ function PlatformCard({ title, testId, children }: { title: string; testId?: str
 export function InfraView() {
   const [payload, setPayload] = useState<InfraPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { simulation } = useSimulation();
   useEffect(() => {
+    setPayload(null);
     api<InfraPayload>("/api/infra")
       .then(setPayload)
       .catch((reason: Error) => setError(reason.message));
-  }, []);
+  }, [simulation]);
   return (
     <div className="grid w-full gap-4 xl:grid-cols-2" data-testid="infra-page" data-tour="tour-infra">
       <div className="xl:col-span-2">
+        <div className="h-[360px] w-full">
         <InfraGraph
-          moving={Boolean(payload?.integrations.some((row) => row.stage === "Running" || row.stage === "Sandbox"))}
-          active={payload?.integrations.some((row) => row.stage === "Sandbox") ? "sandbox" : payload ? "functions" : null}
+          accent={simulation ? "#6d4cff" : "#2145ff"}
+          moving={Boolean(payload?.integrations.some((row) => row.status === "Live" || row.stage === "Running" || row.stage === "Sandbox"))}
+          active={payload?.integrations[0] ? "integration" : payload ? "functions" : null}
           integration={payload?.integrations[0]?.app ?? null}
+          status={payload?.integrations[0]?.status ?? null}
         />
+        </div>
       </div>
       <PlatformCard title="Vercel Functions">
         <p className="font-semibold">{payload?.functions.name ?? "Vercel Functions"}</p>
@@ -164,7 +182,7 @@ export function InfraView() {
       </PlatformCard>
       <PlatformCard title="Sandboxes">
         <ul className="flex flex-col gap-2">
-          {(payload?.sandboxes ?? [{ id: "sandbox-capacity", name: "Vercel Sandbox", status: "Idle", cpu: "1 vCPU", memory: "2048 MB", egress: "api.calendly.com", calls: "GET or HEAD" }]).map((row) => (
+          {(payload?.sandboxes ?? [{ id: "sandbox-capacity", name: "Vercel Sandbox", status: "Idle", cpu: "1 vCPU", memory: "2048 MB", egress: "Customer host", calls: "GET or HEAD" }]).map((row) => (
             <li key={row.id} className="rounded-lg border border-[#1c2433]/15 px-3 py-2">
               <span className="font-semibold">{row.name}</span> · {row.status}
               <span className="mt-1 block">

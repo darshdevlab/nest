@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { EmptyState } from "@/components/empty-state";
+import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
 
 interface Monitor {
@@ -23,18 +24,19 @@ interface Row {
 export function MonitoringView() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { simulation } = useSimulation();
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
+    setRows(null);
+    const load = () => {
       api<Row[]>("/api/monitoring")
         .then(setRows)
         .catch((reason: Error) => setError(reason.message));
-    }, 2000);
-    api<Row[]>("/api/monitoring")
-      .then(setRows)
-      .catch((reason: Error) => setError(reason.message));
+    };
+    load();
+    const timer = window.setInterval(load, 2000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [simulation]);
 
   return (
     <div className="flex w-full flex-col gap-4" data-testid="monitoring-page" data-tour="tour-monitoring">

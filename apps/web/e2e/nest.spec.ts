@@ -29,6 +29,16 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   await expect(page.getByTestId("ai-mode")).toHaveCount(0);
   await expect(page.getByText("Demo API")).toBeVisible();
   await page.screenshot({ path: "/opt/cursor/artifacts/integrations-1440.png" });
+  const skipTour = page.getByTestId("tour-skip");
+  if (await skipTour.count()) await skipTour.click();
+  await page.getByRole("link", { name: "Open" }).click();
+  await expect(page.getByTestId("pr-link")).toHaveAttribute("href", /pull\/12/);
+  await expect(page.getByTestId("chat-pr-link")).toHaveAttribute("href", /pull\/12/);
+  await expect(page.getByTestId("pull-request").getByTestId("pr-history")).toContainText("Live");
+  await expect(page.getByTestId("run-chat")).toContainText("Doc Reader");
+  await expect(page.getByTestId("run-chat")).toContainText("Handoff to the Orchestrator");
+  await expect(page.getByTestId("run-chat")).toContainText("Handoff from the Orchestrator");
+  await page.goto("/integrations");
 
   await page.getByRole("link", { name: "Settings" }).first().click();
   await expect(page.getByText("No key saved")).toBeVisible();
@@ -68,7 +78,7 @@ test("sign-in, kill switch, and layouts from 375 to 3840", async ({ page }) => {
   await page.getByRole("link", { name: "Audit & spend" }).first().click();
   await expect(page.getByTestId("kill-switch")).toHaveCount(0);
   await expect(page.getByTestId("spend-total")).toBeVisible();
-  await expect(page.getByTestId("cost-meter")).toContainText("of $5.00");
+  await expect(page.getByTestId("cost-meter")).toContainText("$2.50");
   await page.screenshot({ path: "/opt/cursor/artifacts/kill-switch.png" });
 
   await page.setViewportSize({ width: 375, height: 812 });
@@ -102,9 +112,10 @@ test("sign out from the sidebar returns to login", async ({ page }) => {
   const footer = page.getByTestId("profile-menu");
   await expect(footer).toContainText("Darsh Dave");
   await expect(footer).toContainText(email);
+  await expect(page.getByTestId("profile-menu-panel")).toHaveCount(0);
+  await page.getByTestId("account-menu").click();
   await expect(page.getByTestId("take-tour")).toBeVisible();
   await expect(page.getByTestId("sign-out")).toBeVisible();
-  await expect(page.getByTestId("profile-menu-panel")).toHaveCount(0);
   await expect(page).toHaveURL(/\/integrations$/);
 
   const signedOut = page.waitForResponse(
@@ -129,6 +140,7 @@ test("sign out from the sidebar returns to login", async ({ page }) => {
   await signIn();
   await expect(page.getByTestId("profile-menu")).toContainText("Darsh Dave");
   await expect(page.getByTestId("profile-menu")).toContainText(email);
+  await page.getByTestId("account-menu").click();
   await expect(page.getByTestId("take-tour")).toBeVisible();
   await expect(page.getByTestId("sign-out")).toBeVisible();
   await page.getByTestId("sign-out").click();
@@ -150,6 +162,7 @@ test("test mode toggles off, survives reload, and toggles on", async ({ page }) 
   await expect(page.locator("[data-mode=test]")).toBeVisible();
   await expect(page.locator("header:visible").getByTestId("test-mode-pill")).toHaveCount(0);
 
+  await page.getByTestId("account-menu").click();
   await page.getByTestId("test-mode").click();
   await expect(page.getByTestId("test-mode-state")).toHaveText("Live");
   await expect(page.locator("[data-mode=live]")).toBeVisible();
@@ -162,6 +175,7 @@ test("test mode toggles off, survives reload, and toggles on", async ({ page }) 
   await page.goto("/settings");
   await expect(page.getByTestId("run-cap")).toHaveValue("2.50");
   await expect(page.getByTestId("test-mode-state")).toHaveText("Live");
+  await page.getByTestId("account-menu").click();
   await page.getByTestId("test-mode").click();
   await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode");
 });
@@ -174,19 +188,24 @@ test("the tour and a simulated gate failure", async ({ page }) => {
   await signin.getByLabel("Password").fill(password);
   await signin.getByTestId("sign-in").click();
   await page.waitForURL("**/integrations");
+  await page.request.post("/api/account/tour", { data: { completed: false } });
+  await page.reload();
   await expect(page.getByTestId("tour-title")).toHaveText("Integrations");
-  await expect(page.getByTestId("tour-progress")).toHaveText("Step 1 of 8");
+  await expect(page.getByTestId("tour-progress")).toHaveText("Step 1 of 9");
   await expect(page.getByTestId("tour-highlight")).toBeVisible();
+  await page.getByTestId("tour-next").click();
+  await expect(page.getByTestId("tour-title")).toHaveText("Integration chat");
   await page.getByTestId("tour-next").click();
   await expect(page.getByTestId("tour-title")).toHaveText("Data");
   await expect(page).toHaveURL(/\/data$/);
   await page.getByTestId("tour-back").click();
-  await expect(page.getByTestId("tour-title")).toHaveText("Integrations");
+  await expect(page.getByTestId("tour-title")).toHaveText("Integration chat");
   await page.getByTestId("tour-skip").click();
   await expect(page.getByTestId("tour")).toHaveCount(0);
 
   await page.goto("/integrations");
   await expect(page.getByTestId("tour")).toHaveCount(0);
+  await page.getByTestId("account-menu").click();
   await page.getByTestId("take-tour").click();
   await expect(page.getByTestId("tour-title")).toHaveText("Integrations");
   await page.getByTestId("tour-skip").click();

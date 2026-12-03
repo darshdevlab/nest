@@ -25,6 +25,7 @@ export function SettingsView() {
   const [review, setReview] = useState<"auto" | "always">("always");
   const [hint, setHint] = useState<string | null>(null);
   const [runCap, setRunCap] = useState("2.50");
+  const [ceiling, setCeiling] = useState("5.00");
   const [agents, setAgents] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
@@ -34,7 +35,7 @@ export function SettingsView() {
       api<{ name: string; email: string }>("/api/session"),
       api<{ review: "auto" | "always" }>("/api/system/halt"),
       api<{ hint: string | null }>("/api/provider-key"),
-      api<{ runCapUsd: number; agents: Record<string, number> }>("/api/budgets"),
+      api<{ runCapUsd: number; safetyCeilingUsd?: number; agents: Record<string, number> }>("/api/budgets"),
     ])
       .then(([session, flags, key, budgets]) => {
         setName(session.name);
@@ -42,6 +43,7 @@ export function SettingsView() {
         setReview(flags.review);
         setHint(key.hint);
         setRunCap(budgets.runCapUsd.toFixed(2));
+        setCeiling((budgets.safetyCeilingUsd ?? 5).toFixed(2));
         setAgents(Object.fromEntries(Object.entries(budgets.agents).map(([id, value]) => [id, value.toFixed(2)])));
       })
       .catch((reason: Error) => setError(reason.message));
@@ -161,14 +163,14 @@ export function SettingsView() {
       </Card>
       <Card className="gap-3 rounded-2xl border border-border p-5 ring-0 xl:col-span-2">
         <h2 className="text-base font-semibold">Spend</h2>
-        <p className="text-sm text-muted-foreground">Default per run is $2.50 so a normal Calendly run is not blocked. The gateway still stops at $5.</p>
+        <p className="text-sm text-muted-foreground">The per-run cap starts at $2.50. Nest checks this number before a run continues. Change it here.</p>
         <form
           className="grid gap-3 sm:grid-cols-2"
           onSubmit={(event) => {
             event.preventDefault();
             setPending("budget");
             const nextAgents = Object.fromEntries(Object.entries(agents).map(([id, value]) => [id, Number(value)]));
-            api("/api/budgets", { method: "POST", body: JSON.stringify({ runCapUsd: Number(runCap), agents: nextAgents }) })
+            api("/api/budgets", { method: "POST", body: JSON.stringify({ runCapUsd: Number(runCap), safetyCeilingUsd: Number(ceiling), agents: nextAgents }) })
               .then(() => toast("Spend caps saved"))
               .catch((reason: Error) => setError(reason.message))
               .finally(() => setPending(null));
@@ -177,6 +179,11 @@ export function SettingsView() {
           <label className="text-sm font-medium">
             Per run cap (USD)
             <Input className="mt-1" inputMode="decimal" value={runCap} onChange={(event) => setRunCap(event.target.value)} data-testid="run-cap" />
+          </label>
+          <label className="text-sm font-medium">
+            Safety ceiling (USD)
+            <Input className="mt-1" inputMode="decimal" value={ceiling} onChange={(event) => setCeiling(event.target.value)} data-testid="safety-ceiling" />
+            <span className="mt-1 block text-xs font-normal text-muted-foreground">A run cannot pass this amount, even if the per-run cap is higher. Change it here.</span>
           </label>
           {Object.entries(agents).map(([id, value]) => (
             <label key={id} className="text-sm font-medium">

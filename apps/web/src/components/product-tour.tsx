@@ -8,7 +8,13 @@ const steps = [
     href: "/integrations",
     target: "tour-integrations",
     title: "Integrations",
-    body: "Each API you connect is one chat. Open it to talk with the Orchestrator.",
+    body: "Each API you connect is one row. Test mode keeps one sample app. Live mode hides it.",
+  },
+  {
+    href: "/integrations",
+    target: "tour-open",
+    title: "Integration chat",
+    body: "Open an app to see every agent, the handoffs, the documents, and the pull request. Only the Orchestrator talks to you.",
   },
   {
     href: "/data",
@@ -50,7 +56,7 @@ const steps = [
     href: "/settings",
     target: "tour-settings",
     title: "Settings",
-    body: "Profile, password, the OpenRouter key, review policy, and test mode.",
+    body: "Profile, password, the OpenRouter key, review policy, and the spend cap. Test mode is the account menu in the sidebar.",
   },
 ] as const;
 
@@ -67,7 +73,11 @@ export function ProductTour({ ready, completed }: { ready: boolean; completed: b
     if (!ready) return;
     const mode = sessionStorage.getItem("nest-tour");
     const pathIndex = stepForPath(window.location.pathname);
-    const here = pathIndex >= 0 ? pathIndex : 0;
+    const stored = Number(sessionStorage.getItem("nest-tour-step"));
+    const storedStep = steps[stored];
+    const path = window.location.pathname;
+    const storedMatches = Boolean(storedStep && (path === storedStep.href || path.startsWith(`${storedStep.href}/`)));
+    const here = storedMatches ? stored : pathIndex >= 0 ? pathIndex : 0;
     if (mode === "active") {
       setIndex(here);
       sessionStorage.setItem("nest-tour-step", String(here));

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
 import type { IntegrationStatus } from "@/lib/integrations";
 
@@ -17,8 +18,10 @@ export function useIntegrationList() {
   const [rows, setRows] = useState<IntegrationListItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const { simulation } = useSimulation();
   useEffect(() => {
     let live = true;
+    setRows(null);
     api<IntegrationListItem[]>("/api/integrations")
       .then((next) => {
         if (live) setRows(next);
@@ -29,7 +32,7 @@ export function useIntegrationList() {
     return () => {
       live = false;
     };
-  }, []);
+  }, [simulation]);
 
   return { rows, error };
 }

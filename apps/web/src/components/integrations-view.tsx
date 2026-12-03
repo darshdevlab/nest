@@ -101,7 +101,7 @@ export function IntegrationsView() {
                     </TableCell>
                     <TableCell className="h-14 px-4 text-sm text-foreground">{integration.owner}</TableCell>
                     <TableCell className="h-14 px-4 pr-6 text-right">
-                      <Link href={`/integrations/${integration.id}`} className="text-sm leading-5 font-semibold text-primary">
+                      <Link href={`/integrations/${integration.id}`} data-tour="tour-open" className="text-sm leading-5 font-semibold text-primary">
                         Open
                       </Link>
                     </TableCell>
