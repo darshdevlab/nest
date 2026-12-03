@@ -343,7 +343,15 @@ export function createApp(hooks?: AppHooks) {
       product,
       code: productRun?.plan ?? null,
       alerts,
-      chats,
+      chats: product?.pr?.url
+        ? chats
+        : chats.flatMap((message) => {
+            if (message.kind === "uat" || /ava\.patel|Sandbox UAT|success rate 98%|p95 140/.test(message.body)) return [];
+            if (/GITHUB_TOKEN|nest-integrations-demo/.test(message.body)) {
+              return [{ ...message, body: "Waiting for GitHub access to open the pull request. Ask your admin to connect GitHub in Settings." }];
+            }
+            return [message];
+          }),
       credentials: productRun?.product
         ? credentialFieldsFromDocs(`${productRun.product.source.text}\n${productRun.product.auth}`)
         : [],
@@ -941,6 +949,7 @@ async function visibleAlerts(store: Store, userId: string) {
     const run = [...runs].reverse().find((item) => item.integrationId === alert.integrationId && item.product);
     if (run?.product?.pr?.url) return true;
     if (alert.kind === "merged" || alert.kind === "promoted" || alert.kind === "sync") return false;
+    if (run && run.state !== "G1" && run.product?.gate !== "plan" && /needs approval|plan ready|waiting for spec/i.test(alert.message)) return false;
     return !/merged|promoted|in production|GITHUB_TOKEN|nest-integrations/i.test(alert.message);
   });
 }

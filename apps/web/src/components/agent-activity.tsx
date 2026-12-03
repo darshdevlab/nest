@@ -103,9 +103,11 @@ function StepRow({ item, live, phaseText }: { item: Step; live: boolean; phaseTe
         {!live ? <Check className="ml-auto size-4 shrink-0 text-primary" aria-hidden="true" data-testid="agent-check" /> : <span className="agent-dots ml-auto shrink-0" aria-hidden="true"><i /><i /><i /></span>}
       </div>
       {live ? <p className="text-xs font-semibold text-primary">{phaseText}</p> : null}
-      <p className="break-words text-sm leading-6 text-foreground [overflow-wrap:anywhere]">
-        <RichText text={item.body} />
-      </p>
+      {item.body ? (
+        <p className="break-words text-sm leading-6 text-foreground [overflow-wrap:anywhere]">
+          <RichText text={item.body} />
+        </p>
+      ) : null}
       {item.lesson ? (
         <p className="w-fit max-w-full rounded-full bg-tint px-2 py-1 text-xs font-semibold text-primary" data-testid="lesson-chip">
           <RichText text={item.lesson.replace(/^[^:]+:\s*/, "Learned: ")} />
@@ -115,55 +117,25 @@ function StepRow({ item, live, phaseText }: { item: Step; live: boolean; phaseTe
   );
 }
 
-function AgentTimeline({ items, animate }: { items: Step[]; animate: boolean }) {
+function AgentTimeline({ items, liveIndex }: { items: Step[]; liveIndex: number | null }) {
   const reduce = useReducedMotion();
-  const play = animate && !reduce;
-  const [index, setIndex] = useState(play ? 0 : items.length);
-  const [phase, setPhase] = useState(0);
-  const [chars, setChars] = useState(play ? 0 : 10_000);
-  const [handoff, setHandoff] = useState<string | null>(null);
-  const [open, setOpen] = useState(true);
+  const liveId = liveIndex === null ? null : items[liveIndex]?.id ?? null;
+  const [ready, setReady] = useState(liveId === null || reduce);
 
   useEffect(() => {
-    if (!play) {
-      setIndex(items.length);
+    if (liveId === null || reduce) {
+      setReady(true);
       return;
     }
-    if (index >= items.length) return;
-    if (handoff) {
-      const timer = window.setTimeout(() => setHandoff(null), 700);
-      return () => window.clearTimeout(timer);
-    }
-    const agent = items[index]?.agent ?? "orchestrator";
-    const phases = PHASES[agent] ?? ["Working"];
-    if (phase < phases.length) {
-      const timer = window.setTimeout(() => setPhase((value) => value + 1), 1100);
-      return () => window.clearTimeout(timer);
-    }
-    const text = items[index]?.body ?? "";
-    if (chars < text.length) {
-      const timer = window.setTimeout(() => setChars((value) => Math.min(text.length, value + 3)), 28);
-      return () => window.clearTimeout(timer);
-    }
-    const timer = window.setTimeout(() => {
-      const next = items[index + 1];
-      if (next && next.agent !== items[index]?.agent) setHandoff(agentName(next.agent));
-      setIndex((value) => value + 1);
-      setPhase(0);
-      setChars(0);
-    }, 450);
+    setReady(false);
+    const timer = window.setTimeout(() => setReady(true), 1200);
     return () => window.clearTimeout(timer);
-  }, [play, index, phase, chars, handoff, items]);
+  }, [liveId, reduce]);
 
-  const current = items[Math.min(index, Math.max(items.length - 1, 0))];
-  const agent = current?.agent ?? "orchestrator";
-  const phases = PHASES[agent] ?? ["Working"];
-  const phaseText = phases[Math.min(phase, phases.length - 1)] ?? "Working";
-  const active = play && index < items.length;
-  const shown = items.map((item, itemIndex) => {
-    if (!active || itemIndex !== index) return item;
-    return { ...item, body: item.body.slice(0, chars) };
-  });
+  const [open, setOpen] = useState(true);
+  const current = liveIndex === null ? null : items[liveIndex];
+  const phaseText = (PHASES[current?.agent ?? "orchestrator"] ?? ["Working"])[0] ?? "Working";
+  const active = liveIndex !== null && !ready && !reduce;
 
   return (
     <section className="overflow-hidden rounded-2xl border border-border bg-card" data-testid="agent-activity">
@@ -174,18 +146,16 @@ function AgentTimeline({ items, animate }: { items: Step[]; animate: boolean }) 
           <ChevronDown className={`size-4 ${open ? "rotate-180" : ""}`} aria-hidden="true" />
         </span>
       </button>
-      {active ? (
+      {active && current ? (
         <p className="px-3 pb-2 text-sm font-semibold text-primary" data-testid="agent-now">
-          {agentName(agent)}: {handoff ? `Handing off to ${handoff}` : phaseText}
+          {agentName(current.agent)}: {phaseText}
         </p>
       ) : null}
-      {handoff ? <p className="agent-handoff px-3 pb-2 text-xs font-semibold text-muted-foreground" data-testid="agent-handoff">Handing off to {handoff}</p> : null}
       {open ? (
         <ol>
-          {shown.map((item, itemIndex) => {
-            const live = active && itemIndex === index;
-            if (!live && itemIndex > index) return null;
-            return <StepRow key={item.id} item={item} live={live} phaseText={phaseText} />;
+          {items.map((item, itemIndex) => {
+            const live = active && itemIndex === liveIndex;
+            return <StepRow key={item.id} item={live ? { ...item, body: "", lesson: undefined } : item} live={live} phaseText={phaseText} />;
           })}
         </ol>
       ) : null}
@@ -201,26 +171,35 @@ export function ChatStream({
   render: (message: WorkMessage, index: number) => ReactNode;
 }) {
   const reduce = useReducedMotion();
-  const [limit, setLimit] = useState(reduce ? messages.length : 0);
+  const history = useRef<Set<string> | null>(null);
+  const [shown, setShown] = useState<string[]>([]);
   useEffect(() => {
-    if (reduce) {
-      setLimit(messages.length);
+    if (!messages.length) return;
+    const ids = messages.map((message) => message.id);
+    if (history.current === null) {
+      history.current = new Set(ids);
+      setShown(ids);
       return;
     }
-    if (limit >= messages.length) return;
-    const timer = window.setTimeout(() => setLimit((value) => Math.min(messages.length, value + 1)), 1800);
+    if (reduce) {
+      setShown((current) => (current.length === ids.length && ids.every((id, index) => current[index] === id) ? current : ids));
+      return;
+    }
+    const unseen = ids.filter((id) => !shown.includes(id) && !history.current?.has(id));
+    if (!unseen.length) return;
+    const timer = window.setTimeout(() => {
+      setShown((current) => (current.includes(unseen[0]) ? current : [...current, unseen[0]]));
+    }, 2200);
     return () => window.clearTimeout(timer);
-  }, [reduce, limit, messages.length]);
-  const visible = messages.slice(0, reduce ? messages.length : Math.max(limit, messages.length ? 1 : 0));
-  const known = useRef(new Set<string>());
-  known.current = new Set(visible.slice(0, -1).map((message) => message.id));
+  }, [messages, reduce, shown]);
+  const visible = messages.filter((message) => (history.current ? shown.includes(message.id) || history.current.has(message.id) : false));
 
   const nodes: ReactNode[] = [];
   let buffer: Step[] = [];
   const flush = (key: string) => {
     if (!buffer.length) return;
-    const animate = !reduce && buffer.some((item) => !known.current.has(item.id));
-    nodes.push(<AgentTimeline key={key} items={buffer} animate={animate} />);
+    const fresh = buffer.findIndex((item) => !history.current?.has(item.id));
+    nodes.push(<AgentTimeline key={key} items={buffer} liveIndex={!reduce && fresh >= 0 ? buffer.length - 1 : null} />);
     buffer = [];
   };
   visible.forEach((message, index) => {
