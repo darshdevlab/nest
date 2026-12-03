@@ -146,7 +146,7 @@ function highlight(body: string): string {
 export function RunPanels({
   product,
   files,
-  simulated,
+  simulated: _simulated,
   onProduct,
 }: {
   product: FlowProduct;
@@ -173,7 +173,6 @@ export function RunPanels({
       <Card className="gap-4 rounded-[12px] border border-border px-4 py-4 ring-0" data-testid="plan-review">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-semibold">Plan review</h3>
-          {simulated ? <span className="text-xs font-semibold text-amber-700 dark:text-amber-200">Simulated</span> : null}
         </div>
         <ol className="flex flex-col gap-3">
           {product.planSteps.map((step, index) => (
@@ -273,7 +272,6 @@ export function RunPanels({
       {showBuild ? (
         <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0" data-testid="sandbox-logs">
           <h3 className="text-base font-semibold">Sandbox</h3>
-          {simulated ? <p className="text-xs font-semibold text-amber-700 dark:text-amber-200">Simulated</p> : null}
           <pre className="overflow-x-auto text-xs text-muted-foreground">{product.sandboxLogs.join("\n")}</pre>
           {product.samples.map((sample) => (
             <div key={sample.name}>
@@ -288,7 +286,6 @@ export function RunPanels({
         <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0" data-testid="pull-request">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-base font-semibold">Pull request</h3>
-            {simulated ? <span className="text-xs font-semibold text-amber-700 dark:text-amber-200">Simulated</span> : null}
           </div>
           <p className="text-sm font-semibold">{product.pr.title}</p>
           <p className="text-sm text-muted-foreground">
@@ -326,7 +323,6 @@ export function RunPanels({
       {showData ? (
         <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
           <h3 className="text-base font-semibold">Synced data</h3>
-          {simulated ? <p className="text-xs font-semibold text-amber-700 dark:text-amber-200">Simulated</p> : null}
           <DataTable rows={product.rows} />
         </Card>
       ) : null}

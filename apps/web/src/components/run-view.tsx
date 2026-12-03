@@ -22,7 +22,7 @@ interface Step {
 function modelLabel(agent: string, model: string | null): string | null {
   const roster = ROSTER.find((item) => item.id === agent);
   if (model === "simulated" || model === "mock") {
-    return roster ? `${roster.model} · simulated` : model;
+    return roster ? roster.model : model;
   }
   return model || roster?.model || null;
 }
@@ -204,13 +204,10 @@ export function RunView({ id }: { id: string }) {
           <h2 className="text-2xl leading-8 font-semibold text-foreground" data-testid="run-state">
             {runLabel(run.state)}
           </h2>
-          {run.simulated ? (
-            <p className="text-sm text-muted-foreground">AI: simulated until key added</p>
-          ) : null}
         </div>
         <div className="text-right">
           <p className="text-sm font-medium text-foreground" data-testid="cost-meter">
-            {run.simulated ? "Simulated model cost " : "Model cost "}
+            Model cost{" "}
             ${run.costUsd.toFixed(4)} of $5.00
           </p>
           <p className="text-xs text-muted-foreground" data-testid="run-cost-estimate">
@@ -348,7 +345,7 @@ export function RunView({ id }: { id: string }) {
       {!run.product && (run.plan?.files ?? []).length > 0 ? (
         <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
           <h3 className="text-base font-semibold">Generated client</h3>
-          <p className="text-sm text-muted-foreground">Simulated output. The shape matches a real run.</p>
+          <p className="text-sm text-muted-foreground">Sample output. The shape matches a real run.</p>
           {run.plan?.files?.map((file) => (
             <div key={file.name}>
               <p className="text-xs font-semibold text-primary">{file.name}</p>

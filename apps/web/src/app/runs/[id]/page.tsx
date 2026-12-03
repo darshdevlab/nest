@@ -13,7 +13,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
 async function Resolved({ id }: { id: Promise<{ id: string }> }) {
   const { id: runId } = await id;
   return (
-    <AppShell title="Run" active="/new">
+    <AppShell title="Run" active="/integrations">
       <RunView id={runId} />
     </AppShell>
   );

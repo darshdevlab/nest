@@ -133,7 +133,7 @@ describe("api", () => {
     });
     expect(created.status).toBe(200);
     const run = (await created.json()) as { id: string; state: string; integrationId: string };
-    expect(run.state).toBe("NEEDS_TOKEN");
+    expect(run.state).toBe("G1");
     const hidden = await app.request(`/api/runs/${run.id}`, { headers: { cookie: second } });
     expect(hidden.status).toBe(404);
     const otherList = await app.request("/api/integrations", { headers: { cookie: second } });
@@ -180,10 +180,10 @@ describe("api", () => {
     expect(await on.json()).toEqual({ halt: true });
   });
 
-  it("keeps review automatic until the account turns it on", async () => {
+  it("starts on user review until the account switches to automatic", async () => {
     const cookie = await signIn(`review-${Date.now()}@example.com`);
     const initial = await app.request("/api/system/halt", { headers: { cookie } });
-    expect(await initial.json()).toMatchObject({ halt: false, review: "auto" });
+    expect(await initial.json()).toMatchObject({ halt: false, review: "always" });
     const always = await app.request("/api/system/review", {
       method: "POST",
       headers: { "content-type": "application/json", cookie },
@@ -233,7 +233,14 @@ describe("api", () => {
     });
     expect(created.status).toBe(200);
     const run = (await created.json()) as { id: string; state: string; integrationId: string };
-    expect(run.state).toBe("G1");
+    expect(run.state).toBe("INTAKE");
+    const ready = await app.request(`/api/runs/${run.id}/product`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ action: "ready" }),
+    });
+    expect(ready.status).toBe(200);
+    expect((await ready.json()).state).toBe("G1");
     const planned = await app.request(`/api/runs/${run.id}/product`, {
       method: "POST",
       headers,
@@ -248,7 +255,7 @@ describe("api", () => {
     expect(body.runs).toHaveLength(1);
   });
 
-  it("refuses the product flow when simulation is off", async () => {
+  it("opens the same product chat in live mode and asks for the Settings key", async () => {
     const cookie = await signIn(`live-${Date.now()}@example.com`);
     const headers = { "content-type": "application/json", cookie };
     await app.request("/api/account/simulation", {
@@ -256,12 +263,23 @@ describe("api", () => {
       headers,
       body: JSON.stringify({ enabled: false }),
     });
-    const refused = await app.request("/api/integrations", {
+    const opened = await app.request("/api/integrations", {
       method: "POST",
       headers,
       body: JSON.stringify({ flow: "product", docsUrl: "https://developer.calendly.com/api-docs" }),
     });
-    expect(refused.status).toBe(400);
+    expect(opened.status).toBe(200);
+    const created = (await opened.json()) as { id: string; state: string };
+    expect(created.state).toBe("INTAKE");
+    const ready = await app.request(`/api/runs/${created.id}/product`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ action: "ready" }),
+    });
+    expect(ready.status).toBe(200);
+    const chat = await app.request(`/api/runs/${created.id}`, { headers: { cookie } });
+    const body = (await chat.json()) as { messages: Array<{ body: string }> };
+    expect(body.messages.some((message) => message.body.includes("Add an OpenRouter key in Settings"))).toBe(true);
     const live = await app.request("/api/integrations", {
       method: "POST",
       headers,

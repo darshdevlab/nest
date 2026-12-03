@@ -69,6 +69,9 @@ export interface Run {
   simulated: boolean;
   steps: RunStep[];
   product: RunProduct | null;
+  delivery?: RunDelivery | null;
+  budgetHold?: BudgetHold | null;
+  agentSpend?: Record<string, number>;
 }
 
 export interface Version {
@@ -120,9 +123,73 @@ export interface ProductRow {
   events: number;
 }
 
+export interface RunDelivery {
+  prUrl: string;
+  number: number;
+  headSha: string;
+  mergeSha: string | null;
+  ci: "pending" | "pass" | "fail";
+}
+
+export interface BudgetHold {
+  agent: string;
+  plannedUsd: number;
+  actualUsd: number;
+  extraUsd: number;
+  reason: string;
+  resumeState: RunState;
+}
+
+export interface SpendLine {
+  id: string;
+  userId: string;
+  integrationId: string;
+  runId: string;
+  agent: string;
+  durationMs: number;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+  simulated: boolean;
+  createdAt: string;
+}
+
+export interface AgentMemory {
+  id: string;
+  userId: string;
+  agent: string;
+  integrationId: string | null;
+  runId: string | null;
+  body: string;
+  createdAt: string;
+}
+
+export interface AgentLesson {
+  id: string;
+  userId: string;
+  agent: string;
+  integrationId: string | null;
+  runId: string | null;
+  problem: string;
+  fix: string;
+  rule: string;
+  createdAt: string;
+}
+
+export interface AgentDecision {
+  id: string;
+  userId: string;
+  agent: string;
+  integrationId: string | null;
+  runId: string | null;
+  decision: string;
+  reason: string;
+  createdAt: string;
+}
+
 export interface RunProduct {
   approval: "auto" | "ask";
-  gate: "plan" | "merge" | "promote" | "done";
+  gate: "brief" | "credential" | "plan" | "merge" | "promote" | "done";
   source: ProductSource;
   trd: string;
   planSteps: Array<{ agent: string; title: string; detail: string }>;
@@ -138,6 +205,8 @@ export interface RunProduct {
     status: "open" | "merged";
     checks: Array<{ name: string; status: "pass" | "fail" }>;
     files: Array<{ name: string; patch: string }>;
+    url?: string | null;
+    mergeSha?: string | null;
   };
   monitor: {
     lastSync: string | null;
@@ -190,6 +259,7 @@ export interface RunMessage {
   role: "user" | "agent";
   agent: string | null;
   body: string;
+  kind: string;
   simulated: boolean;
   createdAt: string;
 }
@@ -234,5 +304,17 @@ export interface Store {
   deleteSecret(userId: string, host: string): Promise<void>;
   membership(userId: string): Promise<Membership | null>;
   listMessages(userId: string, runId: string): Promise<RunMessage[]>;
-  addMessage(message: Omit<RunMessage, "id" | "createdAt">): Promise<RunMessage>;
+  addMessage(message: Omit<RunMessage, "id" | "createdAt" | "kind"> & { kind?: string }): Promise<RunMessage>;
+  listSpend(userId: string): Promise<SpendLine[]>;
+  addSpend(line: Omit<SpendLine, "id" | "createdAt">): Promise<SpendLine>;
+  listMemories(userId: string, agent?: string): Promise<AgentMemory[]>;
+  addMemory(memory: Omit<AgentMemory, "id" | "createdAt">): Promise<AgentMemory>;
+  listLessons(userId: string, agent?: string): Promise<AgentLesson[]>;
+  addLesson(lesson: Omit<AgentLesson, "id" | "createdAt">): Promise<AgentLesson>;
+  listDecisions(userId: string, agent?: string): Promise<AgentDecision[]>;
+  addDecision(decision: Omit<AgentDecision, "id" | "createdAt">): Promise<AgentDecision>;
+  providerKeyHint(userId: string): Promise<string | null>;
+  saveProviderKey(userId: string, ciphertext: string, hint: string): Promise<void>;
+  readProviderKey(userId: string): Promise<string | null>;
+  deleteProviderKey(userId: string): Promise<void>;
 }

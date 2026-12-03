@@ -65,7 +65,8 @@ export const memberships = ctl.table("memberships", {
 export const systemFlags = ctl.table("system_flags", {
   id: text("id").primaryKey(),
   halt: boolean("halt").notNull().default(false),
-  review: text("review").notNull().default("auto"),
+  review: text("review").notNull().default("always"),
+  reviewChosen: boolean("review_chosen").notNull().default(false),
   tourCompleted: boolean("tour_completed").notNull().default(false),
   simulation: boolean("simulation").notNull().default(true),
 });
@@ -89,6 +90,7 @@ export const runMessages = ctl.table("run_messages", {
   role: text("role").notNull(),
   agent: text("agent"),
   body: text("body").notNull(),
+  kind: text("kind").notNull().default("text"),
   simulated: boolean("simulated").notNull().default(false),
   createdAt: text("created_at").notNull(),
 });
@@ -169,6 +171,59 @@ const recordColumns = {
   lastActive: text("last_active").notNull(),
   usage: integer("usage").notNull(),
 };
+
+export const providerKeys = ctl.table("provider_keys", {
+  userId: text("user_id").primaryKey(),
+  ciphertext: text("ciphertext").notNull(),
+  hint: text("hint").notNull(),
+});
+
+export const spendLines = ctl.table("spend_lines", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  integrationId: text("integration_id").notNull(),
+  runId: text("run_id").notNull(),
+  agent: text("agent").notNull(),
+  durationMs: integer("duration_ms").notNull(),
+  tokensIn: integer("tokens_in").notNull(),
+  tokensOut: integer("tokens_out").notNull(),
+  costMicro: integer("cost_micro").notNull(),
+  simulated: boolean("simulated").notNull().default(false),
+  createdAt: text("created_at").notNull(),
+});
+
+export const agentMemories = ctl.table("agent_memories", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  agent: text("agent").notNull(),
+  integrationId: text("integration_id"),
+  runId: text("run_id"),
+  body: text("body").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+export const agentLessons = ctl.table("agent_lessons", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  agent: text("agent").notNull(),
+  integrationId: text("integration_id"),
+  runId: text("run_id"),
+  problem: text("problem").notNull(),
+  fix: text("fix").notNull(),
+  rule: text("rule").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+export const agentDecisions = ctl.table("agent_decisions", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  agent: text("agent").notNull(),
+  integrationId: text("integration_id"),
+  runId: text("run_id"),
+  decision: text("decision").notNull(),
+  reason: text("reason").notNull(),
+  createdAt: text("created_at").notNull(),
+});
 
 export const stagingRecords = staging.table("records", recordColumns);
 export const dataRecords = data.table("records", recordColumns);

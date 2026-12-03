@@ -1,6 +1,6 @@
 import { resetMemoryStore } from "@nest/db";
 import { describe, expect, it } from "vitest";
-import { decideProduct, startProductRun } from "./product";
+import { decideProduct, raiseBudgetHold, startProductRun } from "./product";
 
 const userId = "user_test";
 const source = {
@@ -12,13 +12,16 @@ const source = {
 describe("product flow", () => {
   it("auto approves through merge, data, and alerts", async () => {
     const store = resetMemoryStore();
-    const run = await startProductRun(store, {
+    const started = await startProductRun(store, {
       userId,
       owner: "Tester",
       approval: "auto",
       source,
       docsUrl: source.label,
     });
+    expect(started.state).toBe("INTAKE");
+    expect(started.product?.gate).toBe("brief");
+    const run = await decideProduct(store, started, "ready", "Tester");
     expect(run.state).toBe("MONITOR");
     expect(run.simulated).toBe(true);
     expect(run.product?.gate).toBe("done");
@@ -39,13 +42,15 @@ describe("product flow", () => {
 
   it("asks before the plan, the merge, and promotion", async () => {
     const store = resetMemoryStore();
-    const run = await startProductRun(store, {
+    const started = await startProductRun(store, {
       userId,
       owner: "Tester",
       approval: "ask",
       source,
       docsUrl: source.label,
     });
+    expect(started.state).toBe("INTAKE");
+    const run = await decideProduct(store, started, "ready", "Tester");
     expect(run.state).toBe("G1");
     expect(run.product?.rows).toEqual([]);
     const planned = await decideProduct(store, run, "approve-plan", "Tester");
@@ -64,19 +69,42 @@ describe("product flow", () => {
 
   it("keeps a rejected plan and a change request off production", async () => {
     const store = resetMemoryStore();
-    const run = await startProductRun(store, {
+    const started = await startProductRun(store, {
       userId,
       owner: "Tester",
       approval: "ask",
       source: { kind: "text", label: "Pasted documentation", text: source.text },
       docsUrl: source.label,
     });
+    const run = await decideProduct(store, started, "ready", "Tester");
     const revised = await decideProduct(store, run, "request-changes", "Tester", "Also pull last active date");
     expect(revised.state).toBe("G1");
     expect(revised.product?.trd).toContain("Also pull last active date");
     const rejected = await decideProduct(store, revised, "reject", "Tester");
     expect(rejected.state).toBe("NEEDS_HUMAN");
     expect(await store.listRecords(userId, rejected.integrationId, "data")).toEqual([]);
+  });
+
+  it("pauses when an agent is over the plan and can resume", async () => {
+    const store = resetMemoryStore();
+    const run = await startProductRun(store, {
+      userId,
+      owner: "Tester",
+      approval: "ask",
+      source,
+      docsUrl: source.label,
+    });
+    const held = await raiseBudgetHold(store, run);
+    expect(held.state).toBe("NEEDS_HUMAN");
+    expect(held.budgetHold).toMatchObject({ agent: "developer", extraUsd: 0.22 });
+    const messages = await store.listMessages(userId, held.id);
+    expect(messages.some((message) => message.kind === "budget" && message.body.includes("0.22"))).toBe(true);
+    const resumed = await decideProduct(store, held, "resume-budget", "Tester");
+    expect(resumed.budgetHold).toBeNull();
+    expect(resumed.state).toBe("INTAKE");
+    const reduced = await decideProduct(store, resumed, "reduce-budget", "Tester");
+    const after = await store.listMessages(userId, reduced.id);
+    expect(after.some((message) => message.body.includes("free fallback"))).toBe(true);
   });
 
   it("stops a product run when the kill switch is on", async () => {

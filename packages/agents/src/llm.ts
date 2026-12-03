@@ -19,10 +19,11 @@ export async function complete(input: {
   halt: boolean;
   mock: MockInput;
   invoke?: (model: string) => Promise<unknown>;
+  apiKey?: string;
 }): Promise<Completion> {
   assertModelAllowed(input.halt);
   const chain = agentChain(input.agentId);
-  const real = usingOpenRouter();
+  const real = Boolean(input.apiKey) || usingOpenRouter();
   if (!real || input.invoke) {
     const { model, result } = await withFallback(chain, async (modelId) => {
       if (input.invoke) return input.invoke(modelId);
@@ -30,15 +31,15 @@ export async function complete(input: {
     });
     return { model, output: result, usage: mockUsage(input.agentId, model) };
   }
-  const { model, result } = await withFallback(chain, (modelId) => callOpenRouter(modelId, input));
+  const { model, result } = await withFallback(chain, (modelId) => callOpenRouter(modelId, input, input.apiKey));
   return { model, output: result, usage: mockUsage(input.agentId, model) };
 }
 
-async function callOpenRouter(model: string, input: { agentId: AgentId; mock: MockInput }): Promise<unknown> {
+async function callOpenRouter(model: string, input: { agentId: AgentId; mock: MockInput }, apiKey?: string): Promise<unknown> {
   const { createOpenRouter } = await import("@openrouter/ai-sdk-provider");
   const { generateText } = await import("ai");
   const { openRouterMessages } = await import("./cache");
-  const provider = createOpenRouter({ apiKey: process.env.OPENROUTER_API_KEY });
+  const provider = createOpenRouter({ apiKey: apiKey || process.env.OPENROUTER_API_KEY });
   const result = await generateText({
     model: provider(model),
     messages: openRouterMessages(

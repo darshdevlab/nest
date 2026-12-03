@@ -3,7 +3,7 @@ import { InfraView } from "@/components/simple-views";
 
 export default function InfraPage() {
   return (
-    <AppShell title="Existing infra" active="/infra">
+    <AppShell title="Infra" active="/infra">
       <InfraView />
     </AppShell>
   );

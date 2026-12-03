@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { GENESIS_HASH, auditHash } from "@nest/gateway";
 import {
+  agentDecisions,
+  agentLessons,
+  agentMemories,
   alerts,
   apiTokens,
   approvals,
@@ -11,12 +14,30 @@ import {
   integrations,
   memberships,
   organizations,
+  providerKeys,
   runMessages,
   runs,
+  spendLines,
   stagingRecords,
   systemFlags,
 } from "./schema";
-import type { Alert, Approval, AuditEvent, DataRecord, Integration, Membership, Run, RunMessage, SecretHint, Store, Version } from "./types";
+import type {
+  AgentDecision,
+  AgentLesson,
+  AgentMemory,
+  Alert,
+  Approval,
+  AuditEvent,
+  DataRecord,
+  Integration,
+  Membership,
+  Run,
+  RunMessage,
+  SecretHint,
+  SpendLine,
+  Store,
+  Version,
+} from "./types";
 
 type Db = {
   select: () => {
@@ -156,13 +177,14 @@ export function createDrizzleStore(db: Db): Store {
       const rows = as<{ review: string }>(
         await db.select().from(systemFlags).where(eq(systemFlags.id, userId)),
       );
-      return rows[0]?.review === "always" ? "always" : "auto";
+      if (!rows[0]) return "always";
+      return rows[0].review === "auto" ? "auto" : "always";
     },
     async setReviewPolicy(userId, review) {
       await db
         .insert(systemFlags)
-        .values({ id: userId, review })
-        .onConflictDoUpdate({ target: systemFlags.id, set: { review } });
+        .values({ id: userId, review, reviewChosen: true })
+        .onConflictDoUpdate({ target: systemFlags.id, set: { review, reviewChosen: true } });
     },
     async tourCompleted(userId) {
       const rows = as<{ tourCompleted: boolean }>(
@@ -266,11 +288,85 @@ export function createDrizzleStore(db: Db): Store {
     async addMessage(message) {
       const row: RunMessage = {
         ...message,
+        kind: message.kind ?? "text",
         id: randomUUID(),
         createdAt: new Date().toISOString(),
       };
       await db.insert(runMessages).values(row);
       return row;
+    },
+    async listSpend(userId) {
+      const rows = as<SpendLine & { costMicro?: number }>(await db.select().from(spendLines));
+      return rows
+        .filter((row) => row.userId === userId)
+        .map((row) => ({
+          ...row,
+          costUsd: row.costUsd ?? (row.costMicro ?? 0) / 1_000_000,
+        }));
+    },
+    async addSpend(line) {
+      const id = randomUUID();
+      const createdAt = new Date().toISOString();
+      await db.insert(spendLines).values({
+        id,
+        userId: line.userId,
+        integrationId: line.integrationId,
+        runId: line.runId,
+        agent: line.agent,
+        durationMs: line.durationMs,
+        tokensIn: line.tokensIn,
+        tokensOut: line.tokensOut,
+        costMicro: Math.round(line.costUsd * 1_000_000),
+        simulated: line.simulated,
+        createdAt,
+      });
+      return { ...line, id, createdAt };
+    },
+    async listMemories(userId, agent) {
+      const rows = as<AgentMemory>(await db.select().from(agentMemories));
+      return rows.filter((row) => row.userId === userId && (!agent || row.agent === agent));
+    },
+    async addMemory(memory) {
+      const row: AgentMemory = { ...memory, id: randomUUID(), createdAt: new Date().toISOString() };
+      await db.insert(agentMemories).values(row);
+      return row;
+    },
+    async listLessons(userId, agent) {
+      const rows = as<AgentLesson>(await db.select().from(agentLessons));
+      return rows.filter((row) => row.userId === userId && (!agent || row.agent === agent));
+    },
+    async addLesson(lesson) {
+      const row: AgentLesson = { ...lesson, id: randomUUID(), createdAt: new Date().toISOString() };
+      await db.insert(agentLessons).values(row);
+      return row;
+    },
+    async listDecisions(userId, agent) {
+      const rows = as<AgentDecision>(await db.select().from(agentDecisions));
+      return rows.filter((row) => row.userId === userId && (!agent || row.agent === agent));
+    },
+    async addDecision(decision) {
+      const row: AgentDecision = { ...decision, id: randomUUID(), createdAt: new Date().toISOString() };
+      await db.insert(agentDecisions).values(row);
+      return row;
+    },
+    async providerKeyHint(userId) {
+      const rows = as<{ userId: string; hint: string }>(await db.select().from(providerKeys));
+      return rows.find((row) => row.userId === userId)?.hint ?? null;
+    },
+    async saveProviderKey(userId, ciphertext, hint) {
+      const existing = as<{ userId: string }>(await db.select().from(providerKeys));
+      if (existing.some((row) => row.userId === userId)) {
+        await db.update(providerKeys).set({ ciphertext, hint }).where(eq(providerKeys.userId, userId));
+        return;
+      }
+      await db.insert(providerKeys).values({ userId, ciphertext, hint });
+    },
+    async readProviderKey(userId) {
+      const rows = as<{ userId: string; ciphertext: string }>(await db.select().from(providerKeys));
+      return rows.find((row) => row.userId === userId)?.ciphertext ?? null;
+    },
+    async deleteProviderKey(userId) {
+      await db.delete(providerKeys).where(eq(providerKeys.userId, userId));
     },
     async membership(userId) {
       const rows = as<{ userId: string; organizationId: string; role: string }>(await db.select().from(memberships));

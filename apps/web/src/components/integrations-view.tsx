@@ -22,7 +22,7 @@ export function IntegrationsView() {
   const visible = (rows ?? []).filter((row) => filter === "All" || row.status === filter);
 
   return (
-    <div className="flex w-full max-w-[1040px] flex-col gap-6">
+    <div className="flex w-full flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm leading-5 text-muted-foreground" data-testid="integration-count">
           {rows ? `${rows.length} ${rows.length === 1 ? "app" : "apps"}` : "Loading integrations"}
