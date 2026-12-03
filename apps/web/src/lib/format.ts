@@ -35,6 +35,24 @@ export function formatClock(value: string | null | undefined): string {
   return formatWhen(value, { hour: "numeric", minute: "2-digit" });
 }
 
+const STAMP: Intl.DateTimeFormatOptions = {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+};
+
+export function formatStamp(value: string | null | undefined): string {
+  return formatWhen(value, STAMP);
+}
+
+export function auditEventWhen(value: string | null | undefined): string {
+  if (!value) return "Time not recorded";
+  return formatStamp(value) || value;
+}
+
 export function formatSync(value: string | null | undefined): string {
   if (!value) return "Not yet";
   const formatted = formatWhen(value, {

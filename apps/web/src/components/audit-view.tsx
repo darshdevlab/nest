@@ -6,7 +6,7 @@ import { SelectField } from "@/components/select-field";
 import { Card } from "@/components/ui/card";
 import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
-import { formatWhen } from "@/lib/format";
+import { auditEventWhen, formatStamp } from "@/lib/format";
 
 interface SpendLine {
   id: string;
@@ -22,7 +22,7 @@ interface SpendLine {
 }
 
 function clock(value: string): string {
-  return formatWhen(value, { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) || value;
+  return formatStamp(value) || value;
 }
 
 function duration(ms: number): string {
@@ -41,6 +41,7 @@ interface EventRow {
   agent: string;
   decision: string;
   hash: string;
+  createdAt?: string;
 }
 
 export function AuditView() {
@@ -178,7 +179,7 @@ export function AuditView() {
             {events.map((event) => (
               <li key={event.id} className="rounded-xl border border-border bg-card px-4 py-3 text-sm">
                 <span className="font-medium">{event.agent}</span> · {event.decision}
-                <span className="mt-1 block text-xs text-muted-foreground">Time not recorded · $0.00 if no model call was billed</span>
+                <span className="mt-1 block text-xs text-muted-foreground" data-testid="audit-event-time">{auditEventWhen(event.createdAt)} · $0.00 if no model call was billed</span>
                 <span className="mt-1 block truncate text-xs text-muted-foreground">Hash {event.hash.slice(0, 12)}</span>
               </li>
             ))}
