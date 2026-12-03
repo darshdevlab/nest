@@ -2,7 +2,7 @@ import { resetMemoryStore } from "@nest/db";
 import { encryptToken } from "@nest/gateway";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { integrationSecretHost } from "./credentials";
-import { GITHUB_PR_SECRET, adoptReusableVendorToken, continueAfterCredentials, decideProduct, raiseBudgetHold, resolveGithubToken, startProductRun } from "./product";
+import { GITHUB_PR_SECRET, adoptReusableVendorToken, continueAfterCredentials, decideProduct, prepareSandboxRetry, raiseBudgetHold, resolveGithubToken, sandboxFailureMessage, startProductRun } from "./product";
 
 const publishIntegrationPullRequest = vi.fn();
 const mergeIntegrationPullRequest = vi.fn();
@@ -12,6 +12,8 @@ vi.mock("./github", () => ({
   publishIntegrationPullRequest: (...args: unknown[]) => publishIntegrationPullRequest(...args),
   mergeIntegrationPullRequest: (...args: unknown[]) => mergeIntegrationPullRequest(...args),
   readPullRequestChecks: (...args: unknown[]) => readPullRequestChecks(...args),
+  formatCheckSummary: (checks: Array<{ name: string; status: string }> = []) =>
+    checks.map((check) => `${check.name} ${check.status === "pass" ? "passed" : check.status === "fail" ? "failed" : "is still running"}`).join(". ") + (checks.length ? "." : ""),
   INTEGRATIONS_REPO: "nest-integrations-demo/integrations",
 }));
 
@@ -432,6 +434,7 @@ describe("GitHub token for Test pull requests", () => {
     });
     readPullRequestChecks.mockResolvedValue({
       ciUrl: "https://github.com/nest-integrations-demo/integrations/actions",
+      status: "pending",
       checks: [{ name: "Nest integrations", status: "pending" }],
     });
   }
@@ -517,5 +520,38 @@ describe("GitHub token for Test pull requests", () => {
     const hints = await store.listSecrets(userId);
     expect(JSON.stringify(hints)).toContain("••••6LFA");
     expect(JSON.stringify(hints)).not.toContain("cipher-calendly-key");
+  });
+});
+
+
+describe("sandbox retry after a repair cap", () => {
+  it("clears a stored 3-loop failure so Ready can re-run the current harness", () => {
+    const state = {
+      files: [{ name: "client.ts" }],
+      contract: { ok: false, checks: [{ name: "Followed page 2", pass: false, detail: "page=2" }, { name: "Mapped users", pass: false, detail: "0 users" }], error: null },
+      loops: 3,
+    };
+    expect(prepareSandboxRetry(state)).toBe(true);
+    expect(state.loops).toBe(0);
+    expect(state.contract).toBeUndefined();
+  });
+
+  it("does not reset a run that is still inside its repair budget", () => {
+    const state = {
+      files: [{ name: "client.ts" }],
+      contract: { ok: false, checks: [{ name: "Followed page 2", pass: false, detail: "page=2" }], error: null },
+      loops: 2,
+    };
+    expect(prepareSandboxRetry(state)).toBe(false);
+    expect(state.loops).toBe(2);
+    expect(state.contract).toBeTruthy();
+  });
+
+  it("includes the real check text instead of ending at a bare colon", () => {
+    const bare = sandboxFailureMessage(3, [], { checks: [{ name: "Followed page 2", pass: false, detail: "page=2" }, { name: "Mapped users", pass: true, detail: "0 users" }], error: null });
+    expect(bare).toBe("Sandbox tests still fail after 3 repair loops: Followed page 2 (page=2)");
+    expect(bare.endsWith(":")).toBe(false);
+    expect(sandboxFailureMessage(3, ["Followed page 2 (page=2)", "Mapped users (0 users)"])).toContain("Followed page 2 (page=2); Mapped users (0 users)");
+    expect(sandboxFailureMessage(3, [])).toBe("Sandbox tests still fail after 3 repair loops: the last sandbox run reported failures without a detailed message.");
   });
 });

@@ -1262,6 +1262,37 @@ async function liveReady(store: Store, run: Run): Promise<Run> {
   return run;
 }
 
+/** Reset a repair-cap stop so Ready to build re-runs the current sandbox harness on the last files. */
+export function prepareSandboxRetry(state: {
+  files?: unknown[];
+  contract?: { ok?: boolean; checks?: Array<{ name: string; pass: boolean; detail: string }>; error?: string | null };
+  loops: number;
+  liveFailure?: string;
+}): boolean {
+  const cap = state.liveFailure ? 5 : 3;
+  if (state.files?.length && state.contract && state.contract.ok !== true && state.loops >= cap) {
+    state.loops = 0;
+    state.contract = undefined;
+    return true;
+  }
+  return false;
+}
+
+/** Always include the real failure text. Never end this sentence at a bare colon. */
+export function sandboxFailureMessage(
+  loops: number,
+  failures: string[],
+  contract?: { checks?: Array<{ name: string; pass: boolean; detail: string }>; error?: string | null } | null,
+): string {
+  const details = failures.map((item) => item.trim()).filter(Boolean);
+  if (!details.length && contract) {
+    details.push(...(contract.checks ?? []).filter((check) => !check.pass).map((check) => `${check.name} (${check.detail})`));
+    if (contract.error) details.push(contract.error);
+  }
+  const text = details.join("; ").slice(0, 400) || "the last sandbox run reported failures without a detailed message.";
+  return `Sandbox tests still fail after ${loops} repair loops: ${text}`;
+}
+
 async function liveBuild(store: Store, run: Run, deadline = Date.now() + 280_000): Promise<Run> {
   const product = run.product;
   if (!product) return run;
@@ -1285,10 +1316,17 @@ async function liveBuild(store: Store, run: Run, deadline = Date.now() + 280_000
     state.contract = { ...state.contract, ok: true };
     state.liveFailure = undefined;
   }
+  prepareSandboxRetry(state);
   let failures: string[] = state.liveFailure ? [`Live read against the real API failed: ${state.liveFailure}`] : [];
+  if (!failures.length && state.contract && state.contract.ok !== true) {
+    failures = [
+      ...state.contract.checks.filter((check) => !check.pass).map((check) => `${check.name} (${check.detail})`),
+      ...(state.contract.error ? [state.contract.error] : []),
+    ];
+  }
   while (!state.contract?.ok) {
     if (state.files?.length && state.contract && state.loops >= (state.liveFailure ? 5 : 3)) {
-      return liveStop(store, run, `Sandbox tests still fail after ${state.loops} repair loops: ${failures.join("; ").slice(0, 400)}`);
+      return liveStop(store, run, sandboxFailureMessage(state.loops, failures, state.contract));
     }
     if (!state.files?.length || state.contract) {
       run.state = "BUILD";
@@ -1539,31 +1577,33 @@ async function liveAutoMerge(store: Store, run: Run, token: string, deadline: nu
   const product = run.product;
   const delivery = run.delivery;
   if (!product || !delivery?.prUrl || !product.pr.branch) return run;
-  const { readPullRequestChecks } = await import("./github");
+  const { readPullRequestChecks, formatCheckSummary } = await import("./github");
   const label = await integrationLabel(store, run);
-  let status = "pending";
+  let status: "pass" | "fail" | "pending" = "pending";
   let ciUrl: string | null = product.pr.ciUrl ?? null;
-  let name = "CI";
+  let listed: Array<{ name: string; status: "pass" | "fail" | "pending" }> = product.pr.checks ?? [];
+  let summary = formatCheckSummary(listed, status);
   for (;;) {
     const checks = await readPullRequestChecks({ number: delivery.number, sha: delivery.headSha, branch: product.pr.branch, token, requireWorkflow: "Nest integrations" });
-    status = checks.checks[0]?.status ?? "pending";
-    name = checks.checks[0]?.name ?? name;
+    status = checks.status;
+    listed = checks.checks.length ? checks.checks : [{ name: "CI", status }];
     ciUrl = checks.ciUrl ?? ciUrl;
+    summary = formatCheckSummary(listed, status);
     if (status === "pass" || status === "fail" || Date.now() + 10_000 > deadline) break;
     await new Promise((resolve) => setTimeout(resolve, 10_000));
   }
-  product.pr = { ...product.pr, ciUrl, checks: [{ name, status: status === "pass" ? "pass" : status === "fail" ? "fail" : "pending" }] };
-  run.delivery = { ...delivery, ci: status === "pass" ? "pass" : status === "fail" ? "fail" : "pending" };
+  product.pr = { ...product.pr, ciUrl, checks: listed };
+  run.delivery = { ...delivery, ci: status };
   await rememberPullRequest(store, run);
   if (status === "fail") {
     run.state = "NEEDS_HUMAN";
-    run.error = `CI failed on ${delivery.prUrl}.`;
+    run.error = `CI failed on ${delivery.prUrl}. ${summary}`;
     const failing = await store.getIntegration(run.userId, run.integrationId);
     if (failing) {
       failing.status = "Failing";
       await store.saveIntegration(failing);
     }
-    await talk(store, run, "devops", `CI failed on ${delivery.prUrl}. I did not merge it.${ciUrl ? ` Logs: ${ciUrl}` : ""}`, "activity");
+    await talk(store, run, "devops", `CI failed on ${delivery.prUrl}. ${summary} I did not merge it.${ciUrl ? ` Logs: ${ciUrl}` : ""}`, "activity");
     await notify(store, run.userId, run.integrationId, "warning", "ci", `CI failed for ${label}.`);
     await store.saveRun(run);
     return run;
@@ -1579,7 +1619,7 @@ async function liveAutoMerge(store: Store, run: Run, token: string, deadline: nu
     return run;
   }
   if (product.approval !== "auto") {
-    await talk(store, run, "orchestrator", `CI passed on ${delivery.prUrl}. Approve the merge when you are ready.`);
+    await talk(store, run, "orchestrator", `CI passed on ${delivery.prUrl}. ${summary} Approve the merge when you are ready.`);
     await store.saveRun(run);
     return run;
   }
@@ -1590,8 +1630,40 @@ async function liveMergeWith(store: Store, run: Run, token: string, automatic: b
   const product = run.product;
   const delivery = run.delivery;
   if (!product || !delivery?.prUrl) return run;
-  const { mergeIntegrationPullRequest } = await import("./github");
+  const { mergeIntegrationPullRequest, readPullRequestChecks, formatCheckSummary } = await import("./github");
   const label = await integrationLabel(store, run);
+  if (product.pr.branch && delivery.headSha) {
+    const latest = await readPullRequestChecks({
+      number: delivery.number,
+      sha: delivery.headSha,
+      branch: product.pr.branch,
+      token,
+      requireWorkflow: "Nest integrations",
+    });
+    const listed = latest.checks.length ? latest.checks : [{ name: "CI", status: latest.status }];
+    const summary = formatCheckSummary(listed, latest.status);
+    product.pr = { ...product.pr, ciUrl: latest.ciUrl ?? product.pr.ciUrl, checks: listed };
+    run.delivery = { ...delivery, ci: latest.status };
+    if (latest.status !== "pass") {
+      if (latest.status === "fail") {
+        run.state = "NEEDS_HUMAN";
+        run.error = `CI failed on ${delivery.prUrl}. ${summary}`;
+        const failing = await store.getIntegration(run.userId, run.integrationId);
+        if (failing) {
+          failing.status = "Failing";
+          await store.saveIntegration(failing);
+        }
+        await talk(store, run, "devops", `CI failed on ${delivery.prUrl}. ${summary} I did not merge it.${latest.ciUrl ? ` Logs: ${latest.ciUrl}` : ""}`, "activity");
+        await notify(store, run.userId, run.integrationId, "warning", "ci", `CI failed for ${label}.`);
+      } else {
+        run.state = "MERGE";
+        await talk(store, run, "orchestrator", `CI is still running on ${delivery.prUrl}. ${summary} I will not merge until every required check has passed.`);
+      }
+      await rememberPullRequest(store, run);
+      await store.saveRun(run);
+      return run;
+    }
+  }
   let merged: { sha: string };
   try {
     merged = await mergeIntegrationPullRequest(delivery.number, fetch, token);
@@ -1609,7 +1681,8 @@ async function liveMergeWith(store: Store, run: Run, token: string, automatic: b
   ];
   run.delivery = { ...delivery, mergeSha: merged.sha, ci: "pass" };
   run.steps.push(step("devops", `Merged ${delivery.prUrl} at ${merged.sha.slice(0, 7)}.`, "G2"));
-  await talk(store, run, "devops", `CI passed. Merged ${delivery.prUrl} at ${merged.sha.slice(0, 7)}.`, "activity");
+  const checkSummary = formatCheckSummary(product.pr.checks ?? [], "pass");
+  await talk(store, run, "devops", `CI passed. ${checkSummary} Merged ${delivery.prUrl} at ${merged.sha.slice(0, 7)}.`, "activity");
   await notify(store, run.userId, run.integrationId, "info", "merged", `Merged ${delivery.prUrl} for ${label}.`);
   return livePromote(store, run);
 }
@@ -1744,8 +1817,8 @@ async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
     await talk(store, run, "orchestrator", `${run.error} The token in Settings was used. Fix the GitHub error, then press Continue.`);
     return false;
   }
-  const checks = await readPullRequestChecks({ number: opened.number, sha: opened.sha, branch: opened.branch, token: githubToken });
-  const ciState = checks.checks[0]?.status === "pass" || checks.checks[0]?.status === "fail" ? checks.checks[0].status : "pending";
+  const checks = await readPullRequestChecks({ number: opened.number, sha: opened.sha, branch: opened.branch, token: githubToken, requireWorkflow: "Nest integrations" });
+  const listed = checks.checks.length ? checks.checks : [{ name: "CI", status: checks.status }];
   const patches = files.map((file) => ({
     name: file.path,
     patch: file.content.split("\n").slice(0, 40).map((line) => `+${line}`).join("\n"),
@@ -1759,7 +1832,7 @@ async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
     url: opened.url,
     mergeSha: null,
     ciUrl: checks.ciUrl,
-    checks: [{ name: checks.checks[0]?.name ?? "CI", status: ciState }],
+    checks: listed,
     files: patches,
   };
   product.gate = "merge";
@@ -1772,14 +1845,16 @@ async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
       at: new Date().toISOString(),
     },
   ];
-  run.delivery = { prUrl: opened.url, number: opened.number, headSha: opened.sha, mergeSha: null, ci: checks.checks[0]?.status === "pass" ? "pass" : "pending" };
+  run.delivery = { prUrl: opened.url, number: opened.number, headSha: opened.sha, mergeSha: null, ci: checks.status };
   run.state = "MERGE";
   run.g1 = "approve";
   await recordSpend(store, run, "devops");
   run.steps.push(step("devops", "Opened the pull request.", "MERGE"));
   await talk(store, run, "devops", "Handing the checks to the Orchestrator.", "handoff");
   await talk(store, run, "orchestrator", JSON.stringify({ ...product.pr, gate: "merge", commits: product.commits }), "pr");
-  const ciStatus = checks.checks[0]?.status === "pass" ? "passing" : "pending";
+  const { formatCheckSummary } = await import("./github");
+  const ciStatus = checks.status === "pass" ? "passing" : checks.status === "fail" ? "failing" : "pending";
+  const ciSummary = formatCheckSummary(listed, checks.status);
   await talk(
     store,
     run,
@@ -1796,7 +1871,7 @@ async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
     "pr",
     JSON.stringify({
       title: "Pull request ready",
-      body: `${label} pull request is ready. CI is ${ciStatus}.`,
+      body: `${label} pull request is ready. CI is ${ciStatus}. ${ciSummary}`,
       links: [
         { label: "View PR", href: opened.url },
         ...(checks.ciUrl ? [{ label: "View CI", href: checks.ciUrl }] : []),

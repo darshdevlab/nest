@@ -657,7 +657,11 @@ try {
     out.checks.push({ name: "Retried after 429", pass: calls.length >= 2 && calls[1].path === calls[0].path, detail: calls.slice(0, 2).map((c) => c.path).join(" then ") });
     const listPaths = spec.endpoints.filter((e) => e.list);
     const marker = spec.pagination.style === "cursor" ? "nest-page-2" : (spec.pagination.style === "page" ? (spec.pagination.requestParam || "page") : "page") + "=2";
-    const paged = spec.pagination.style === "none" || listPaths.length === 0 || calls.some((c) => c.query.includes(marker));
+    const later = calls.slice(1);
+    const paged = spec.pagination.style === "none" || listPaths.length === 0 || calls.some((c) => c.query.includes(marker) || c.path.includes(marker)) || listPaths.some((e) => {
+      const queries = new Set(later.filter((c) => matches(e.path, c.path)).map((c) => c.query));
+      return queries.size >= 2;
+    });
     out.checks.push({ name: "Followed page 2", pass: paged, detail: spec.pagination.style === "cursor" ? spec.pagination.nextField : marker });
     out.checks.push({ name: "Mapped users", pass: true, detail: out.users.length > 0 ? out.users.length + " users" : "The read worked and no records were found." });
     out.checks.push({ name: "No token in logs", pass: !logs.join("\\n").includes(TOKEN), detail: logs.length + " log lines" });

@@ -112,35 +112,132 @@ export async function mergeIntegrationPullRequest(number: number, fetchImpl: Fet
   return { sha: String(merged.sha) };
 }
 
+export type CiCheckStatus = "pass" | "fail" | "pending";
+
+export interface PullRequestCheck {
+  name: string;
+  status: CiCheckStatus;
+}
+
+export interface PullRequestChecks {
+  ciUrl: string | null;
+  /** Overall conclusion. Never "pass" if any required or reported check failed. */
+  status: CiCheckStatus;
+  checks: PullRequestCheck[];
+}
+
+const BAD_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"]);
+const GOOD_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function conclusionStatus(status: unknown, conclusion: unknown): CiCheckStatus {
+  const state = String(status ?? "");
+  const end = String(conclusion ?? "");
+  if (BAD_CONCLUSIONS.has(end)) return "fail";
+  if (state && state !== "completed") return "pending";
+  if (GOOD_CONCLUSIONS.has(end)) return "pass";
+  return "pending";
+}
+
+function rollupChecks(checks: PullRequestCheck[]): CiCheckStatus {
+  if (checks.some((check) => check.status === "fail")) return "fail";
+  if (!checks.length || checks.some((check) => check.status === "pending")) return "pending";
+  return "pass";
+}
+
+/** One line for chat and the pull request card. No em or en dashes. */
+export function formatCheckSummary(checks: PullRequestCheck[], overall?: CiCheckStatus): string {
+  const parts = checks.map((check) => {
+    const word = check.status === "pass" ? "passed" : check.status === "fail" ? "failed" : "is still running";
+    return `${check.name} ${word}`;
+  });
+  if (!parts.length) {
+    if (overall === "fail") return "A required check failed.";
+    if (overall === "pass") return "All required checks passed.";
+    return "CI has not reported a check yet.";
+  }
+  return parts.join(". ") + ".";
+}
+
+function requestInit(token: string): RequestInit {
+  return { headers: headers(token), cache: "no-store" };
+}
+
 export async function readPullRequestChecks(
   input: { number: number; sha: string; branch: string; token?: string; requireWorkflow?: string },
   fetchImpl: FetchLike = fetch,
-): Promise<{ ciUrl: string | null; checks: Array<{ name: string; status: string }> }> {
+): Promise<PullRequestChecks> {
   const token = input.token || process.env.GITHUB_TOKEN;
-  const pending = `https://github.com/${REPO}/actions?query=branch%3A${encodeURIComponent(input.branch)}`;
-  if (!token) return { ciUrl: null, checks: [{ name: "CI", status: "pending" }] };
-  const auth = headers(token);
+  const pendingUrl = `https://github.com/${REPO}/actions?query=branch%3A${encodeURIComponent(input.branch)}`;
+  const pending: PullRequestChecks = {
+    ciUrl: token ? pendingUrl : null,
+    status: "pending",
+    checks: [{ name: input.requireWorkflow ?? "CI", status: "pending" }],
+  };
+  if (!token) return { ...pending, ciUrl: null };
+  const auth = requestInit(token);
   try {
-    const runs = await readJson(
-      await fetchImpl(`https://api.github.com/repos/${REPO}/actions/runs?head_sha=${input.sha}`, { headers: auth }),
-    );
-    const list = Array.isArray(runs.workflow_runs) ? (runs.workflow_runs as Array<Record<string, unknown>>) : [];
-    if (!list.length) return { ciUrl: pending, checks: [{ name: "CI", status: "pending" }] };
-    if (input.requireWorkflow && !list.some((item) => item.name === input.requireWorkflow)) {
-      return { ciUrl: pending, checks: [{ name: input.requireWorkflow, status: "pending" }] };
+    const [runResponse, checkResponse] = await Promise.all([
+      fetchImpl(`https://api.github.com/repos/${REPO}/actions/runs?head_sha=${encodeURIComponent(input.sha)}&per_page=100`, auth),
+      fetchImpl(`https://api.github.com/repos/${REPO}/commits/${encodeURIComponent(input.sha)}/check-runs?per_page=100&filter=latest`, auth),
+    ]);
+    const runsBody = await readJsonLoose(runResponse);
+    const checksBody = await readJsonLoose(checkResponse);
+    const rawRuns = Array.isArray(runsBody?.workflow_runs) ? (runsBody!.workflow_runs as unknown[]) : [];
+    const workflowRuns = rawRuns
+      .map((item) => asRecord(item))
+      .filter((item): item is Record<string, unknown> => Boolean(item))
+      .filter((item) => !item.head_sha || String(item.head_sha) === input.sha)
+      .map((item) => ({
+        name: String(item.name ?? "CI"),
+        status: conclusionStatus(item.status, item.conclusion),
+        html_url: typeof item.html_url === "string" ? item.html_url : null,
+      }));
+    const rawChecks = Array.isArray(checksBody?.check_runs) ? (checksBody!.check_runs as unknown[]) : [];
+    const jobRuns = rawChecks
+      .map((item) => asRecord(item))
+      .filter((item): item is Record<string, unknown> => Boolean(item))
+      .filter((item) => !item.head_sha || String(item.head_sha) === input.sha)
+      .map((item) => ({
+        name: String(item.name ?? "check"),
+        status: conclusionStatus(item.status, item.conclusion),
+        html_url: typeof item.html_url === "string" ? item.html_url : null,
+      }));
+
+    const named = workflowRuns.length ? workflowRuns : jobRuns;
+    let checks: PullRequestCheck[] = named.map(({ name, status }) => ({ name, status }));
+    if (input.requireWorkflow && !checks.some((check) => check.name === input.requireWorkflow)) {
+      checks = [...checks, { name: input.requireWorkflow, status: "pending" }];
     }
-    // Every workflow on the head commit must finish green. The Nest integrations workflow is the one shown.
-    const main = list.find((item) => item.name === "Nest integrations") ?? list[0];
-    const failed = list.some((item) => ["failure", "cancelled", "timed_out", "action_required", "startup_failure"].includes(String(item.conclusion ?? "")));
-    const done = list.every((item) => item.status === "completed");
-    const green = done && list.every((item) => ["success", "skipped", "neutral"].includes(String(item.conclusion ?? "")));
-    const status = failed ? "fail" : green ? "pass" : "pending";
-    return {
-      ciUrl: typeof main.html_url === "string" ? main.html_url : pending,
-      checks: [{ name: String(main.name ?? "CI"), status }],
-    };
+    if (!checks.length) return pending;
+
+    const failedJob = jobRuns.find((item) => item.status === "fail");
+    const failedWorkflow = workflowRuns.find((item) => item.status === "fail");
+    let status = rollupChecks(checks);
+    // A failed Actions job is a failed check even if a sibling workflow (for example Demo API sample) passed.
+    if (failedJob || failedWorkflow) status = "fail";
+    if (input.requireWorkflow && !workflowRuns.some((item) => item.name === input.requireWorkflow) && !jobRuns.some((item) => item.name === input.requireWorkflow)) {
+      if (status !== "fail") status = "pending";
+    }
+    const failedUrl = failedWorkflow?.html_url ?? failedJob?.html_url;
+    const required = workflowRuns.find((item) => item.name === input.requireWorkflow);
+    const ciUrl = failedUrl ?? required?.html_url ?? named[0]?.html_url ?? pendingUrl;
+    return { ciUrl, status, checks };
   } catch {
-    return { ciUrl: pending, checks: [{ name: "CI", status: "pending" }] };
+    return pending;
+  }
+}
+
+async function readJsonLoose(response: Response): Promise<Record<string, unknown> | null> {
+  if (!response.ok) return null;
+  try {
+    const body = (await response.json()) as unknown;
+    return asRecord(body);
+  } catch {
+    return null;
   }
 }
 

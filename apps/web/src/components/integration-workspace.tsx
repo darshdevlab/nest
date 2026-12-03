@@ -76,6 +76,16 @@ interface Detail {
   reusableKey?: { sourceName: string; hint: string } | null;
 }
 
+
+function ciRunLabel(checks?: Array<{ name: string; status: string }>) {
+  if (!checks?.length) return "View CI run";
+  const parts = checks.map((check) => {
+    const word = check.status === "pass" ? "passed" : check.status === "fail" ? "failed" : "pending";
+    return `${check.name} ${word}`;
+  });
+  return `View CI run: ${parts.join(", ")}`;
+}
+
 function parseCard(body: string): Record<string, unknown> | null {
   if (!body.startsWith("{")) return null;
   try {
@@ -143,7 +153,7 @@ function GithubPanel({ product, hasRun }: { product: ProductState | null; hasRun
           ) : null}
           {pr.ciUrl ? (
             <a className="inline-flex h-8 w-fit items-center rounded-lg border border-border px-3 text-sm font-semibold text-primary" href={pr.ciUrl} data-testid="ci-link">
-              View CI run{pr.checks?.[0]?.status === "pass" ? " · Passed" : ""}
+              {ciRunLabel(pr.checks)}
             </a>
           ) : (
             <p className="text-muted-foreground">CI appears when checks finish.</p>
@@ -846,7 +856,7 @@ function MessageCard({
         </div>
         {card.ciUrl ? (
           <a className="mt-2 inline-flex h-8 items-center rounded-lg border border-border px-3 text-sm font-semibold text-primary" href={card.ciUrl} data-testid="chat-ci-link">
-            View CI run{card.checks?.[0]?.status ? ` · ${card.checks[0].status}` : ""}
+            {ciRunLabel(card.checks)}
           </a>
         ) : null}
         {card.files?.length ? (

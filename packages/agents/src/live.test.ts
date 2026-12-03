@@ -92,18 +92,70 @@ describe("authHeaderName", () => {
 });
 
 describe("pull request checks", () => {
-  const runs = (list: Array<Record<string, unknown>>) => async () => new Response(JSON.stringify({ workflow_runs: list }), { status: 200 });
+  const input = { number: 1, sha: "abc", branch: "nest/x", token: "t", requireWorkflow: "Nest integrations" };
+  function fetchFor(payloads: Record<string, unknown>) {
+    return async (url: string) => {
+      if (String(url).includes("/check-runs")) {
+        return new Response(JSON.stringify({ check_runs: payloads.check_runs ?? [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ workflow_runs: payloads.workflow_runs ?? [] }), { status: 200 });
+    };
+  }
   it("waits for the Nest workflow, fails on any red run, and passes only when all are green", async () => {
+    const { readPullRequestChecks, formatCheckSummary } = await import("./github");
+    const demoOnly = await readPullRequestChecks(input, fetchFor({ workflow_runs: [{ name: "Demo API sample", head_sha: "abc", status: "completed", conclusion: "success" }] }));
+    expect(demoOnly.status).toBe("pending");
+    expect(demoOnly.checks.some((check) => check.name === "Nest integrations" && check.status === "pending")).toBe(true);
+    const running = await readPullRequestChecks(input, fetchFor({
+      workflow_runs: [
+        { name: "Nest integrations", head_sha: "abc", status: "in_progress", conclusion: null },
+        { name: "Demo API sample", head_sha: "abc", status: "completed", conclusion: "success" },
+      ],
+    }));
+    expect(running.status).toBe("pending");
+    const red = await readPullRequestChecks(input, fetchFor({
+      workflow_runs: [
+        { name: "Nest integrations", head_sha: "abc", status: "completed", conclusion: "failure", html_url: "https://ci/nest" },
+        { name: "Demo API sample", head_sha: "abc", status: "completed", conclusion: "success", html_url: "https://ci/demo" },
+      ],
+      check_runs: [
+        { name: "check", head_sha: "abc", status: "completed", conclusion: "failure", html_url: "https://ci/job" },
+        { name: "items-empty", head_sha: "abc", status: "completed", conclusion: "success" },
+      ],
+    }));
+    expect(red.status).toBe("fail");
+    expect(red.ciUrl).toBe("https://ci/nest");
+    expect(red.checks).toEqual([
+      { name: "Nest integrations", status: "fail" },
+      { name: "Demo API sample", status: "pass" },
+    ]);
+    expect(formatCheckSummary(red.checks, red.status)).toBe("Nest integrations failed. Demo API sample passed.");
+    const green = await readPullRequestChecks(input, fetchFor({
+      workflow_runs: [
+        { name: "Nest integrations", head_sha: "abc", status: "completed", conclusion: "success", html_url: "https://ci" },
+        { name: "Demo API sample", head_sha: "abc", status: "completed", conclusion: "success" },
+      ],
+    }));
+    expect(green).toEqual({
+      ciUrl: "https://ci",
+      status: "pass",
+      checks: [
+        { name: "Nest integrations", status: "pass" },
+        { name: "Demo API sample", status: "pass" },
+      ],
+    });
+  });
+
+  it("treats a failed check job as a failed run even when a sibling workflow passed", async () => {
     const { readPullRequestChecks } = await import("./github");
-    const input = { number: 1, sha: "abc", branch: "nest/x", token: "t", requireWorkflow: "Nest integrations" };
-    const demoOnly = await readPullRequestChecks(input, runs([{ name: "Demo", status: "completed", conclusion: "success" }]));
-    expect(demoOnly.checks[0].status).toBe("pending");
-    const running = await readPullRequestChecks(input, runs([{ name: "Nest integrations", status: "in_progress", conclusion: null }, { name: "Demo", status: "completed", conclusion: "success" }]));
-    expect(running.checks[0].status).toBe("pending");
-    const red = await readPullRequestChecks(input, runs([{ name: "Nest integrations", status: "completed", conclusion: "failure" }]));
-    expect(red.checks[0].status).toBe("fail");
-    const green = await readPullRequestChecks(input, runs([{ name: "Nest integrations", status: "completed", conclusion: "success", html_url: "https://ci" }, { name: "Demo", status: "completed", conclusion: "success" }]));
-    expect(green).toEqual({ ciUrl: "https://ci", checks: [{ name: "Nest integrations", status: "pass" }] });
+    const mixed = await readPullRequestChecks(input, fetchFor({
+      workflow_runs: [{ name: "Demo API sample", head_sha: "abc", status: "completed", conclusion: "success" }],
+      check_runs: [
+        { name: "items-empty", head_sha: "abc", status: "completed", conclusion: "success" },
+        { name: "check", head_sha: "abc", status: "completed", conclusion: "failure" },
+      ],
+    }));
+    expect(mixed.status).toBe("fail");
   });
 });
 
