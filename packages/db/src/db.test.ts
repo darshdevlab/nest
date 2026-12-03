@@ -126,6 +126,18 @@ describe("pglite schemas", () => {
     await store.saveSecret(userId, "api.calendly.com", "ciphertext", "••••abcd");
     expect(await store.readSecret(userId, "api.calendly.com")).toBe("ciphertext");
     expect(await store.listSecrets("other")).toEqual([]);
+    const saved = await store.addMessage({
+      runId: "run_1",
+      userId,
+      role: "agent",
+      agent: "orchestrator",
+      body: "Which endpoints should I sync?",
+      simulated: true,
+    });
+    expect(saved.id).toBeTruthy();
+    expect(await store.listMessages(userId, "run_1")).toEqual([saved]);
+    expect(await store.listMessages("other", "run_1")).toEqual([]);
+
     const users = await client.query(`SELECT count(*)::int AS count FROM "user"`);
     expect(users.rows[0]).toEqual({ count: 0 });
   });

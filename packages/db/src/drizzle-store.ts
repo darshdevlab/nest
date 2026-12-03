@@ -11,11 +11,12 @@ import {
   integrations,
   memberships,
   organizations,
+  runMessages,
   runs,
   stagingRecords,
   systemFlags,
 } from "./schema";
-import type { Alert, Approval, AuditEvent, DataRecord, Integration, Membership, Run, SecretHint, Store, Version } from "./types";
+import type { Alert, Approval, AuditEvent, DataRecord, Integration, Membership, Run, RunMessage, SecretHint, Store, Version } from "./types";
 
 type Db = {
   select: () => {
@@ -243,6 +244,21 @@ export function createDrizzleStore(db: Db): Store {
       const rows = as<{ id: string; userId: string; host: string }>(await db.select().from(apiTokens));
       const prior = rows.find((row) => row.userId === userId && row.host === host);
       if (prior) await db.delete(apiTokens).where(eq(apiTokens.id, prior.id));
+    },
+    async listMessages(userId, runId) {
+      const rows = as<RunMessage>(await db.select().from(runMessages));
+      return rows
+        .filter((message) => message.userId === userId && message.runId === runId)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    },
+    async addMessage(message) {
+      const row: RunMessage = {
+        ...message,
+        id: randomUUID(),
+        createdAt: new Date().toISOString(),
+      };
+      await db.insert(runMessages).values(row);
+      return row;
     },
     async membership(userId) {
       const rows = as<{ userId: string; organizationId: string; role: string }>(await db.select().from(memberships));

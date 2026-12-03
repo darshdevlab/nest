@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { ROSTER, advanceUntilGate, decide, rollback, settleSimulation, startRun, startSimulation } from "@nest/agents";
+import { ROSTER, advanceUntilGate, decide, openChat, respondToRun, rollback, settleSimulation, startRun, startSimulation } from "@nest/agents";
 import type { Store } from "@nest/db";
 import {
   DOCS_MAX_CHARS,
@@ -139,6 +139,7 @@ export function createApp(hooks?: AppHooks) {
         owner: c.get("name"),
         scenario,
       });
+      await openChat(store, demo);
       return c.json(demo);
     }
     const review = await store.reviewPolicy(c.get("userId"));
@@ -162,6 +163,7 @@ export function createApp(hooks?: AppHooks) {
     const advanced = await advanceUntilGate(store, run.id, {
       docsBody: typeof body.docsBody === "string" ? body.docsBody : undefined,
     });
+    await openChat(store, advanced);
     return c.json(advanced);
   });
 
@@ -188,7 +190,19 @@ export function createApp(hooks?: AppHooks) {
     const run = await store.getRun(c.get("userId"), c.req.param("id"));
     if (!run) return c.json({ error: "Run not found." }, 404);
     const audit = await store.listAudit(c.get("userId"), run.id);
-    return c.json({ run, audit });
+    const messages = await openChat(store, run);
+    return c.json({ run, audit, messages });
+  });
+
+  app.post("/runs/:id/chat", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const text = String(body.text ?? "").trim();
+    if (!text) return c.json({ error: "Message is empty." }, 400);
+    if (text.length > 2000) return c.json({ error: "Message is too long." }, 400);
+    const store = c.get("store");
+    const run = await store.getRun(c.get("userId"), c.req.param("id"));
+    if (!run) return c.json({ error: "Run not found." }, 404);
+    return c.json(await respondToRun(store, run, text, c.get("name")));
   });
 
   app.post("/runs/:id/continue", async (c) => {
@@ -216,13 +230,17 @@ export function createApp(hooks?: AppHooks) {
     const existing = await store.getRun(c.get("userId"), c.req.param("id"));
     if (!existing) return c.json({ error: "Run not found." }, 404);
     if (existing.scenario === "demo-happy" || existing.scenario === "demo-gate") {
-      return c.json(await settleSimulation(store, existing, decision, c.get("name")));
+      const settled = await settleSimulation(store, existing, decision, c.get("name"));
+      await openChat(store, settled);
+      return c.json(settled);
     }
     if (durable(hooks) && hooks?.resumeGate) {
       await hooks.resumeGate(`${existing.id}:${gate}`, { decision, actor: c.get("email") });
       return c.json(await store.getRun(c.get("userId"), existing.id));
     }
-    return c.json(await decide(store, existing.id, gate, decision, c.get("email")));
+    const decided = await decide(store, existing.id, gate, decision, c.get("email"));
+    await openChat(store, decided);
+    return c.json(decided);
   });
 
   app.get("/audit", async (c) => c.json(await c.get("store").listAudit(c.get("userId"))));

@@ -223,6 +223,38 @@ test("the tour and a simulated gate failure", async ({ page }) => {
   await expect(page.getByTestId("guardrail-spend")).toContainText("Passed");
 });
 
+test("a simulated run chats, takes a change, and declines an off-topic question", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const signin = page.locator("form").filter({ has: page.getByTestId("sign-in") });
+  await signin.getByLabel("Work email").fill(email);
+  await signin.getByLabel("Password").fill(password);
+  await signin.getByTestId("sign-in").click();
+  await page.waitForURL("**/integrations");
+  const skip = page.getByTestId("tour-skip");
+  if (await skip.isVisible()) await skip.click();
+  const session = await page.request.get("/api/session");
+  if (!(await session.json()).simulation) {
+    const enabled = await page.request.post("/api/account/simulation", { data: { enabled: true } });
+    expect(enabled.ok()).toBeTruthy();
+  }
+  await page.goto("/new");
+  await page.getByTestId("demo-happy").click();
+  await page.waitForURL("**/runs/**");
+  const chat = page.getByTestId("run-chat");
+  await expect(chat).toContainText("Which endpoints should I sync");
+  await page.getByTestId("chat-input").fill("Sync GET /users/me");
+  await page.getByTestId("chat-send").click();
+  await expect(chat).toContainText("I will sync /users/me. Only that read leaves the sandbox.");
+  await page.getByTestId("chat-input").fill("also pull last active date");
+  await page.getByTestId("chat-send").click();
+  await expect(chat).toContainText("Developer will pull last active date");
+  await expect(page.getByTestId("run-timeline")).toContainText("Pull last active date into the client.");
+  await page.getByTestId("chat-input").fill("What is the weather today?");
+  await page.getByTestId("chat-send").click();
+  await expect(chat).toContainText("outside this integration");
+});
+
 test("email and password is the only sign-in", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Continue with SSO" })).toHaveCount(0);

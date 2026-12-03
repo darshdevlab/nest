@@ -82,6 +82,17 @@ export const integrations = ctl.table("integrations", {
   activeVersionId: text("active_version_id"),
 });
 
+export const runMessages = ctl.table("run_messages", {
+  id: text("id").primaryKey(),
+  runId: text("run_id").notNull(),
+  userId: text("user_id").notNull(),
+  role: text("role").notNull(),
+  agent: text("agent"),
+  body: text("body").notNull(),
+  simulated: boolean("simulated").notNull().default(false),
+  createdAt: text("created_at").notNull(),
+});
+
 export const runs = ctl.table("runs", {
   id: text("id").primaryKey(),
   userId: text("user_id").notNull(),
