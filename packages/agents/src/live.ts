@@ -62,6 +62,9 @@ export interface SandboxReport {
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
+/** After a failed repair, hand the next repair to a stronger general model. */
+export const REPAIR_ESCALATION = "openai/gpt-6.1-terra";
+
 export function agentModels(agentId: string): string[] {
   const agent = ROSTER.find((item) => item.id === agentId);
   if (!agent) throw new Error(`Unknown agent ${agentId}`);
@@ -378,7 +381,7 @@ Write exactly these four files:
    - Retries on 429 and 5xx up to maxRetries (default 3). On 429 honour the documented retry header (seconds) else back off 500ms * 2^attempt. Use options.sleep when given.
    - Throws ApiError on other non 2xx with the parsed body.
    - Logs every request with method, path, status and ms through the logger (default console). Never logs the token or the auth header.
-   - paginate follows the documented pagination (the spec's nextField / requestParam, or the Link header) until there is no next page, guarding against repeated cursors, and returns all items from the documented collection field.
+   - paginate follows the documented pagination until there is no next page and returns all items from the documented collection field. Cursor APIs: pass the spec's nextField value as requestParam, guard against repeated cursors. Page number APIs: if a Link header with rel="next" is present follow it, otherwise request the next page number and stop on an empty page or a page shorter than the page size you asked for.
 2. resources.ts: typed interfaces for the documented response bodies and one function per endpoint, taking the ApiClient.
 3. sync.ts:
    export interface UserRow { id: string; email: string; name: string; role: string; lastActive: string | null }
@@ -465,10 +468,10 @@ const fakeFetch = async (input, init = {}) => {
     const param = spec.pagination.requestParam || "page";
     const n = Number(url.searchParams.get(param) || "1");
     let out = body;
-    if (n >= 3) {
-      if (Array.isArray(out)) out = [];
-      else { const key = Object.keys(out).find((k) => Array.isArray(out[k])); if (key) out[key] = []; }
-    }
+    const size = Math.min(Number(url.searchParams.get(spec.pagination.countParam || "per_page") || "0") || 0, 100);
+    const fill = (items) => { if (!size || !items.length) return items; const full = []; while (full.length < size) full.push(...items); return full.slice(0, size); };
+    if (Array.isArray(out)) out = n >= 3 ? [] : fill(out);
+    else { const key = Object.keys(out).find((k) => Array.isArray(out[k])); if (key) out[key] = n >= 3 ? [] : fill(out[key]); }
     const resHeaders = { "content-type": "application/json" };
     if (n < 2) { const next = new URL(url); next.searchParams.set(param, "2"); resHeaders.link = "<" + next.toString() + ">; rel=\\"next\\""; }
     return new Response(JSON.stringify(out), { status: 200, headers: resHeaders });

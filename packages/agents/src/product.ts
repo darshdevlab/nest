@@ -9,6 +9,7 @@ import {
   callModel,
   gatherDocs,
   ModelChainError,
+  REPAIR_ESCALATION,
   normaliseSpec,
   parseFiles,
   runInSandbox,
@@ -1259,7 +1260,7 @@ async function liveBuild(store: Store, run: Run): Promise<Run> {
       try {
         call = await callModel<{ files?: LiveFile[]; notes?: string }>({
           apiKey,
-          models: agentModels("developer"),
+          models: state.loops >= 1 && state.contract ? [REPAIR_ESCALATION, ...agentModels("developer")] : agentModels("developer"),
           system: DEVELOPER_SYSTEM,
           user: `Spec:\n${JSON.stringify(spec)}\n\nLLD:\n${state.design.lld}${repair}`,
           maxTokens: 10000,
