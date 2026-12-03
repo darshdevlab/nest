@@ -384,6 +384,10 @@ Write exactly these four files:
    export async function readAll(client: ApiClient, options?: { maxPages?: number }): Promise<{ users: UserRow[]; usage: UsageRow[]; counts: Record<string, number> }>
    It reads the current user, then the organization members or users (passing required filters from earlier responses), then the usage signal, and maps them into rows. counts holds how many records each endpoint returned.
 4. client.test.ts: vitest tests with a fake fetch covering the auth header, pagination across two pages, one 429 then success, and an error status.
+Quality bar, checked in the sandbox: the files must pass tsc --strict, the tests must pass with vitest run, and the code runs against responses shaped like the documented examples.
+- Never import a file from itself. Every call must match the callee's signature exactly; if sync.ts passes maxPages, the resources.ts functions must accept an optional maxPages and pass it to paginate.
+- Only network errors, 429 and 5xx are retried. Any other non 2xx status throws ApiError at once; make sure no catch block swallows or retries an ApiError.
+- The tests must match the code's real behaviour, including the exact URL and headers the client sends.
 Hard rules, because the code is executed with Node's built in TypeScript type stripping:
 - Import sibling files with the .ts extension, for example import { ApiClient } from "./client.ts". Use "import type" for type only imports.
 - No enums, no namespaces, no constructor parameter properties, no decorators, no default exports, no third party packages except vitest in the test file.
@@ -496,6 +500,22 @@ console.log("NEST_RESULT " + JSON.stringify(out));
 `;
 }
 
+const SANDBOX_TSCONFIG = JSON.stringify({
+  compilerOptions: {
+    target: "ES2022",
+    module: "NodeNext",
+    moduleResolution: "NodeNext",
+    strict: true,
+    noEmit: true,
+    allowImportingTsExtensions: true,
+    verbatimModuleSyntax: true,
+    skipLibCheck: true,
+    types: ["node"],
+    lib: ["ES2022", "DOM"],
+  },
+  include: ["gen/*.ts"],
+});
+
 export async function runInSandbox(input: {
   files: LiveFile[];
   spec: LiveSpec;
@@ -510,7 +530,7 @@ export async function runInSandbox(input: {
   const value = input.spec.auth.scheme === "bearer" || header === "authorization" ? `Bearer ${input.token ?? ""}` : input.token ?? "";
   const networkPolicy =
     input.mode === "contract"
-      ? "deny-all"
+      ? { allow: ["registry.npmjs.org"] }
       : {
           allow: {
             [input.spec.host]: [
@@ -526,9 +546,33 @@ export async function runInSandbox(input: {
     const writes = [
       ...input.files.map((file) => ({ path: `/vercel/sandbox/gen/${file.name}`, content: Buffer.from(file.body) })),
       { path: "/vercel/sandbox/harness.mjs", content: Buffer.from(sandboxHarness(input.spec, input.mode)) },
-      { path: "/vercel/sandbox/package.json", content: Buffer.from('{"type":"module"}') },
+      { path: "/vercel/sandbox/package.json", content: Buffer.from('{"type":"module","private":true}') },
+      { path: "/vercel/sandbox/tsconfig.json", content: Buffer.from(SANDBOX_TSCONFIG) },
     ];
     await box.writeFiles(writes);
+    const preChecks: SandboxReport["checks"] = [];
+    if (input.mode === "contract") {
+      const install = await box.runCommand(
+        "sh",
+        ["-c", "cd /vercel/sandbox && npm install --no-audit --no-fund --silent typescript@5.9.3 vitest@3.2.4 @types/node@22 2>&1 | tail -5"],
+        { timeoutMs: 120_000 } as never,
+      );
+      if (install.exitCode !== 0) {
+        preChecks.push({ name: "Install tools", pass: false, detail: (await install.stdout()).slice(-300) });
+      } else {
+        const tsc = await box.runCommand("sh", ["-c", "cd /vercel/sandbox && npx tsc -p tsconfig.json 2>&1 | head -25"], { timeoutMs: 90_000 } as never);
+        const tscOut = (await tsc.stdout()).trim();
+        preChecks.push({ name: "Typecheck (tsc strict)", pass: !/error TS\d+/.test(tscOut), detail: tscOut ? tscOut.slice(0, 900) : "No type errors." });
+        const tests = await box.runCommand(
+          "sh",
+          ["-c", "cd /vercel/sandbox && npx vitest run gen --reporter=dot 2>&1 | grep -vE '^\\s*$' | tail -30"],
+          { timeoutMs: 90_000 } as never,
+        );
+        const testOut = (await tests.stdout()).trim();
+        const passed = /Tests\s+\d+ passed/.test(testOut) && !/failed/.test(testOut);
+        preChecks.push({ name: "Generated tests (vitest)", pass: passed, detail: testOut.slice(-900) });
+      }
+    }
     const script =
       'cd /vercel/sandbox && V=$(node -p "process.versions.node.split(\'.\')[0]") && if [ "$V" -ge 23 ]; then node --no-warnings harness.mjs; else node --no-warnings --experimental-strip-types harness.mjs; fi';
     const finished = await box.runCommand("sh", ["-c", script], { timeoutMs: 120_000 } as never);
@@ -539,7 +583,10 @@ export async function runInSandbox(input: {
     }
     const line = stdout.split("\n").find((item) => item.startsWith("NEST_RESULT "));
     if (!line) return { ...empty, error: `The generated code did not run. ${stderr.slice(-700)}`.trim() };
-    return JSON.parse(line.slice("NEST_RESULT ".length)) as SandboxReport;
+    const report = JSON.parse(line.slice("NEST_RESULT ".length)) as SandboxReport;
+    report.checks = [...preChecks, ...report.checks];
+    report.ok = report.ok && preChecks.every((check) => check.pass);
+    return report;
   } catch (error) {
     return { ...empty, error: error instanceof Error ? error.message.slice(0, 400) : "Sandbox failed." };
   } finally {
