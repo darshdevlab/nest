@@ -5,6 +5,7 @@ import { EmptyState } from "@/components/empty-state";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api";
+import { CALENDLY_RUN_ESTIMATE } from "@nest/agents/roster";
 
 interface EventRow {
   id: string;
@@ -57,6 +58,9 @@ export function AuditView() {
         <p className="text-sm text-muted-foreground" data-testid="cost-meter">
           {simulated ? "Simulated model cost " : "Model cost "}
           ${spent.toFixed(4)} of $5.00
+        </p>
+        <p className="text-sm text-muted-foreground" data-testid="run-cost-estimate">
+          {CALENDLY_RUN_ESTIMATE}
         </p>
         <div className="h-2 overflow-hidden rounded-full bg-tint">
           <div className="h-full bg-primary" style={{ width: `${Math.min(100, (spent / 5) * 100)}%` }} />

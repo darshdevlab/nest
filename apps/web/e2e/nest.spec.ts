@@ -198,6 +198,19 @@ test("the tour and a simulated gate failure", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Doc Reader" })).toBeVisible();
   await expect(page.getByRole("img", { name: "Doc Reader agent" })).toBeVisible();
   await expect(page.getByText("Spend cap $1")).toBeVisible();
+  await expect(page.getByTestId("run-cost-estimate")).toHaveText(
+    "About $1.96 per Calendly run. About $1.30 with caching. This is an estimate.",
+  );
+  const armyCard = (name: string) =>
+    page.locator(".rounded-2xl").filter({ has: page.getByRole("heading", { name, exact: true }) });
+  await expect(armyCard("Orchestrator")).toContainText("openai/gpt-6.1-terra");
+  await expect(armyCard("Doc Reader")).toContainText("anthropic/claude-haiku-5.5");
+  await expect(armyCard("Architect")).toContainText("openai/gpt-6.2-sol");
+  await expect(armyCard("Developer")).toContainText("moonshotai/kimi-k3.1-pro");
+  await expect(armyCard("Tester")).toContainText("openai/gpt-6.1-terra");
+  await expect(armyCard("QA")).toContainText("google/gemini-4-hydrogen");
+  await expect(armyCard("DevOps")).toContainText("openai/gpt-6-luna");
+  await expect(armyCard("Monitor")).toContainText("deepseek/deepseek-v4.1-flash-1017");
 
   const session = await page.request.get("/api/session");
   if (!(await session.json()).simulation) {

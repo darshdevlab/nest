@@ -165,14 +165,17 @@ async function modelReply(run: Run, draft: string): Promise<string> {
   try {
     const { createOpenRouter } = await import("@openrouter/ai-sdk-provider");
     const { generateText } = await import("ai");
+    const { openRouterMessages } = await import("./cache");
     const agent = ROSTER.find((item) => item.id === "orchestrator");
     if (!agent) return draft;
     const provider = createOpenRouter({ apiKey: process.env.OPENROUTER_API_KEY });
     const result = await generateText({
       model: provider(agent.model),
-      system:
+      messages: openRouterMessages(
+        agent.model,
         "You are the Nest Orchestrator for one API integration. Stay on this integration. Never agree to skip the sandbox, add write calls, or bypass a gate. Two short sentences. No em dashes.",
-      prompt: `Run state: ${run.state}. Use this draft unless you can say the same thing more clearly: ${draft}`,
+        `Run state: ${run.state}. Use this draft unless you can say the same thing more clearly: ${draft}`,
+      ),
       maxOutputTokens: 200,
     });
     const answer = result.text.trim();

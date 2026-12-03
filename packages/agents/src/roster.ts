@@ -1,15 +1,18 @@
 import type { AgentDefinition } from "./types";
 
 /**
- * Quality roster from the 2 Dec 2026 model note.
- * Fallbacks are listed for later wiring. Nothing here is invoked.
+ * Default mix for a Calendly run. About $1.96, about $1.30 with caching.
+ * This is an estimate. Free fallbacks stay in the chain.
  */
+export const CALENDLY_RUN_ESTIMATE =
+  "About $1.96 per Calendly run. About $1.30 with caching. This is an estimate.";
+
 export const ROSTER: readonly AgentDefinition[] = [
   {
     id: "orchestrator",
     name: "Orchestrator",
-    model: "openai/gpt-6.2-sol",
-    fallbacks: ["openai/gpt-6.1-terra", "baidu/ernie-5.5-flash-preview:free"],
+    model: "openai/gpt-6.1-terra",
+    fallbacks: ["baidu/ernie-5.5-flash-preview:free"],
     responsibility:
       "Plans the run, routes work, watches the $5 cap, and stops at human gates.",
     tools: "gateway",
@@ -29,16 +32,16 @@ export const ROSTER: readonly AgentDefinition[] = [
   {
     id: "architect",
     name: "Architect",
-    model: "anthropic/claude-opus-5.5",
-    fallbacks: ["openai/gpt-6.2-sol", "baidu/ernie-5.5-flash-preview:free"],
+    model: "openai/gpt-6.2-sol",
+    fallbacks: ["baidu/ernie-5.5-flash-preview:free"],
     responsibility: "Writes the TRD, HLD and LLD, and scores reuse against the SDK.",
     tools: "gateway",
   },
   {
     id: "developer",
     name: "Developer",
-    model: "anthropic/claude-sonnet-5.5",
-    fallbacks: ["moonshotai/kimi-k3.1-pro", "baidu/ernie-5.5-flash-preview:free"],
+    model: "moonshotai/kimi-k3.1-pro",
+    fallbacks: ["baidu/ernie-5.5-flash-preview:free"],
     responsibility:
       "Generates the client, auth, pagination, errors and logging, then opens a PR.",
     tools: "gateway",

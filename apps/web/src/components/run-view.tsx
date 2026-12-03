@@ -10,12 +10,21 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api";
 import { runLabel } from "@/lib/run-label";
+import { CALENDLY_RUN_ESTIMATE, ROSTER } from "@nest/agents/roster";
 
 interface Step {
   id: string;
   agent: string;
   message: string;
   model: string | null;
+}
+
+function modelLabel(agent: string, model: string | null): string | null {
+  const roster = ROSTER.find((item) => item.id === agent);
+  if (model === "simulated" || model === "mock") {
+    return roster ? `${roster.model} · simulated` : model;
+  }
+  return model || roster?.model || null;
 }
 
 interface RecordRow {
@@ -199,10 +208,15 @@ export function RunView({ id }: { id: string }) {
             <p className="text-sm text-muted-foreground">AI: simulated until key added</p>
           ) : null}
         </div>
-        <p className="text-sm font-medium text-foreground" data-testid="cost-meter">
-          {run.simulated ? "Simulated model cost " : "Model cost "}
-          ${run.costUsd.toFixed(4)} of $5.00
-        </p>
+        <div className="text-right">
+          <p className="text-sm font-medium text-foreground" data-testid="cost-meter">
+            {run.simulated ? "Simulated model cost " : "Model cost "}
+            ${run.costUsd.toFixed(4)} of $5.00
+          </p>
+          <p className="text-xs text-muted-foreground" data-testid="run-cost-estimate">
+            {CALENDLY_RUN_ESTIMATE}
+          </p>
+        </div>
       </div>
       {run.error ? (
         <p className="text-sm text-error-text" role="alert">
@@ -302,7 +316,9 @@ export function RunView({ id }: { id: string }) {
               <AgentPortrait agentId={step.agent} size="step" />
               <span>
                 <span className="font-medium">{step.agent}</span>
-                {step.model ? <span className="text-muted-foreground"> · {step.model}</span> : null}
+                {modelLabel(step.agent, step.model) ? (
+                  <span className="text-muted-foreground"> · {modelLabel(step.agent, step.model)}</span>
+                ) : null}
                 <span className="text-muted-foreground">: {step.message}</span>
               </span>
             </motion.li>
