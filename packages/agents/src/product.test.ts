@@ -156,6 +156,36 @@ describe("product flow", () => {
     expect(await store.listRecords(userId, rejected.integrationId, "data")).toEqual([]);
   });
 
+  it("keeps a pasted API on its own docs", async () => {
+    const store = resetMemoryStore();
+    const widgets = {
+      kind: "text" as const,
+      label: "Pasted text",
+      text: "Widgets API\nGET /v1/widgets\nAuth: Widgets API key on Authorization: Bearer.\n",
+    };
+    const started = await startProductRun(store, {
+      userId,
+      owner: "Tester",
+      name: "Audit8 Widgets",
+      approval: "ask",
+      source: widgets,
+      docsUrl: "",
+    });
+    const integration = await store.getIntegration(userId, started.integrationId);
+    const blob = [
+      integration?.app,
+      integration?.host,
+      started.product?.trd,
+      started.product?.hld,
+      started.product?.lld,
+      ...(await store.listMessages(userId, started.id)).map((message) => message.body),
+    ].join("\n");
+    expect(blob.toLowerCase()).not.toContain("calendly");
+    expect(started.product?.trd).toContain("/v1/widgets");
+    expect(started.product?.endpoints).toEqual([{ method: "GET", path: "/v1/widgets" }]);
+    expect(integration?.app).toBe("Widgets");
+  });
+
   it("pauses when an agent is over the plan and can resume", async () => {
     const store = resetMemoryStore();
     const run = await startProductRun(store, {

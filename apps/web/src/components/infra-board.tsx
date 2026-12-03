@@ -1,6 +1,7 @@
 "use client";
 
 import { InfraDiagram, StageProgress } from "@/components/infra-diagram";
+import { formatSync, formatWhen } from "@/lib/format";
 
 export interface HealthItem {
   id: string;
@@ -39,9 +40,7 @@ const DOT: Record<HealthItem["status"], string> = {
 
 function when(value: string | null) {
   if (!value) return "No check yet";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return formatWhen(value, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) || value;
 }
 
 export function InfraBoard({
@@ -144,7 +143,7 @@ export function IntegrationPipeline({
           </div>
           <div>
             <dt className="text-muted-foreground">Last sync</dt>
-            <dd className="font-semibold">{lastSync ? new Date(lastSync).toLocaleString() : "Not synced yet"}</dd>
+            <dd className="font-semibold">{lastSync ? formatSync(lastSync) : "Not synced yet"}</dd>
           </div>
           <div>
             <dt className="text-muted-foreground">Next sync</dt>
@@ -163,7 +162,7 @@ export function IntegrationPipeline({
             </div>
             <p className="mt-1 text-xs text-muted-foreground">{item.detail}</p>
             <p className="text-xs text-muted-foreground">{item.latencyMs === null ? "Latency not measured" : `${item.latencyMs} ms`}</p>
-            <p className="text-xs text-muted-foreground">{item.lastError ?? "No error"}</p>
+            <p className="text-xs text-muted-foreground">{item.lastError ?? (item.status === "unknown" ? "Idle" : item.source === "derived" ? item.detail : "No error")}</p>
           </li>
         ))}
       </ul>

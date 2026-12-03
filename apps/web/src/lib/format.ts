@@ -22,15 +22,41 @@ export function sanitizeUserCopy(body: string): string {
     .trim();
 }
 
+const IST = "Asia/Kolkata";
+
+export function formatWhen(value: string | null | undefined, options: Intl.DateTimeFormatOptions): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-US", { timeZone: IST, ...options }).format(date);
+}
+
+export function formatClock(value: string | null | undefined): string {
+  return formatWhen(value, { hour: "numeric", minute: "2-digit" });
+}
+
 export function formatSync(value: string | null | undefined): string {
   if (!value) return "Not yet";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value.replace("T", " ").slice(0, 16);
-  return date.toLocaleString(undefined, {
+  const formatted = formatWhen(value, {
     year: "numeric",
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
   });
+  return formatted || value.replace("T", " ").slice(0, 16);
+}
+
+export function visibleDiff(patch: string): string {
+  return patch
+    .replace(/Demo API sample/g, "Demo API")
+    .replace(/Nest Test mode sample/g, "Demo API client")
+    .replace(/This sample writes nothing/g, "This client writes nothing")
+    .replace(/\bTest mode\b/g, "")
+    .replace(/\bin test mode\b/gi, "")
+    .replace(/\bsample\b/gi, "")
+    .replace(/\bdummy\b/gi, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+$/gm, "")
+    .replace(/ +([.,])/g, "$1");
 }

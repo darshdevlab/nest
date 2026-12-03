@@ -52,6 +52,7 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   await page.getByRole("link", { name: "Settings" }).first().click();
   await expect(page.getByText("No key saved")).toBeVisible();
 
+  await page.getByRole("link", { name: "Integrations" }).first().click();
   await page.getByTestId("integrate-new").first().click();
   await page.waitForURL("**/new**");
   const create = page.locator("form").filter({ has: page.getByTestId("start-run") });
@@ -192,7 +193,7 @@ test("test mode toggles off, survives reload, and toggles on", async ({ page }) 
   await signin.getByLabel("Password").fill(password);
   await signin.getByTestId("sign-in").click();
   await page.waitForURL("**/integrations");
-  await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode");
+  await expect(page.getByTestId("test-mode-state")).toHaveText("Test");
   await expect(page.getByTestId("test-mode-badge")).toBeVisible();
   await expect(page.locator("[data-mode=test]")).toBeVisible();
   await expect(page.locator("header:visible").getByTestId("test-mode-pill")).toHaveCount(0);
@@ -213,7 +214,7 @@ test("test mode toggles off, survives reload, and toggles on", async ({ page }) 
   await expect(page.getByTestId("test-mode-state")).toHaveText("Live");
   await page.getByTestId("mode-test").click();
   await page.getByTestId("confirm-test").click();
-  await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode");
+  await expect(page.getByTestId("test-mode-state")).toHaveText("Test");
 });
 
 test("the tour and a simulated gate failure", async ({ page }) => {
@@ -279,7 +280,7 @@ test("the tour and a simulated gate failure", async ({ page }) => {
   expect(gated.ok()).toBeTruthy();
   const gatedRun = (await gated.json()) as { id: string };
   await page.goto(`/runs/${gatedRun.id}`);
-  await expect(page.getByTestId("test-mode-state")).toHaveText("Test mode");
+  await expect(page.getByTestId("test-mode-state")).toHaveText("Test");
   await expect(page.getByTestId("run-state")).toHaveText("Waiting to promote");
   await expect(page.getByTestId("guardrail-spend")).toContainText("Needs a person");
   await expect(page.getByText("Generated output")).toBeVisible();

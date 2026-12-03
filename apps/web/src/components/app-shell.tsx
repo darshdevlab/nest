@@ -13,7 +13,6 @@ import { ProfileMenu } from "@/components/profile-menu";
 import { ProfileProvider } from "@/components/profile-context";
 import { SimulationProvider } from "@/components/simulation-context";
 import { ToastProvider } from "@/components/toast";
-import { IntegrateNewButton } from "@/components/integrate-new-button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CloudEagleWordmark } from "@/components/wordmark";
 import { ApiError, api } from "@/lib/api";
@@ -207,7 +206,6 @@ export function AppShell({
                 </span>
               ) : null}
             </Link>
-            <IntegrateNewButton className="h-8" />
             <ThemeToggle />
           </div>
         </header>

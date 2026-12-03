@@ -56,10 +56,10 @@ export function demoAlertBody() {
   });
 }
 
-export function integrationPullRequest(label: string, status: "open" | "merged" = "open") {
+export function integrationPullRequest(label: string, status: "open" | "merged" = "open", subject = "users and memberships") {
   const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "integration";
   return {
-    title: `Read ${label} users and memberships`,
+    title: `Read ${label} ${subject}`,
     number: 0,
     branch: `nest/${slug}-read`,
     status,
@@ -75,9 +75,9 @@ export function integrationPrCard(label: string, status: "open" | "merged" = "op
   return JSON.stringify({ ...integrationPullRequest(label, status), gate: status === "merged" ? "done" : "brief", commits: [] });
 }
 
-export function planPullDetail(label: string) {
-  const pr = integrationPullRequest(label);
-  return `Read ${label} users and memberships on ${pr.branch}. Merge when the gates pass.`;
+export function planPullDetail(label: string, subject = "users and memberships") {
+  const pr = integrationPullRequest(label, "open", subject);
+  return `Read ${label} ${subject} on ${pr.branch}. Merge when the gates pass.`;
 }
 
 export function integrationAlert(label: string) {

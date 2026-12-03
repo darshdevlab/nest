@@ -155,7 +155,7 @@ export function InfraView() {
       </PlatformCard>
       <PlatformCard title="Neon" testId="infra-neon">
         <p className="font-semibold">{payload?.database.connected ? "Connected" : "Checking"}</p>
-        <p>Project {payload?.database.project ?? "darsh-ops"} · Database {payload?.database.driver === "neon" ? payload.database.database : "nest"}</p>
+        <p>Project {payload?.database.project ?? "nest"} · Database {payload?.database.database ?? "neondb"}</p>
         <p>
           {payload?.database.driver === "pglite"
             ? "This process uses a local database. The preview connects to Neon, database nest."

@@ -96,7 +96,7 @@ export function NewIntegrationForm() {
             maxLength={80}
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder="Calendly - Sales team"
+            placeholder="Sales team API"
             aria-label="Integration name"
             data-testid="integration-name"
           />
@@ -128,7 +128,7 @@ export function NewIntegrationForm() {
         {mode === "url" ? (
           <label className="flex flex-col gap-2">
             <span className="text-sm font-medium text-foreground">API docs URL</span>
-            <Input name="docsUrl" type="url" required value={docsUrl} onChange={(event) => setDocsUrl(event.target.value)} placeholder="https://api.example.com/docs" aria-label="API docs URL" data-tour="docs-url" />
+            <Input name="docsUrl" type="url" required value={docsUrl} onChange={(event) => setDocsUrl(event.target.value)} placeholder="Link to the API docs" aria-label="API docs URL" data-tour="docs-url" />
           </label>
         ) : null}
         {mode === "text" ? (

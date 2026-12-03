@@ -132,8 +132,20 @@ function planSteps(label: string): RunProduct["planSteps"] {
   ];
 }
 
-function pull(status: "open" | "merged", label: string): RunProduct["pr"] {
-  const named = integrationPullRequest(label, status);
+function pull(status: "open" | "merged", label: string, documented?: Array<{ method: string; path: string }>): RunProduct["pr"] {
+  const subject = documented ? subjectFrom(documented) : "users and memberships";
+  const named = integrationPullRequest(label, status, subject);
+  const files = documented
+    ? [
+        {
+          name: "reads.ts",
+          patch: `@@ -0,0 +1,${Math.max(documented.length, 1) + 1} @@\n+export function read(token) {\n${(documented.length ? documented : [{ path: "/" }]).map((item) => `+  return get("${item.path}", token);`).join("\n")}\n+}`,
+        },
+      ]
+    : [
+        { name: "users.ts", patch: "@@ -1,2 +1,4 @@\n export function listUsers(token) {\n   return calendlyGet(\"/users/me\", token);\n }\n+export function listMemberships(token) {\n+  return calendlyGet(\"/organization_memberships\", token);\n+}" },
+        { name: "usage.ts", patch: "@@ -0,0 +1,3 @@\n+export function usage(user) {\n+  return { logins: user.logins, events: user.events };\n+}" },
+      ];
   return {
     title: named.title,
     number: named.number,
@@ -146,10 +158,7 @@ function pull(status: "open" | "merged", label: string): RunProduct["pr"] {
       { name: "Types", status: "pass" },
       { name: "Tests", status: "pass" },
     ],
-    files: [
-      { name: "users.ts", patch: "@@ -1,2 +1,4 @@\n export function listUsers(token) {\n   return calendlyGet(\"/users/me\", token);\n }\n+export function listMemberships(token) {\n+  return calendlyGet(\"/organization_memberships\", token);\n+}" },
-      { name: "usage.ts", patch: "@@ -0,0 +1,3 @@\n+export function usage(user) {\n+  return { logins: user.logins, events: user.events };\n+}" },
-    ],
+    files,
   };
 }
 
@@ -189,6 +198,105 @@ function docsLookRead(text: string) {
   return /\b(GET|POST|PUT|PATCH|DELETE|HEAD)\s+\//i.test(text);
 }
 
+function docsAreCalendly(text: string) {
+  return /calendly/i.test(text);
+}
+
+function parsedEndpoints(text: string): Array<{ method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD"; path: string }> {
+  const seen = new Set<string>();
+  const list: Array<{ method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD"; path: string }> = [];
+  const pattern = /\b(GET|POST|PUT|PATCH|DELETE|HEAD)\s+(?:https?:\/\/[^/\s]+)?(\/[A-Za-z0-9_./{}-]*)/gi;
+  for (const match of text.matchAll(pattern)) {
+    const method = (match[1] ?? "GET").toUpperCase() as "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
+    const path = (match[2] ?? "").replace(/[.,;]+$/, "");
+    if (!path || path === "/") continue;
+    const key = `${method} ${path}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    list.push({ method, path });
+  }
+  return list;
+}
+
+function subjectFrom(endpoints: Array<{ method: string; path: string }>) {
+  if (!endpoints.length) return "the documented calls";
+  return endpoints.map((item) => `${item.method} ${item.path}`).join(" and ");
+}
+
+function serviceFromDocs(text: string, name: string) {
+  if (docsAreCalendly(text)) return "Calendly";
+  const match = text.match(/\b([A-Z][A-Za-z0-9]*(?:[ \t]+[A-Z][A-Za-z0-9]*){0,2}) API\b/);
+  const found = match?.[1]?.trim() ?? "";
+  if (found && !/^(GET|POST|PUT|PATCH|DELETE|HEAD)$/i.test(found)) return found;
+  return name.trim() || "API";
+}
+
+function hostFromDocs(text: string, app: string) {
+  if (docsAreCalendly(text)) return "api.calendly.com";
+  const url = text.match(/https?:\/\/((?:[a-z0-9-]+\.)+[a-z]{2,})/i);
+  const host = url?.[1]?.replace(/^www\./i, "") ?? "";
+  if (host && !/example\.com$/i.test(host) && !/calendly/i.test(host)) return host;
+  const slug = app.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 24) || "customer";
+  return `${slug}.api`;
+}
+
+function docsProduct(name: string, text: string) {
+  const endpoints = parsedEndpoints(text);
+  const reads = subjectFrom(endpoints);
+  const writes = endpoints.some((item) => item.method !== "GET" && item.method !== "HEAD");
+  const auth = /bearer/i.test(text)
+    ? "Bearer token on Authorization."
+    : /api key/i.test(text)
+      ? "API key named in the docs."
+      : "The credential named in the docs.";
+  const pagination = /next_page|page_token|cursor/i.test(text)
+    ? "Follow the page token described in the docs."
+    : "Use the paging described in the docs.";
+  const risk = writes
+    ? "The docs list a write. Confirm it before any call leaves the sandbox."
+    : "Read only. The docs do not list a write.";
+  const lines = endpoints.map((item) => `- ${item.method} ${item.path}`).join("\n") || "- None listed in the docs.";
+  return {
+    endpoints,
+    auth,
+    pagination,
+    risk,
+    fields: [] as string[],
+    trd: `# ${name}\n\n## Scope\n${reads}.\n\n## Endpoints\n${lines}\n\n## Auth\n${auth}\n\n## Pagination\n${pagination}\n\n## Safeguards\n${risk} The connector stays inside Nest.`,
+    hld: `# ${name}\n\n## Browser\nThe person works in Nest.\n\n## Nest\nThe Orchestrator runs the agents. The Tool Gateway holds the credential from the docs.\n\n## Data\nRows land in Neon.`,
+    lld: `# ${name}\n\n## Client\nTyped functions for ${reads}.\n\n## Auth\n${auth}\n\n## Errors\n401 stops the run. The token is redacted in logs.`,
+  };
+}
+
+function planStepsFor(label: string, reads: string): RunProduct["planSteps"] {
+  return [
+    { agent: "doc-reader", title: "Read the docs", detail: `Pull ${reads}.` },
+    { agent: "architect", title: "Write the design", detail: "Auth, paging, and safeguards from the supplied docs." },
+    { agent: "developer", title: "Write the client", detail: "A typed client for the documented calls." },
+    { agent: "tester", title: "Run the sandbox", detail: "Exercise the documented calls." },
+    { agent: "qa", title: "Review the diff", detail: "No calls beyond the docs, and no secrets in the files." },
+    { agent: "devops", title: "Open the pull request", detail: planPullDetail(label, reads) },
+    { agent: "monitor", title: "Watch syncs", detail: "Last sync, success rate, p95 latency, and sync history." },
+  ];
+}
+
+function clientFiles(endpoints: Array<{ method: string; path: string }>) {
+  const reads = endpoints.filter((item) => item.method === "GET" || item.method === "HEAD");
+  const calls = (reads.length ? reads : [{ path: "/" }]).map((item) => `  return get("${item.path}", token);`).join("\n");
+  return [
+    {
+      name: "client.ts",
+      body: `export async function get(path: string, token: string) {\n  const response = await fetch(path, {\n    method: "GET",\n    headers: { authorization: "Bearer " + token },\n  });\n  if (!response.ok) throw new Error("The call failed.");\n  return response.json();\n}\n`,
+      simulated: true as const,
+    },
+    {
+      name: "reads.ts",
+      body: `export function read(token: string) {\n${calls}\n}\n`,
+      simulated: true as const,
+    },
+  ];
+}
+
 const UNREAD_DOCS = "Docs have not been read yet.";
 
 async function fetchDocs(url: string): Promise<string | null> {
@@ -215,27 +323,30 @@ async function fetchDocs(url: string): Promise<string | null> {
 
 function buildProduct(approval: "auto" | "ask", source: RunProduct["source"], gate: RunProduct["gate"], label: string): RunProduct {
   const unread = !docsLookRead(source.text);
+  const calendly = docsAreCalendly(source.text);
+  const fromDocs = !unread && !calendly ? docsProduct(label, source.text) : null;
+  const endpoints = unread ? [] : calendly
+    ? [
+        { method: "GET" as const, path: "/users/me" },
+        { method: "GET" as const, path: "/organization_memberships" },
+      ]
+    : fromDocs?.endpoints ?? [];
   return {
     approval,
     gate,
     source,
-    trd: unread ? UNREAD_DOCS : TRD,
-    planSteps: unread ? [] : planSteps(label),
-    endpoints: unread
-      ? []
-      : [
-          { method: "GET", path: "/users/me" },
-          { method: "GET", path: "/organization_memberships" },
-        ],
-    auth: unread ? "" : "Bearer token in the Tool Gateway",
-    pagination: unread ? "" : "Cursor pages, count 20",
-    fields: unread ? [] : ["email", "seat", "role", "last active", "logins", "events"],
-    risk: unread ? "" : "Read only. No POST, PUT, PATCH, or DELETE.",
-    hld: unread ? "" : HLD,
-    lld: unread ? "" : LLD,
+    trd: unread ? UNREAD_DOCS : calendly ? TRD : fromDocs?.trd ?? UNREAD_DOCS,
+    planSteps: unread ? [] : calendly ? planSteps(label) : planStepsFor(label, subjectFrom(endpoints)),
+    endpoints,
+    auth: unread ? "" : calendly ? "Bearer token in the Tool Gateway" : fromDocs?.auth ?? "",
+    pagination: unread ? "" : calendly ? "Cursor pages, count 20" : fromDocs?.pagination ?? "",
+    fields: unread ? [] : calendly ? ["email", "seat", "role", "last active", "logins", "events"] : fromDocs?.fields ?? [],
+    risk: unread ? "" : calendly ? "Read only. No POST, PUT, PATCH, or DELETE." : fromDocs?.risk ?? "",
+    hld: unread ? "" : calendly ? HLD : fromDocs?.hld ?? "",
+    lld: unread ? "" : calendly ? LLD : fromDocs?.lld ?? "",
     docApproval: null,
     commits: [],
-    pr: pull(gate === "done" || gate === "promote" ? "merged" : "open", label),
+    pr: pull(gate === "done" || gate === "promote" ? "merged" : "open", label, calendly && !unread ? undefined : endpoints),
     monitor: gate === "done" ? liveMonitor(new Date().toISOString()) : quietMonitor(),
     rows: gate === "done" ? ROWS : [],
     samples: [],
@@ -345,9 +456,25 @@ export async function startProductRun(
   const integrationId = randomUUID();
   const name = input.name.trim();
   const product = buildProduct(input.approval, input.source, "brief", name);
+  const calendlyDocs = docsAreCalendly(input.source.text);
+  const appName = serviceFromDocs(input.source.text, name);
+  const host = hostFromDocs(input.source.text, appName);
   const plan = simulationPlan("demo-happy");
-  plan.files.push({ name: "usage.ts", body: USAGE, simulated: true });
-  plan.files.push({ name: "users.test.ts", body: TEST, simulated: true });
+  if (calendlyDocs) {
+    plan.files.push({ name: "usage.ts", body: USAGE, simulated: true });
+    plan.files.push({ name: "users.test.ts", body: TEST, simulated: true });
+  } else {
+    plan.files = clientFiles(product.endpoints);
+    const reads = subjectFrom(product.endpoints);
+    plan.gates = plan.gates.map((gate) => ({
+      ...gate,
+      why: gate.why.replaceAll("api.calendly.com", "the host in the docs").replaceAll("Calendly", appName),
+      evidence: gate.evidence
+        .replaceAll("api.calendly.com", "the host in the docs")
+        .replaceAll("GET /users/me, GET /organization_memberships", reads)
+        .replaceAll("Simulated GET /users/me returned 200.", `Simulated ${reads} returned 200.`),
+    }));
+  }
   const live = input.live === true;
   const run: Run = {
     id: randomUUID(),
@@ -357,9 +484,9 @@ export async function startProductRun(
     scenario: "product",
     mode: input.approval === "ask" ? "manual" : "auto",
     spec: {
-      app: "Calendly",
+      app: appName,
       name,
-      host: "api.calendly.com",
+      host,
       endpoints: product.endpoints,
       simulated: !live,
     },
@@ -388,13 +515,13 @@ export async function startProductRun(
   await store.saveIntegration({
     id: integrationId,
     userId: input.userId,
-    app: "Calendly",
+    app: appName,
     name,
     docsUrl: input.docsUrl,
     status: halted ? "Halted" : "Starting",
     owner: input.owner,
     lastSync: null,
-    host: "api.calendly.com",
+    host,
     activeVersionId: null,
   });
   await store.saveRun(run);
@@ -406,17 +533,20 @@ export async function startProductRun(
   const readLine = docsLookRead(input.source.text)
     ? `I read the docs for ${name}.`
     : `I have the docs link for ${name}. I have not read that page yet.`;
+  const reads = calendlyDocs ? "users, memberships, or both" : subjectFrom(product.endpoints);
+  const defaults = calendlyDocs ? "users and memberships, read scopes, every hour" : `${subjectFrom(product.endpoints)}, read scopes, every hour`;
+  const lead = calendlyDocs ? `${readLine} This is a Calendly integration.` : readLine;
   await talk(
     store,
     run,
     "orchestrator",
-    `${readLine} This is a Calendly integration. Before I plan it, four questions. Which data should we sync: users, memberships, or both? Which scopes do you want? How often should it sync? And should I wait for you before build, merge, and production, or run those automatically?`,
+    `${lead} Before I plan it, four questions. Which data should we sync: ${reads}? Which scopes do you want? How often should it sync? And should I wait for you before build, merge, and production, or run those automatically?`,
   );
   await talk(
     store,
     run,
     "orchestrator",
-    `I will default to user review for ${name} unless you say automatic. Reply in your own words, or press Ready to build when the defaults are fine: users and memberships, read scopes, every hour.`,
+    `I will default to user review for ${name} unless you say automatic. Reply in your own words, or press Ready to build when the defaults are fine: ${defaults}.`,
   );
   await store.saveRun(run);
   return run;
@@ -459,23 +589,37 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
       return run;
     }
     product.source = { ...product.source, text: fetched };
-    product.trd = TRD;
-    product.hld = HLD;
-    product.lld = LLD;
-    product.endpoints = [
-      { method: "GET", path: "/users/me" },
-      { method: "GET", path: "/organization_memberships" },
-    ];
-    product.auth = "Bearer token in the Tool Gateway";
-    product.pagination = "Cursor pages, count 20";
-    product.risk = "Read only. No POST, PUT, PATCH, or DELETE.";
-    if (!product.planSteps.length) product.planSteps = planSteps(await integrationLabel(store, run));
+    const labelForDocs = await integrationLabel(store, run);
+    if (docsAreCalendly(fetched)) {
+      product.trd = TRD;
+      product.hld = HLD;
+      product.lld = LLD;
+      product.endpoints = [
+        { method: "GET", path: "/users/me" },
+        { method: "GET", path: "/organization_memberships" },
+      ];
+      product.auth = "Bearer token in the Tool Gateway";
+      product.pagination = "Cursor pages, count 20";
+      product.risk = "Read only. No POST, PUT, PATCH, or DELETE.";
+      if (!product.planSteps.length) product.planSteps = planSteps(labelForDocs);
+    } else {
+      const built = docsProduct(labelForDocs, fetched);
+      product.trd = built.trd;
+      product.hld = built.hld;
+      product.lld = built.lld;
+      product.endpoints = built.endpoints;
+      product.auth = built.auth;
+      product.pagination = built.pagination;
+      product.risk = built.risk;
+      product.fields = built.fields;
+      if (!product.planSteps.length) product.planSteps = planStepsFor(labelForDocs, subjectFrom(built.endpoints));
+    }
   }
   run.sandbox = { ok: false, simulated: run.simulated, logs: [] };
   const fields = credentialFieldsFromDocs(`${product.source.text}\n${product.auth}`);
   const integrationForCreds = await store.getIntegration(run.userId, run.integrationId);
-  const credHost = integrationForCreds?.host ?? "api.calendly.com";
   const label = integrationForCreds?.name?.trim() || integrationForCreds?.app || "this integration";
+  const credHost = integrationForCreds?.host || hostFromDocs(product.source.text, integrationForCreds?.app || label);
   const reads = product.endpoints.map((item) => `${item.method} ${item.path}`).join(" and ");
   const authLine = /personal access token/i.test(product.source.text)
     ? "Auth is a personal access token."
@@ -485,11 +629,12 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
   if (!run.steps.some((item) => item.agent === "doc-reader")) {
     await recordSpend(store, run, "doc-reader");
     run.steps.push(step("doc-reader", `Read the docs. ${authLine} Reads are ${reads}.`, "SPEC"));
+    const paging = docsAreCalendly(product.source.text) ? "Pages use next_page_token." : "Paging follows the supplied docs.";
     await talk(
       store,
       run,
       "doc-reader",
-      `Read the ${label} docs. ${authLine} Reads are ${reads}. Pages use next_page_token.`,
+      `Read the ${label} docs. ${authLine} Reads are ${reads}. ${paging}`,
       "activity",
     );
     await store.addDecision({
@@ -525,7 +670,10 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
   }
   await recordSpend(store, run, "architect");
   run.steps.push(step("architect", "Wrote the plan and the TRD.", "DESIGN"));
-  await talk(store, run, "architect", "Wrote the TRD. Read-only users and memberships, hourly sync, sandbox first.", "activity");
+  const designLine = docsAreCalendly(product.source.text)
+    ? "Wrote the TRD. Read-only users and memberships, hourly sync, sandbox first."
+    : `Wrote the TRD from the supplied docs. ${product.risk} Hourly sync, sandbox first.`;
+  await talk(store, run, "architect", designLine, "activity");
   await talk(store, run, "orchestrator", `Plan and TRD are ready for ${label}.`, "plan");
   product.gate = "plan";
   run.state = "G1";
@@ -535,8 +683,10 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
     await store.saveIntegration(integration);
   }
   if (run.product) {
-    run.product.hld = HLD;
-    run.product.lld = LLD;
+    if (docsAreCalendly(run.product.source.text)) {
+      run.product.hld = HLD;
+      run.product.lld = LLD;
+    }
     run.product.docApproval = null;
   }
   await notify(store, run.userId, run.integrationId, "info", "plan", `Plan ready for ${label}.`);
@@ -582,16 +732,29 @@ async function scriptedBuild(store: Store, run: Run, automatic: boolean): Promis
     await recordSpend(store, run, "developer");
     run.steps.push(step("developer", "Wrote the typed client, auth, pagination, retries, and usage reader.", "BUILD"));
     await talk(store, run, "developer", "Wrote the typed client, auth, pagination, retries, and usage reader.", "activity");
-    await store.addLesson({
-      userId: run.userId,
-      agent: "developer",
-      integrationId: run.integrationId,
-      runId: run.id,
-      problem: "A first pass looked for page numbers.",
-      fix: "Follow pagination.next_page_token until it is empty.",
-      rule: "Calendly paginates with next_page_token.",
-    });
-    await talk(store, run, "orchestrator", "Developer learned: Calendly paginates with next_page_token.", "lesson");
+    if (docsAreCalendly(`${product.source.text}\n${product.trd}`)) {
+      await store.addLesson({
+        userId: run.userId,
+        agent: "developer",
+        integrationId: run.integrationId,
+        runId: run.id,
+        problem: "A first pass looked for page numbers.",
+        fix: "Follow pagination.next_page_token until it is empty.",
+        rule: "Calendly paginates with next_page_token.",
+      });
+      await talk(store, run, "orchestrator", "Developer learned: Calendly paginates with next_page_token.", "lesson");
+    } else {
+      await store.addLesson({
+        userId: run.userId,
+        agent: "developer",
+        integrationId: run.integrationId,
+        runId: run.id,
+        problem: "A first pass added calls that were not in the docs.",
+        fix: "Call only the paths listed in the supplied docs.",
+        rule: "Use only the endpoints in the supplied docs.",
+      });
+      await talk(store, run, "orchestrator", "Developer learned: use only the endpoints in the supplied docs.", "lesson");
+    }
   }
   const opened = await openRealPullRequest(store, run);
   if (!opened) {
@@ -692,6 +855,7 @@ async function publish(store: Store, run: Run) {
     role: row.role,
     events: row.events,
   }));
+  const published = await store.getIntegration(run.userId, run.integrationId);
   await store.replaceRecords(
     run.userId,
     run.integrationId,
@@ -700,7 +864,7 @@ async function publish(store: Store, run: Run) {
       id: randomUUID(),
       integrationId: run.integrationId,
       schema: "data" as const,
-      app: "Calendly",
+      app: published?.app || "API",
       user: row.user,
       licence: `${row.licence} · ${row.role}`,
       lastActive: row.lastActive,
@@ -858,7 +1022,7 @@ async function openRealPullRequest(store: Store, run: Run): Promise<boolean> {
   try {
     opened = await publishIntegrationPullRequest({
       title: named.title,
-      body: `Read-only ${label} users and memberships.`,
+      body: docsAreCalendly(product.source.text) ? `Read-only ${label} users and memberships.` : `Read-only ${label}: ${subjectFrom(product.endpoints)}.`,
       files,
       branch: named.branch,
     });

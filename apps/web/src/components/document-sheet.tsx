@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { sanitizeUserCopy } from "@/lib/format";
 
 function visibleDoc(text: string) {
@@ -11,11 +11,59 @@ function visibleDoc(text: string) {
     .trim();
 }
 
-function pages(markdown: string) {
-  return markdown
-    .split(/\n{2,}/)
-    .map((block) => visibleDoc(block))
-    .filter(Boolean);
+function FormattedMarkdown({ text }: { text: string }) {
+  const lines = visibleDoc(text).split("\n");
+  const blocks: ReactNode[] = [];
+  let list: string[] = [];
+  function flush(key: string) {
+    if (!list.length) return;
+    const items = list;
+    list = [];
+    blocks.push(
+      <ul key={key} className="list-disc pl-5 text-sm leading-6 text-muted-foreground">
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>,
+    );
+  }
+  lines.forEach((raw, index) => {
+    const line = raw.trim();
+    if (!line) {
+      flush(`gap-${index}`);
+      return;
+    }
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (heading) {
+      flush(`head-${index}`);
+      const body = heading[2] ?? "";
+      const Tag = heading[1]!.length === 1 ? "h2" : "h3";
+      blocks.push(
+        <Tag key={index} className={Tag === "h2" ? "text-lg font-semibold text-foreground" : "text-sm font-semibold text-foreground"}>
+          {body}
+        </Tag>,
+      );
+      return;
+    }
+    const bullet = /^[-*]\s+(.*)$/.exec(line);
+    if (bullet) {
+      list.push(bullet[1] ?? "");
+      return;
+    }
+    const numbered = /^\d+[.)]\s+(.*)$/.exec(line);
+    if (numbered) {
+      list.push(numbered[1] ?? "");
+      return;
+    }
+    flush(`p-${index}`);
+    blocks.push(
+      <p key={index} className="text-sm leading-6 text-muted-foreground">
+        {line.replace(/`([^`]+)`/g, "$1")}
+      </p>,
+    );
+  });
+  flush("end");
+  return <div className="flex flex-col gap-2">{blocks}</div>;
 }
 
 export function DocumentReader({
@@ -63,14 +111,11 @@ export function DocumentReader({
             </button>
           </div>
         </div>
-        <article className="overflow-y-auto px-10 py-10 font-serif text-[#142033]">
+        <article className="overflow-y-auto px-10 py-10 text-[#142033]">
           {approvedBy ? (
             <p className="mb-6 inline-flex rounded-full bg-[#e7f6ef] px-2 py-1 font-sans text-xs font-semibold text-[#0b6b4f]">Approved by {approvedBy}</p>
           ) : null}
-          {pages(markdown).map((block, index) => {
-            if (block.startsWith("# ")) return <h2 key={index} className="mt-6 font-serif text-2xl font-normal first:mt-0">{block.slice(2)}</h2>;
-            return <p key={index} className="mt-4 whitespace-pre-wrap text-[15px] leading-7">{block.replace(/^##\s+/, "")}</p>;
-          })}
+          <FormattedMarkdown text={markdown} />
           <p className="mt-8 text-xs text-[#5c6b80]">Page 1</p>
         </article>
       </div>
@@ -89,53 +134,36 @@ export function DocumentList({
   const current = docs.find((doc) => doc.id === open);
   const trd = docs.find((doc) => doc.id === "trd");
   return (
-    <div className="space-y-2" data-testid="docs-panel">
+    <div className="space-y-3" data-testid="docs-panel">
       {trd?.body ? <div className="sr-only" data-testid="trd">{visibleDoc(trd.body)}</div> : null}
-      {docs.map((doc) =>
-        doc.body ? (
-          <button key={doc.id} type="button" className="block w-full rounded-xl border border-border bg-card px-3 py-2 text-left" onClick={() => setOpen(doc.id)}>
-            <span className="block truncate text-sm font-semibold">{doc.title}</span>
-            {doc.approvedBy ? <span className="mt-1 inline-flex rounded-full bg-[#e7f6ef] px-2 py-0.5 text-xs font-semibold text-[#0b6b4f]">Approved by {doc.approvedBy}</span> : null}
-          </button>
-        ) : doc.href ? (
-          <a key={doc.id} href={doc.href} target="_blank" rel="noreferrer" className="block rounded-xl border border-border bg-card px-3 py-2 text-sm font-semibold text-primary">
-            <span className="block truncate">{doc.title}</span>
-          </a>
-        ) : null,
-      )}
-      {current?.body && inline ? (
-        <article className="rounded-2xl border border-border bg-card p-4" data-testid="doc-reader">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-semibold">{current.title}</h2>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                className="text-sm font-semibold text-primary"
-                onClick={() => {
-                  const blob = new Blob([`%PDF-1.1\n%%EOF\n${visibleDoc(current.title)}\n\n${visibleDoc(current.body ?? "")}`], { type: "application/pdf" });
-                  const url = URL.createObjectURL(blob);
-                  const link = document.createElement("a");
-                  link.href = url;
-                  link.download = `${current.title.replace(/\s+/g, "-").toLowerCase()}.pdf`;
-                  link.click();
-                  URL.revokeObjectURL(url);
-                }}
-              >
-                Download
+      {inline
+        ? docs.map((doc) =>
+            doc.body ? (
+              <article key={doc.id} className="rounded-2xl border border-border bg-card p-4" data-testid="doc-reader">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-semibold">{doc.title}</h2>
+                  {doc.approvedBy ? <span className="inline-flex rounded-full bg-[#e7f6ef] px-2 py-0.5 text-xs font-semibold text-[#0b6b4f]">Approved by {doc.approvedBy}</span> : null}
+                </div>
+                <FormattedMarkdown text={doc.body} />
+              </article>
+            ) : doc.href ? (
+              <a key={doc.id} href={doc.href} target="_blank" rel="noreferrer" className="block rounded-xl border border-border bg-card px-3 py-2 text-sm font-semibold text-primary">
+                <span className="block truncate">{doc.title}</span>
+              </a>
+            ) : null,
+          )
+        : docs.map((doc) =>
+            doc.body ? (
+              <button key={doc.id} type="button" className="block w-full rounded-xl border border-border bg-card px-3 py-2 text-left" onClick={() => setOpen(doc.id)}>
+                <span className="block truncate text-sm font-semibold">{doc.title}</span>
+                {doc.approvedBy ? <span className="mt-1 inline-flex rounded-full bg-[#e7f6ef] px-2 py-0.5 text-xs font-semibold text-[#0b6b4f]">Approved by {doc.approvedBy}</span> : null}
               </button>
-              <button type="button" className="text-sm font-semibold text-muted-foreground" onClick={() => setOpen(null)}>Close</button>
-            </div>
-          </div>
-          {current.approvedBy ? <p className="mb-2 text-xs font-semibold text-[#0b6b4f]">Approved by {current.approvedBy}</p> : null}
-          <div className="max-w-none text-sm leading-6">
-            {pages(current.body).map((block, index) => {
-              if (block.startsWith("# ")) return <h3 key={index} className="mt-4 text-base font-semibold first:mt-0">{block.slice(2)}</h3>;
-              if (block.startsWith("## ")) return <h4 key={index} className="mt-3 text-sm font-semibold">{block.slice(3)}</h4>;
-              return <p key={index} className="mt-2 whitespace-pre-wrap">{block}</p>;
-            })}
-          </div>
-        </article>
-      ) : null}
+            ) : doc.href ? (
+              <a key={doc.id} href={doc.href} target="_blank" rel="noreferrer" className="block rounded-xl border border-border bg-card px-3 py-2 text-sm font-semibold text-primary">
+                <span className="block truncate">{doc.title}</span>
+              </a>
+            ) : null,
+          )}
       {current?.body && !inline ? <DocumentReader title={current.title} markdown={current.body} approvedBy={current.approvedBy} onClose={() => setOpen(null)} /> : null}
     </div>
   );

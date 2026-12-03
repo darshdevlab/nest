@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { AlertBody, alertHeading, CopyWithLinks, displayTitle } from "@/components/alert-copy";
 import { ApiError, api } from "@/lib/api";
 import { usePoll } from "@/lib/use-poll";
-import { sanitizeUserCopy } from "@/lib/format";
+import { formatClock, sanitizeUserCopy, visibleDiff } from "@/lib/format";
 import { runLabel } from "@/lib/run-label";
 
 interface ChatMessage {
@@ -152,7 +152,7 @@ function GithubPanel({ product, hasRun }: { product: ProductState | null; hasRun
               {pr.files.map((file) => (
                 <li key={file.name}>
                   <p className="font-mono text-xs font-semibold">{file.name}</p>
-                  {file.patch ? <pre className="mt-1 overflow-x-auto rounded-lg bg-muted p-2 text-xs">{file.patch}</pre> : null}
+                  {file.patch ? <pre className="mt-1 overflow-x-auto rounded-lg bg-muted p-2 text-xs">{visibleDiff(file.patch)}</pre> : null}
                 </li>
               ))}
             </ul>
@@ -616,7 +616,7 @@ export function IntegrationWorkspace({ id }: { id: string }) {
             name={integrationName}
             phase={phaseFor(detail?.integration.status, run?.state, Boolean(product?.pr?.url))}
             activity={activityFor(phaseFor(detail?.integration.status, run?.state, Boolean(product?.pr?.url)), product?.pr?.url ? product.sandboxLogs ?? [] : [], run?.state)}
-            health={health}
+            health={healthForRun(health, run?.state, product)}
             rowsSoFar={product?.pr?.url ? product.monitor?.recordsSynced ?? 0 : 0}
             lastSync={product?.pr?.url ? product.monitor?.lastSync ?? detail?.integration.lastSync ?? null : null}
             nextSync={product?.monitor?.nextSync && product.monitor.nextSync !== "In 15 minutes" ? product.monitor.nextSync : "Every hour"}
@@ -625,7 +625,8 @@ export function IntegrationWorkspace({ id }: { id: string }) {
         keys={(
           <SideCredentials
             integrationId={id}
-            host={detail?.integration.host || "api.calendly.com"}
+            name={integrationName}
+            host={detail?.integration.host || ""}
             fields={detail?.credentials ?? []}
             pending={pending === "credential"}
             onSave={saveCredential}
@@ -926,14 +927,18 @@ function matchesSecret(integrationId: string, id: string, rowHost: string) {
 }
 
 function messageClock(iso?: string) {
-  if (!iso) return "";
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso);
-  if (!match) return "";
-  const hours = Number(match[4]);
-  const minutes = match[5];
-  const h12 = hours % 12 || 12;
-  const suffix = hours < 12 ? "AM" : "PM";
-  return `${h12}:${minutes} ${suffix}`;
+  return formatClock(iso);
+}
+
+function healthForRun(items: HealthItem[], state: string | undefined, product: ProductState | null) {
+  const logs = product?.sandboxLogs ?? [];
+  const evidence = logs.length > 0 || Boolean(product?.pr?.url && (state === "MONITOR" || product.gate === "done"));
+  if (evidence) return items;
+  return items.map((item) =>
+    item.source === "derived"
+      ? { ...item, status: "unknown" as const, checkedAt: null, latencyMs: null, lastError: null, detail: "No run events yet." }
+      : item,
+  );
 }
 
 function maskHint(hint: string) {
@@ -943,6 +948,7 @@ function maskHint(hint: string) {
 
 function SideCredentials({
   integrationId,
+  name,
   host,
   fields,
   pending,
@@ -950,6 +956,7 @@ function SideCredentials({
   onRemove,
 }: {
   integrationId: string;
+  name: string;
   host: string;
   fields: CredentialFieldView[];
   pending: boolean;
@@ -960,6 +967,7 @@ function SideCredentials({
   const [loaded, setLoaded] = useState(false);
   const [replacing, setReplacing] = useState<string | null>(null);
   const [value, setValue] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const signature = `${integrationId}|${host}|${fields.map((field) => field.id).join(",")}`;
   useEffect(() => {
     setLoaded(false);
@@ -991,7 +999,7 @@ function SideCredentials({
   if (!fields.length) return null;
   return (
     <div data-testid="side-credentials">
-      <h2 className="text-sm font-semibold">Credentials</h2>
+      <h2 className="text-sm font-semibold">API keys for {name}</h2>
       <ul className="mt-2 flex flex-col gap-3">
         {fields.map((field) => {
           const saved = Boolean(hints[field.id]);
@@ -1043,17 +1051,40 @@ function SideCredentials({
                     </Button>
                   </div>
                 </form>
-              ) : loaded ? (
+              ) : loaded && saved ? (
                 <div className="mt-2 flex gap-2">
                   <button type="button" className="text-sm font-semibold text-primary" onClick={() => { setReplacing(field.id); setValue(""); }}>
                     Replace
                   </button>
-                  {saved ? (
-                    <button type="button" className="text-sm font-semibold text-error-text" onClick={() => void onRemove(secretHost(integrationId, field.id))}>
-                      Remove
-                    </button>
-                  ) : null}
+                  <button type="button" className="text-sm font-semibold text-error-text" onClick={() => void onRemove(secretHost(integrationId, field.id))}>
+                    Remove
+                  </button>
                 </div>
+              ) : loaded ? (
+                <form
+                  className="mt-2 flex flex-col gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const next = drafts[field.id] ?? "";
+                    if (next.trim().length < minimumLength(field)) return;
+                    void onSave([{ id: field.id, label: field.label, value: next }]).then(() => {
+                      setDrafts((current) => ({ ...current, [field.id]: "" }));
+                    });
+                  }}
+                >
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    aria-label={field.label}
+                    placeholder={pastePlaceholder(field.label)}
+                    value={drafts[field.id] ?? ""}
+                    onChange={(event) => setDrafts((current) => ({ ...current, [field.id]: event.target.value }))}
+                    className="h-10 min-w-0 rounded-lg border border-border px-3 font-mono text-sm"
+                  />
+                  <Button type="submit" disabled={Boolean(pending) || (drafts[field.id] ?? "").trim().length < minimumLength(field)} className={solidSave}>
+                    Save
+                  </Button>
+                </form>
               ) : null}
             </li>
           );

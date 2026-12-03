@@ -178,6 +178,8 @@ describe("api", () => {
     expect(JSON.stringify(body)).not.toContain("a11ce001");
     expect(body.alerts.some((alert) => alert.message.includes("Pull request merged") && alert.message.includes("/pull/1"))).toBe(true);
     expect(body.alerts.some((alert) => /\bsample\b/i.test(alert.message))).toBe(false);
+    const patches = JSON.stringify((body.product as { pr: { files?: Array<{ patch: string }> } }).pr.files ?? []);
+    expect(patches).not.toMatch(/\bsample\b|Test mode|dummy/i);
     const card = body.chats.find((message) => message.kind === "credential");
     expect(card?.body).toContain("Workspace ID");
     const runId = (body as { runId?: string }).runId;

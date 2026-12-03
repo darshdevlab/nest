@@ -116,7 +116,7 @@ export function ProfileMenu({
         </span>
       </div>
       <span className="sr-only" data-testid="test-mode-state">
-        {simulation ? "Test mode" : "Live"}
+        {simulation ? "Test" : "Live"}
       </span>
       {error ? (
         <p className="text-xs text-error-text" role="alert">

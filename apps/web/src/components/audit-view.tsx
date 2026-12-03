@@ -6,6 +6,7 @@ import { SelectField } from "@/components/select-field";
 import { Card } from "@/components/ui/card";
 import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
+import { formatWhen } from "@/lib/format";
 
 interface SpendLine {
   id: string;
@@ -21,12 +22,7 @@ interface SpendLine {
 }
 
 function clock(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  return `${months[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}, ${hours}:${minutes}`;
+  return formatWhen(value, { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) || value;
 }
 
 function duration(ms: number): string {
@@ -131,7 +127,7 @@ export function AuditView() {
         </p>
       </Card>
       {error ? <p className="text-sm text-error-text">{error}</p> : null}
-      {byIntegration.length === 0 ? <RichEmpty title="No spend yet" body="A line appears only after a model call is billed. Local steps are not charged." preview={["Agent", "Time", "Amount"]} /> : null}
+      {byIntegration.length === 0 ? <RichEmpty title="No spend yet" body="A line appears only after a model call is billed. Local steps are not charged." preview={["Agent", "Time", "Amount"]} showPlatform /> : null}
       {byIntegration.map((row) => (
         <article key={row.app} className="rounded-2xl border border-border bg-card p-4">
           <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setOpen(open === row.app ? null : row.app)}>
@@ -176,7 +172,7 @@ export function AuditView() {
       <section>
         <h2 className="mb-2 text-sm font-semibold">Hashed audit log</h2>
         {events.length === 0 ? (
-          <RichEmpty title="No audit events" body="Each line will show the time, the actor, the action, and the amount." preview={["Time", "Actor", "Action"]} />
+          <RichEmpty title="No audit events" body="Each line will show the time, the actor, the action, and the amount." preview={["Time", "Actor", "Action"]} showPlatform={byIntegration.length > 0} />
         ) : (
           <ul className="flex flex-col gap-2">
             {events.map((event) => (

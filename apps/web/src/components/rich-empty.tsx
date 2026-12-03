@@ -9,16 +9,19 @@ export function RichEmpty({
   title,
   body,
   preview,
+  showPlatform = true,
 }: {
   title: string;
   body: string;
   preview: string[];
+  showPlatform?: boolean;
 }) {
   const [health, setHealth] = useState<Array<{ id: string; name: string; status: string; latencyMs: number | null }>>([]);
   const [spend, setSpend] = useState<string>("$0.00");
   const [alerts, setAlerts] = useState<Array<{ id: string; kind?: string; message: string }>>([]);
 
   useEffect(() => {
+    if (!showPlatform) return;
     api<{ health?: Array<{ id: string; name: string; status: string; latencyMs: number | null }> }>("/api/infra")
       .then((body) => setHealth(body.health ?? []))
       .catch(() => setHealth([]));
@@ -31,11 +34,11 @@ export function RichEmpty({
     api<Array<{ id: string; kind?: string; message: string }>>("/api/alerts")
       .then((rows) => setAlerts(rows.slice(0, 3)))
       .catch(() => setAlerts([]));
-  }, []);
+  }, [showPlatform]);
 
   return (
     <div className="flex flex-col gap-4" data-testid="empty-state">
-      <section className="rounded-2xl border border-border bg-card p-4">
+      {showPlatform ? <section className="rounded-2xl border border-border bg-card p-4" data-testid="platform-health">
         <h2 className="text-sm font-semibold">Platform health</h2>
         <ul className="mt-3 flex flex-wrap gap-2">
           {health.map((item) => (
@@ -46,7 +49,7 @@ export function RichEmpty({
             </li>
           ))}
         </ul>
-      </section>
+      </section> : null}
       <section className="grid gap-3 sm:grid-cols-2">
         <article className="rounded-2xl border border-border bg-card p-4">
           <p className="text-sm text-muted-foreground">Spend this month</p>
