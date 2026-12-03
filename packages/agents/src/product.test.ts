@@ -15,6 +15,7 @@ describe("product flow", () => {
     const started = await startProductRun(store, {
       userId,
       owner: "Tester",
+      name: "Calendly sales",
       approval: "auto",
       source,
       docsUrl: source.label,
@@ -40,11 +41,12 @@ describe("product flow", () => {
     expect(alerts.every((alert) => alert.read === false)).toBe(true);
   });
 
-  it("reuses the Calendly integration instead of seeding another card", async () => {
+  it("creates a second Calendly integration when the name is different", async () => {
     const store = resetMemoryStore();
     const first = await startProductRun(store, {
       userId,
       owner: "Tester",
+      name: "Calendly sales",
       approval: "auto",
       source,
       docsUrl: source.label,
@@ -53,15 +55,18 @@ describe("product flow", () => {
     const second = await startProductRun(store, {
       userId,
       owner: "Tester",
+      name: "Calendly support",
       approval: "auto",
       source,
       docsUrl: source.label,
     });
-    expect(second.integrationId).toBe(first.integrationId);
-    expect(await store.listIntegrations(userId)).toHaveLength(1);
-    const again = await decideProduct(store, second, "ready", "Tester");
-    expect(again.state).toBe("MONITOR");
-    expect(await store.listVersions(userId, again.integrationId)).toHaveLength(2);
+    expect(second.integrationId).not.toBe(first.integrationId);
+    const rows = await store.listIntegrations(userId);
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row.app)).toEqual(["Calendly", "Calendly"]);
+    expect(rows.map((row) => row.name).sort()).toEqual(["Calendly sales", "Calendly support"]);
+    const messages = await store.listMessages(userId, second.id);
+    expect(messages.some((message) => message.body.includes("Calendly support") && message.body.includes("four questions"))).toBe(true);
   });
 
   it("asks before the plan, the merge, and promotion", async () => {
@@ -69,6 +74,7 @@ describe("product flow", () => {
     const started = await startProductRun(store, {
       userId,
       owner: "Tester",
+      name: "Calendly sales",
       approval: "ask",
       source,
       docsUrl: source.label,
@@ -96,6 +102,7 @@ describe("product flow", () => {
     const started = await startProductRun(store, {
       userId,
       owner: "Tester",
+      name: "Calendly sales",
       approval: "ask",
       source: { kind: "text", label: "Pasted documentation", text: source.text },
       docsUrl: source.label,
@@ -114,6 +121,7 @@ describe("product flow", () => {
     const run = await startProductRun(store, {
       userId,
       owner: "Tester",
+      name: "Calendly sales",
       approval: "ask",
       source,
       docsUrl: source.label,
@@ -137,6 +145,7 @@ describe("product flow", () => {
     const run = await startProductRun(store, {
       userId,
       owner: "Tester",
+      name: "Calendly sales",
       approval: "auto",
       source,
       docsUrl: source.label,

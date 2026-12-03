@@ -70,14 +70,14 @@ export function AgentDialog({
   onClose: () => void;
 }) {
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [integrations, setIntegrations] = useState<Array<{ id: string; app: string }>>([]);
+  const [integrations, setIntegrations] = useState<Array<{ id: string; app: string; name?: string }>>([]);
   const [tab, setTab] = useState<"overall" | "integration">("overall");
   const [integrationId, setIntegrationId] = useState("");
   const notes = context[agent.id] ?? context.orchestrator;
 
   useEffect(() => {
     api<Profile>(`/api/agents/${agent.id}`).then(setProfile).catch(() => setProfile({ memories: [], lessons: [], decisions: [] }));
-    api<Array<{ id: string; app: string }>>("/api/integrations").then(setIntegrations).catch(() => setIntegrations([]));
+    api<Array<{ id: string; app: string; name?: string }>>("/api/integrations").then(setIntegrations).catch(() => setIntegrations([]));
   }, [agent.id]);
 
   const match = (id: string | null) => tab === "overall" || id === integrationId;
@@ -130,7 +130,7 @@ export function AgentDialog({
             <SelectField aria-label="Integration" value={integrationId} onChange={(event) => setIntegrationId(event.target.value)} data-testid="agent-integration">
               <option value="">Choose an integration</option>
               {integrations.map((row) => (
-                <option key={row.id} value={row.id}>{row.app}</option>
+                <option key={row.id} value={row.id}>{row.name || row.app}</option>
               ))}
             </SelectField>
           ) : null}

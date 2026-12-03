@@ -286,6 +286,7 @@ describe("api", () => {
       body: JSON.stringify({
         flow: "product",
         approval: "ask",
+        name: "Calendly product",
         docsText: "Calendly API documentation for GET /users/me and memberships.",
       }),
     });
@@ -324,7 +325,7 @@ describe("api", () => {
     const opened = await app.request("/api/integrations", {
       method: "POST",
       headers,
-      body: JSON.stringify({ flow: "product", docsUrl: "https://developer.calendly.com/api-docs" }),
+      body: JSON.stringify({ flow: "product", name: "Calendly live", docsUrl: "https://developer.calendly.com/api-docs" }),
     });
     expect(opened.status).toBe(200);
     const created = (await opened.json()) as { id: string; state: string };
@@ -351,5 +352,87 @@ describe("api", () => {
     const cookie = await signIn(`cost-${Date.now()}@example.com`);
     const cost = await app.request("/api/cost", { headers: { cookie } });
     expect(await cost.json()).toEqual({ spentUsd: 0, capUsd: 5, simulated: true });
+  });
+
+  it("keeps two names for one service, deletes one by name, and restores the sample", async () => {
+    const cookie = await signIn(`names-${Date.now()}@example.com`);
+    const headers = { "content-type": "application/json", cookie };
+    const docs = "Calendly API documentation for GET /users/me and organization memberships.";
+    const open = (name: string) =>
+      app.request("/api/integrations", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ flow: "product", approval: "ask", docsText: docs, name }),
+      });
+    const first = await open("Calendly sales");
+    expect(first.status).toBe(200);
+    const salesRun = (await first.json()) as { userId: string; integrationId: string };
+    const second = await open("Calendly support");
+    expect(second.status).toBe(200);
+    const duplicate = await open("calendly sales");
+    expect(duplicate.status).toBe(400);
+    expect((await duplicate.json()).error).toContain("already in use");
+    const { store } = await getBackend();
+    await store.saveSecret(salesRun.userId, "api.calendly.com", "cipher", "••••cret");
+    await store.saveSecret(salesRun.userId, "api.calendly.com#api-key", "cipher-key", "••••key1");
+    const listed = (await (await app.request("/api/integrations", { headers: { cookie } })).json()) as Array<{
+      id: string;
+      app: string;
+      name: string;
+      sample?: boolean;
+    }>;
+    const sales = listed.find((row) => row.name === "Calendly sales");
+    const support = listed.find((row) => row.name === "Calendly support");
+    expect(sales?.app).toBe("Calendly");
+    expect(support?.app).toBe("Calendly");
+    const other = await signIn(`other-${Date.now()}@example.com`);
+    const stolen = await app.request(`/api/integrations/${sales?.id}`, {
+      method: "DELETE",
+      headers: { cookie: other, "content-type": "application/json" },
+      body: JSON.stringify({ name: "Calendly sales" }),
+    });
+    expect(stolen.status).toBe(404);
+    const wrong = await app.request(`/api/integrations/${sales?.id}`, {
+      method: "DELETE",
+      headers,
+      body: JSON.stringify({ name: "Calendly support" }),
+    });
+    expect(wrong.status).toBe(400);
+    const removed = await app.request(`/api/integrations/${sales?.id}`, {
+      method: "DELETE",
+      headers,
+      body: JSON.stringify({ name: "Calendly sales" }),
+    });
+    expect(removed.status).toBe(200);
+    const after = (await (await app.request("/api/integrations", { headers: { cookie } })).json()) as Array<{
+      id: string;
+      name: string;
+      sample?: boolean;
+    }>;
+    expect(after.some((row) => row.name === "Calendly sales")).toBe(false);
+    expect(after.some((row) => row.name === "Calendly support")).toBe(true);
+    const secrets = (await (await app.request("/api/secrets", { headers: { cookie } })).json()) as Array<{ host: string }>;
+    expect(secrets.some((secret) => secret.host === "api.calendly.com")).toBe(true);
+    const audit = (await (await app.request("/api/audit", { headers: { cookie } })).json()) as Array<{ decision: string }>;
+    expect(audit.some((event) => event.decision.includes("Calendly sales"))).toBe(true);
+    const alerts = (await (await app.request("/api/alerts", { headers: { cookie } })).json()) as Array<{ message: string }>;
+    expect(alerts.some((alert) => alert.message.includes("Calendly sales"))).toBe(true);
+    const demo = after.find((row) => row.sample);
+    expect(demo?.name).toBe("Demo API");
+    const gone = await app.request(`/api/integrations/${demo?.id}`, {
+      method: "DELETE",
+      headers,
+      body: JSON.stringify({ name: "Demo API" }),
+    });
+    expect(gone.status).toBe(200);
+    const hidden = (await (await app.request("/api/session", { headers: { cookie } })).json()) as { simulation: boolean };
+    expect(hidden.simulation).toBe(true);
+    const withoutSample = (await (await app.request("/api/integrations", { headers: { cookie } })).json()) as Array<{ sample?: boolean }>;
+    expect(withoutSample.some((row) => row.sample)).toBe(false);
+    const restore = await app.request("/api/sample/restore", { method: "POST", headers, body: "{}" });
+    expect(restore.status).toBe(200);
+    const back = (await (await app.request("/api/integrations", { headers: { cookie } })).json()) as Array<{ name: string; sample?: boolean }>;
+    expect(back.some((row) => row.sample && row.name === "Demo API")).toBe(true);
+    expect(back.some((row) => row.name === "Calendly support")).toBe(true);
   });
 });

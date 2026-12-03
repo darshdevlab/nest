@@ -5,10 +5,12 @@ import { useState } from "react";
 import { BookOpen, KeyRound, SlidersHorizontal } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { StatusBadge } from "@/components/status-badge";
+import { useSimulation } from "@/components/simulation-context";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useIntegrationList, type IntegrationListItem } from "@/components/use-integrations";
+import { api } from "@/lib/api";
 import { cn } from "cn";
 
 type IntegrationRow = IntegrationListItem;
@@ -16,8 +18,21 @@ type IntegrationRow = IntegrationListItem;
 const filters = ["All", "Live", "Building", "Waiting approval", "Needs token", "Failing", "Halted"] as const;
 
 export function IntegrationsView() {
-  const { rows, error } = useIntegrationList();
+  const { simulation } = useSimulation();
+  const [tick, setTick] = useState(0);
+  const [restoring, setRestoring] = useState(false);
+  const { rows, error } = useIntegrationList(tick);
   const [filter, setFilter] = useState<(typeof filters)[number]>("All");
+
+  async function restore() {
+    setRestoring(true);
+    try {
+      await api("/api/sample/restore", { method: "POST", body: "{}" });
+      setTick((value) => value + 1);
+    } finally {
+      setRestoring(false);
+    }
+  }
 
   const visible = (rows ?? []).filter((row) => filter === "All" || row.status === filter);
 
@@ -25,11 +40,24 @@ export function IntegrationsView() {
     <div className="flex w-full flex-col gap-6" data-tour="tour-integrations">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm leading-5 text-muted-foreground" data-testid="integration-count">
-          {rows ? `${rows.length} ${rows.length === 1 ? "app" : "apps"}` : "Loading integrations"}
+          {rows ? `${rows.length} ${rows.length === 1 ? "integration" : "integrations"}` : "Loading integrations"}
         </p>
-        <Link href="/new" className={cn(buttonVariants())}>
-          New integration
-        </Link>
+        <div className="flex flex-wrap items-center gap-3">
+          {simulation && rows && !rows.some((row) => row.sample) ? (
+            <button
+              type="button"
+              className="text-sm font-semibold text-primary"
+              data-testid="restore-sample"
+              disabled={restoring}
+              onClick={() => void restore()}
+            >
+              {restoring ? "Restoring sample" : "Restore sample"}
+            </button>
+          ) : null}
+          <Link href="/new" className={cn(buttonVariants())}>
+            New integration
+          </Link>
+        </div>
       </div>
       <div className="flex flex-wrap items-center gap-2" aria-label="Filter integrations">
         {filters.map((item) => (
@@ -80,7 +108,7 @@ export function IntegrationsView() {
             <Table>
               <TableHeader>
                 <TableRow className="border-border bg-background hover:bg-background">
-                  <TableHead className="h-10 px-4 text-xs font-semibold text-muted-foreground">App</TableHead>
+                  <TableHead className="h-10 px-4 text-xs font-semibold text-muted-foreground">Name</TableHead>
                   <TableHead className="h-10 px-4 text-xs font-semibold text-muted-foreground">Status</TableHead>
                   <TableHead className="h-10 px-4 text-xs font-semibold text-muted-foreground">Last sync</TableHead>
                   <TableHead className="h-10 px-4 text-xs font-semibold text-muted-foreground">Owner</TableHead>
@@ -92,7 +120,12 @@ export function IntegrationsView() {
               <TableBody>
                 {visible.map((integration) => (
                   <TableRow key={integration.id} className="border-border hover:bg-tint">
-                    <TableCell className="h-14 px-4 text-sm text-foreground">{integration.app}</TableCell>
+                    <TableCell className="h-14 px-4 text-sm text-foreground">
+                      <div className="font-medium">{integration.name || integration.app}</div>
+                      {integration.name && integration.name !== integration.app ? (
+                        <div className="text-xs text-muted-foreground">{integration.app}</div>
+                      ) : null}
+                    </TableCell>
                     <TableCell className="h-14 px-4">
                       <StatusBadge status={integration.status} />
                     </TableCell>

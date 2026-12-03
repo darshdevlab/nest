@@ -143,6 +143,7 @@ export async function startRun(
   input: {
     userId: string;
     app: string;
+    name?: string;
     docsUrl: string;
     owner: string;
     scenario?: Scenario;
@@ -155,6 +156,7 @@ export async function startRun(
     id: integrationId,
     userId: input.userId,
     app: input.app,
+    name: input.name?.trim() || input.app,
     docsUrl: docs.toString(),
     status: "Building",
     owner: input.owner,

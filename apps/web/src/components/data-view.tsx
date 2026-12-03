@@ -18,6 +18,7 @@ interface RecordRow {
 interface IntegrationOption {
   id: string;
   app: string;
+  name?: string;
 }
 
 export function DataView() {
@@ -77,7 +78,7 @@ export function DataView() {
         >
           {integrations.map((item) => (
             <option key={item.id} value={item.id}>
-              {item.app}
+              {item.name || item.app}
             </option>
           ))}
         </SelectField>

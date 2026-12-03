@@ -77,8 +77,33 @@ export function createDrizzleStore(db: Db): Store {
       return row && row.userId === userId ? row : null;
     },
     async saveIntegration(row) {
-      const value = { ...row, sample: row.sample ?? false };
+      const value = { ...row, sample: row.sample ?? false, name: row.name?.trim() || row.app };
       await db.insert(integrations).values(value).onConflictDoUpdate({ target: integrations.id, set: value });
+    },
+    async deleteIntegration(userId, id) {
+      const owned = await this.getIntegration(userId, id);
+      if (!owned) return false;
+      const runRows = as<Run>(await db.select().from(runs).where(eq(runs.userId, userId)));
+      const ownedRuns = runRows.filter((run) => run.integrationId === id);
+      for (const run of ownedRuns) {
+        await db.delete(runMessages).where(eq(runMessages.runId, run.id));
+        await db.delete(approvals).where(eq(approvals.runId, run.id));
+        await db.delete(runs).where(eq(runs.id, run.id));
+      }
+      await db.delete(connectorVersions).where(eq(connectorVersions.integrationId, id));
+      for (const table of [dataRecords, stagingRecords]) {
+        const current = as<DataRecord>(await db.select().from(table));
+        for (const record of current) {
+          if (record.integrationId === id) await db.delete(table).where(eq(table.id, record.id));
+        }
+      }
+      await db.delete(alerts).where(eq(alerts.integrationId, id));
+      await db.delete(spendLines).where(eq(spendLines.integrationId, id));
+      await db.delete(agentMemories).where(eq(agentMemories.integrationId, id));
+      await db.delete(agentLessons).where(eq(agentLessons.integrationId, id));
+      await db.delete(agentDecisions).where(eq(agentDecisions.integrationId, id));
+      await db.delete(integrations).where(and(eq(integrations.id, id), eq(integrations.userId, userId)));
+      return true;
     },
     async listRuns(userId, integrationId) {
       const rows = as<{ payload: Run }>(await db.select().from(runs));
@@ -210,6 +235,18 @@ export function createDrizzleStore(db: Db): Store {
         .insert(systemFlags)
         .values({ id: userId, simulation: enabled })
         .onConflictDoUpdate({ target: systemFlags.id, set: { simulation: enabled } });
+    },
+    async sampleHidden(userId) {
+      const rows = as<{ sampleHidden: boolean }>(
+        await db.select().from(systemFlags).where(eq(systemFlags.id, userId)),
+      );
+      return rows[0]?.sampleHidden ?? false;
+    },
+    async setSampleHidden(userId, hidden) {
+      await db
+        .insert(systemFlags)
+        .values({ id: userId, sampleHidden: hidden })
+        .onConflictDoUpdate({ target: systemFlags.id, set: { sampleHidden: hidden } });
     },
     async listAlerts(userId) {
       const rows = as<Alert>(await db.select().from(alerts));

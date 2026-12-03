@@ -25,6 +25,36 @@ function durable(hooks?: AppHooks): boolean {
   return Boolean(hooks?.onRunStarted) && process.env.NEST_WORKFLOW !== "inline";
 }
 
+function cleanName(value: unknown): string {
+  return String(value ?? "").trim();
+}
+
+async function nameTaken(store: Store, userId: string, name: string): Promise<boolean> {
+  const key = name.toLowerCase();
+  const rows = await store.listIntegrations(userId);
+  return rows.some((row) => (row.name || row.app).trim().toLowerCase() === key);
+}
+
+async function uniqueName(store: Store, userId: string, preferred: string): Promise<string> {
+  if (!(await nameTaken(store, userId, preferred))) return preferred;
+  for (let n = 2; n < 50; n += 1) {
+    const next = `${preferred} ${n}`;
+    if (!(await nameTaken(store, userId, next))) return next;
+  }
+  return `${preferred} ${Date.now()}`;
+}
+
+async function revokeHostSecrets(store: Store, userId: string, host: string) {
+  const still = (await store.listIntegrations(userId)).some((row) => row.host === host);
+  if (still) return;
+  const secrets = await store.listSecrets(userId);
+  for (const secret of secrets) {
+    if (secret.host === host || secret.host.startsWith(`${host}#`)) {
+      await store.deleteSecret(userId, secret.host);
+    }
+  }
+}
+
 function unparsable(text: string): boolean {
   const trimmed = text.trim();
   if (trimmed.length < 12) return true;
@@ -154,6 +184,12 @@ export function createApp(hooks?: AppHooks) {
       if (docsUrl) validateDocsUrl(docsUrl);
       if (/unreachable\.example/i.test(docsUrl)) return c.json({ error: "The docs host could not be reached." }, 400);
       if (docsText && unparsable(docsText)) return c.json({ error: "The document could not be parsed." }, 400);
+      const name = cleanName(body.name);
+      if (!name) return c.json({ error: "Integration name is required." }, 400);
+      if (name.length > 80) return c.json({ error: "Integration name is too long." }, 400);
+      if (await nameTaken(store, c.get("userId"), name)) {
+        return c.json({ error: "That integration name is already in use." }, 400);
+      }
       const review = await store.reviewPolicy(c.get("userId"));
       const approval = body.approval === "ask" || body.approval === "auto" ? body.approval : review === "always" ? "ask" : "auto";
       const source = filename
@@ -167,6 +203,7 @@ export function createApp(hooks?: AppHooks) {
         approval,
         source,
         docsUrl: docsUrl || "https://developer.calendly.com/api-docs",
+        name,
         live: !(await store.simulationEnabled(c.get("userId"))),
       });
       await openChat(store, product);
@@ -181,14 +218,17 @@ export function createApp(hooks?: AppHooks) {
         userId: c.get("userId"),
         owner: c.get("name"),
         scenario,
+        name: await uniqueName(store, c.get("userId"), cleanName(body.name) || "Calendly demo"),
       });
       await openChat(store, demo);
       return c.json(demo);
     }
     const review = await store.reviewPolicy(c.get("userId"));
+    const appName = String(body.app ?? "API");
     const run = await startRun(store, {
       userId: c.get("userId"),
-      app: String(body.app ?? "API"),
+      app: appName,
+      name: cleanName(body.name) || appName,
       docsUrl,
       owner: c.get("name"),
       mode: review === "always" ? "manual" : "auto",
@@ -208,6 +248,54 @@ export function createApp(hooks?: AppHooks) {
     });
     await openChat(store, advanced);
     return c.json(advanced);
+  });
+
+  app.delete("/integrations/:id", async (c) => {
+    const store = c.get("store");
+    const userId = c.get("userId");
+    const integration = await store.getIntegration(userId, c.req.param("id"));
+    if (!integration) return c.json({ error: "Integration not found." }, 404);
+    const body = await c.req.json().catch(() => ({}));
+    const typed = String(body.name ?? "").trim();
+    const expected = integration.name.trim() || integration.app;
+    if (typed !== expected) return c.json({ error: "Type the integration name to delete it." }, 400);
+    if (integration.sample) await store.setSampleHidden(userId, true);
+    const host = integration.host;
+    const removed = await store.deleteIntegration(userId, integration.id);
+    if (!removed) return c.json({ error: "Integration not found." }, 404);
+    await revokeHostSecrets(store, userId, host);
+    await store.appendAudit({
+      userId,
+      runId: null,
+      agent: "orchestrator",
+      model: null,
+      tool: "delete_integration",
+      args: { integrationId: integration.id, name: expected },
+      decision: `Deleted ${expected}`,
+      costUsd: 0,
+    });
+    await store.addAlert({
+      id: randomUUID(),
+      userId,
+      integrationId: null,
+      level: "info",
+      kind: "deleted",
+      read: false,
+      createdAt: new Date().toISOString(),
+      message: `Deleted ${expected}. Nest removed its stored keys, runs, and docs. GitHub history was kept.`,
+    });
+    return c.json({ ok: true });
+  });
+
+  app.post("/sample/restore", async (c) => {
+    const store = c.get("store");
+    const userId = c.get("userId");
+    if (!(await store.simulationEnabled(userId))) {
+      return c.json({ error: "Restore sample is available in Test mode." }, 400);
+    }
+    await store.setSampleHidden(userId, false);
+    await ensureSample(store, userId, c.get("name"));
+    return c.json({ ok: true });
   });
 
   app.get("/integrations/:id", async (c) => {
@@ -504,7 +592,7 @@ export function createApp(hooks?: AppHooks) {
     const store = c.get("store");
     const userId = c.get("userId");
     const [lines, integrations] = await Promise.all([store.listSpend(userId), visibleIntegrations(store, userId)]);
-    const names = new Map(integrations.map((row) => [row.id, row.app]));
+    const names = new Map(integrations.map((row) => [row.id, row.name || row.app]));
     return c.json(
       lines
         .filter((line) => names.has(line.integrationId))
@@ -569,7 +657,7 @@ export function createApp(hooks?: AppHooks) {
       const ids = new Set(all.filter((row) => integrationKey(row) === integrationKey(integration)).map((row) => row.id));
       const run = [...runs].reverse().find((item) => ids.has(item.integrationId));
       const stage = integration.status === "Live" || run?.state === "MONITOR" ? "Production" : run?.state === "TEST" || run?.state === "G2" || run?.state === "REVIEW" ? "Sandbox" : "Running";
-      return { id: integration.id, app: integration.app, status: integration.status, stage, state: run?.state ?? null };
+      return { id: integration.id, app: integration.app, name: integration.name || integration.app, status: integration.status, stage, state: run?.state ?? null };
     });
     const liveSandboxes = runs
       .filter((run) => run.state === "TEST" || run.state === "BUILD")
@@ -863,7 +951,7 @@ function sampleTranscript(now: number) {
     },
     handoff("orchestrator", "Handing the sync to the Monitor.", 10),
     handoff("monitor", "Sample sync is healthy. Two rows. Handing the status back to the Orchestrator.", 8),
-    { role: "agent" as const, agent: "orchestrator", kind: "text", simulated: true, createdAt: at(6), body: "The sample pull request is merged and live. Ask me about the rows or the commits." },
+    { role: "agent" as const, agent: "orchestrator", kind: "text", simulated: true, createdAt: at(6), body: "The sample pull request for Demo API is merged and live. Ask me about the rows or the commits." },
   ];
 }
 
@@ -888,6 +976,7 @@ async function ensureSample(store: Store, userId: string, owner: string) {
 }
 
 async function writeSample(store: Store, userId: string, owner: string) {
+  if (await store.sampleHidden(userId)) return;
   if (!(await store.simulationEnabled(userId))) return;
   const rows = await store.listIntegrations(userId);
   const now = new Date().toISOString();
@@ -898,6 +987,7 @@ async function writeSample(store: Store, userId: string, owner: string) {
       id,
       userId,
       app: "Demo API",
+      name: "Demo API",
       docsUrl: "https://example.com/demo-api",
       status: "Live",
       owner,
@@ -930,7 +1020,7 @@ async function writeSample(store: Store, userId: string, owner: string) {
     state: "MONITOR",
     scenario: "product",
     mode: "manual",
-    spec: { app: "Demo API" },
+    spec: { app: "Demo API", name: "Demo API" },
     design: prior?.design ?? null,
     plan: prior?.plan ?? null,
     sandbox: prior?.sandbox ?? null,

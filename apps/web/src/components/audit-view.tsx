@@ -37,6 +37,7 @@ function duration(ms: number): string {
 interface Integration {
   id: string;
   app: string;
+  name?: string;
 }
 
 interface EventRow {
@@ -85,10 +86,10 @@ export function AuditView() {
     return lines.filter((line) => new Date(line.createdAt).getTime() >= cutoff);
   }, [lines, period, now]);
   const total = filtered.reduce((sum, line) => sum + line.costUsd, 0);
-  const names = new Map(integrations.map((row) => [row.id, row.app]));
+  const names = new Map(integrations.map((row) => [row.id, row.name || row.app]));
   const grouped = new Map<string, SpendLine[]>();
   for (const line of filtered) {
-    const app = line.app || names.get(line.integrationId) || "Integration";
+    const app = names.get(line.integrationId) || line.app || "Integration";
     grouped.set(app, [...(grouped.get(app) ?? []), line]);
   }
   const byIntegration = [...grouped.entries()].map(([app, lines]) => {

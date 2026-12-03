@@ -50,6 +50,7 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
   await page.goto("/new");
   const create = page.locator("form").filter({ has: page.getByTestId("start-run") });
   await expect(create.getByTestId("approval-ask")).toBeChecked();
+  await create.getByTestId("integration-name").fill("Calendly sales");
   await create.getByLabel("API docs URL").fill("https://developer.calendly.com/api-docs");
   await create.getByTestId("approval-auto").check();
   await create.getByTestId("start-run").click();
@@ -320,6 +321,7 @@ test("ask mode pauses for the plan, the merge, and promotion", async ({ page }) 
   }
   await page.goto("/new");
   const create = page.locator("form").filter({ has: page.getByTestId("start-run") });
+  await create.getByTestId("integration-name").fill("Calendly ask");
   await create.getByTestId("source-text").click();
   await create.getByTestId("docs-text").fill("Calendly API documentation for GET /users/me and organization memberships.");
   await create.getByTestId("approval-ask").check();
@@ -354,6 +356,7 @@ test("a file upload and the error states stay on the form", async ({ page }) => 
   const skip = page.getByTestId("tour-skip");
   if (await skip.isVisible()) await skip.click();
   const create = page.locator("form").filter({ has: page.getByTestId("start-run") });
+  await create.getByTestId("integration-name").fill("Calendly file");
   await create.getByLabel("API docs URL").fill("notaurl");
   await create.getByTestId("start-run").click();
   await expect(page.getByTestId("form-error")).toBeVisible();
@@ -391,6 +394,7 @@ test("live mode without a key stops and asks for one", async ({ page }) => {
   await page.request.post("/api/account/simulation", { data: { enabled: false } });
   await page.goto("/new");
   const create = page.locator("form").filter({ has: page.getByTestId("start-run") });
+  await create.getByTestId("integration-name").fill("Calendly live");
   await create.getByLabel("API docs URL").fill("https://developer.calendly.com/api-docs");
   await create.getByTestId("start-run").click();
   await page.waitForURL("**/integrations/**");

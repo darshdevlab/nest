@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { dedupeIntegrations, type Alert, type ProductRow, type Run, type RunProduct, type Store } from "@nest/db";
+import type { Alert, ProductRow, Run, RunProduct, Store } from "@nest/db";
 import { GatewayError } from "@nest/gateway";
 import { credentialCardBody, credentialFieldsFromDocs } from "./credentials";
 import { ROSTER } from "./roster";
@@ -207,6 +207,11 @@ function buildProduct(approval: "auto" | "ask", source: RunProduct["source"], ga
   };
 }
 
+async function integrationLabel(store: Store, run: Run): Promise<string> {
+  const row = await store.getIntegration(run.userId, run.integrationId);
+  return row?.name?.trim() || row?.app || "this integration";
+}
+
 async function notify(store: Store, userId: string, integrationId: string, level: Alert["level"], kind: string, message: string) {
   await store.addAlert({
     id: randomUUID(),
@@ -282,7 +287,7 @@ async function recordSpend(store: Store, run: Run, agent: string) {
     agent,
     integrationId: run.integrationId,
     runId: run.id,
-    body: `${agent} finished a step on this Calendly integration.`,
+    body: `${agent} finished a step on ${await integrationLabel(store, run)}.`,
   });
 }
 
@@ -294,14 +299,13 @@ export async function startProductRun(
     approval: "auto" | "ask";
     source: RunProduct["source"];
     docsUrl: string;
+    name: string;
     live?: boolean;
   },
 ): Promise<Run> {
   const halted = await store.halt(input.userId);
-  const existing = dedupeIntegrations(await store.listIntegrations(input.userId)).find(
-    (row) => row.app.toLowerCase() === "calendly" && row.host === "api.calendly.com",
-  );
-  const integrationId = existing?.id ?? randomUUID();
+  const integrationId = randomUUID();
+  const name = input.name.trim();
   const product = buildProduct(input.approval, input.source, "brief");
   const plan = simulationPlan("demo-happy");
   plan.files.push({ name: "usage.ts", body: USAGE, simulated: true });
@@ -316,6 +320,7 @@ export async function startProductRun(
     mode: input.approval === "ask" ? "manual" : "auto",
     spec: {
       app: "Calendly",
+      name,
       host: "api.calendly.com",
       endpoints: product.endpoints,
       simulated: !live,
@@ -342,16 +347,17 @@ export async function startProductRun(
     id: integrationId,
     userId: input.userId,
     app: "Calendly",
+    name,
     docsUrl: input.docsUrl,
     status: halted ? "Halted" : "Building",
     owner: input.owner,
-    lastSync: existing?.lastSync ?? null,
+    lastSync: null,
     host: "api.calendly.com",
-    activeVersionId: existing?.activeVersionId ?? null,
+    activeVersionId: null,
   });
   await store.saveRun(run);
   if (halted) {
-    await notify(store, input.userId, integrationId, "error", "halted", "Run stopped by the kill switch.");
+    await notify(store, input.userId, integrationId, "error", "halted", `Run stopped for ${name}.`);
     return run;
   }
   await recordSpend(store, run, "orchestrator");
@@ -359,13 +365,13 @@ export async function startProductRun(
     store,
     run,
     "orchestrator",
-    "I read the docs as a Calendly read integration. Before I plan it, four questions. Which data should we sync: users, memberships, or both? Which scopes do you want? How often should it sync? And should I wait for you before build, merge, and production, or run those automatically?",
+    `I read the docs for ${name}. This is a Calendly integration. Before I plan it, four questions. Which data should we sync: users, memberships, or both? Which scopes do you want? How often should it sync? And should I wait for you before build, merge, and production, or run those automatically?`,
   );
   await talk(
     store,
     run,
     "orchestrator",
-    "I will default to user review unless you say automatic. Reply in your own words, or press Ready to build when the defaults are fine: users and memberships, read scopes, every hour.",
+    `I will default to user review for ${name} unless you say automatic. Reply in your own words, or press Ready to build when the defaults are fine: users and memberships, read scopes, every hour.`,
   );
   await store.saveRun(run);
   return run;
@@ -395,19 +401,20 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
   const fields = credentialFieldsFromDocs(`${product.source.text}\n${product.auth}`);
   const integrationForCreds = await store.getIntegration(run.userId, run.integrationId);
   const credHost = integrationForCreds?.host ?? "api.calendly.com";
+  const label = integrationForCreds?.name?.trim() || integrationForCreds?.app || "this integration";
   await talk(
     store,
     run,
     "orchestrator",
     fields.length > 1
-      ? `The docs ask for ${fields.map((field) => field.label).join(" and ")}. Paste each one in the card. I store them encrypted and I will never repeat them in the chat.`
-      : "Calendly needs a personal access token. Paste it in the card below. I store it encrypted and I will never repeat it in the chat.",
+      ? `The docs for ${label} ask for ${fields.map((field) => field.label).join(" and ")}. Paste each one in the card. I store them encrypted and I will never repeat them in the chat.`
+      : `${label} needs a personal access token. Paste it in the card below. I store it encrypted and I will never repeat it in the chat.`,
   );
   await talk(store, run, "orchestrator", credentialCardBody(credHost, fields), "credential");
   await recordSpend(store, run, "architect");
   run.steps.push(step("architect", "Wrote the plan and the TRD.", "DESIGN"));
   await talk(store, run, "architect", "Wrote the TRD. Read-only users and memberships, hourly sync, sandbox first.", "activity");
-  await talk(store, run, "orchestrator", "Plan and TRD are ready.", "plan");
+  await talk(store, run, "orchestrator", `Plan and TRD are ready for ${label}.`, "plan");
   product.gate = "plan";
   run.state = "G1";
   const integration = await store.getIntegration(run.userId, run.integrationId);
@@ -420,10 +427,10 @@ async function scriptedReady(store: Store, run: Run): Promise<Run> {
     run.product.lld = LLD;
     run.product.docApproval = { trd: "Architect", hld: "Architect", lld: "Architect" };
   }
-  await notify(store, run.userId, run.integrationId, "info", "plan", "Plan ready for Calendly.");
+  await notify(store, run.userId, run.integrationId, "info", "plan", `Plan ready for ${label}.`);
   if (product.approval === "auto") return scriptedBuild(store, run, true);
-  await talk(store, run, "orchestrator", "Approve the plan to build, or tell me what to change.");
-  await notify(store, run.userId, run.integrationId, "warning", "approval", "Run needs approval before the plan continues.");
+  await talk(store, run, "orchestrator", `Approve the plan for ${label}, or tell me what to change.`);
+  await notify(store, run.userId, run.integrationId, "warning", "approval", `${label} needs approval before the plan continues.`);
   await store.saveRun(run);
   return run;
 }
@@ -478,7 +485,7 @@ async function scriptedBuild(store: Store, run: Run, automatic: boolean): Promis
   await talk(store, run, "devops", "Handing the checks to the Orchestrator. Test mode does not open a GitHub pull request.", "handoff");
   await talk(store, run, "orchestrator", JSON.stringify(product.pr), "pr");
   await talk(store, run, "orchestrator", "Checks passed. Test mode does not open a GitHub pull request. Approve the merge when you are ready.");
-  await notify(store, run.userId, run.integrationId, "info", "pr", "Checks passed. No GitHub pull request in test mode.");
+  await notify(store, run.userId, run.integrationId, "info", "pr", `Checks passed for ${await integrationLabel(store, run)}. No GitHub pull request in test mode.`);
   if (automatic) return scriptedMerge(store, run, true);
   await store.saveRun(run);
   return run;
@@ -495,9 +502,9 @@ async function scriptedMerge(store: Store, run: Run, automatic: boolean): Promis
   await talk(store, run, "devops", "Handing the merge approval to the Orchestrator.", "handoff");
   await talk(store, run, "orchestrator", JSON.stringify(product.pr), "pr");
   await talk(store, run, "orchestrator", "Merge approved on Nest. Approve production to publish version 2 and start the hourly sync.");
-  await notify(store, run.userId, run.integrationId, "info", "merged", "Merge approved on Nest.");
+  await notify(store, run.userId, run.integrationId, "info", "merged", `Merge approved on Nest for ${await integrationLabel(store, run)}.`);
   if (automatic) return scriptedPromote(store, run);
-  await notify(store, run.userId, run.integrationId, "warning", "approval", "Run needs approval before production.");
+  await notify(store, run.userId, run.integrationId, "warning", "approval", `${await integrationLabel(store, run)} needs approval before production.`);
   await store.saveRun(run);
   return run;
 }
@@ -522,9 +529,9 @@ async function scriptedPromote(store: Store, run: Run): Promise<Run> {
     store,
     run,
     "orchestrator",
-    "Version 2 is live. Ask me about sync health, row counts, or why a row looks wrong. I can also start a change from here.",
+    `${await integrationLabel(store, run)} is live on version 2. Ask me about sync health, row counts, or why a row looks wrong. I can also start a change from here.`,
   );
-  await notify(store, run.userId, run.integrationId, "info", "promoted", "Calendly promoted to production.");
+  await notify(store, run.userId, run.integrationId, "info", "promoted", `${await integrationLabel(store, run)} is in production.`);
   await store.saveRun(run);
   return run;
 }
@@ -586,7 +593,7 @@ export async function raiseBudgetHold(store: Store, run: Run): Promise<Run> {
   run.budgetHold = hold;
   run.state = "NEEDS_HUMAN";
   await talk(store, run, "orchestrator", JSON.stringify(hold), "budget");
-  await notify(store, run.userId, run.integrationId, "warning", "spend", "Developer is over the plan by $0.22.");
+  await notify(store, run.userId, run.integrationId, "warning", "spend", `Developer is over the plan by $0.22 on ${await integrationLabel(store, run)}.`);
   await store.saveRun(run);
   return run;
 }
@@ -673,6 +680,7 @@ async function liveReady(store: Store, run: Run): Promise<Run> {
   const secrets = await store.listSecrets(run.userId);
   const integrationForCreds = await store.getIntegration(run.userId, run.integrationId);
   const credHost = integrationForCreds?.host ?? "api.calendly.com";
+  const label = integrationForCreds?.name?.trim() || integrationForCreds?.app || "this integration";
   const fields = credentialFieldsFromDocs(`${run.product?.source.text ?? ""}\n${run.product?.auth ?? ""}`);
   const missing = fields.filter(
     (field) =>
@@ -684,15 +692,15 @@ async function liveReady(store: Store, run: Run): Promise<Run> {
       run,
       "orchestrator",
       fields.length > 1
-        ? `The docs ask for ${fields.map((field) => field.label).join(" and ")}. Paste each one in the card. I store them encrypted and I will never repeat them in the chat.`
-        : "Calendly needs a personal access token. Paste it in the card below. I store it encrypted and I will never repeat it in the chat.",
+        ? `The docs for ${label} ask for ${fields.map((field) => field.label).join(" and ")}. Paste each one in the card. I store them encrypted and I will never repeat them in the chat.`
+        : `${label} needs a personal access token. Paste it in the card below. I store it encrypted and I will never repeat it in the chat.`,
     );
     await talk(store, run, "orchestrator", credentialCardBody(credHost, fields), "credential");
     if (run.product) run.product.gate = "credential";
     await store.saveRun(run);
     return run;
   }
-  await talk(store, run, "orchestrator", "Ready to build. I have the OpenRouter key and the Calendly token.");
+  await talk(store, run, "orchestrator", `Ready to build ${label}. I have the OpenRouter key and the token.`);
   if (run.product) {
     run.product.hld = HLD;
     run.product.lld = LLD;

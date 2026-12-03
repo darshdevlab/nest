@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { MoreHorizontal } from "lucide-react";
 import { AgentPortrait } from "@/components/agent-portrait";
 import { DocumentList } from "@/components/document-sheet";
 import { InfraGraph } from "@/components/infra-graph";
@@ -48,7 +50,7 @@ interface ProductState {
 }
 
 interface Detail {
-  integration: { id: string; app: string; status: string; docsUrl: string };
+  integration: { id: string; app: string; name?: string; status: string; docsUrl: string };
   versions: Array<{ id: string; tag: string; active: boolean }>;
   product: ProductState | null;
   code: { files?: ProductFile[] } | null;
@@ -109,12 +111,17 @@ function PullHistory({ gate, status }: { gate?: string; status?: string }) {
 
 export function IntegrationWorkspace({ id }: { id: string }) {
   const toast = useToast();
+  const router = useRouter();
   const { simulation, ready } = useSimulation();
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<string | null>(null);
   const [panel, setPanel] = useState(true);
+  const [menu, setMenu] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [typedName, setTypedName] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const [optimistic, setOptimistic] = useState<ChatMessage[]>([]);
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -203,19 +210,71 @@ export function IntegrationWorkspace({ id }: { id: string }) {
   }
 
   const product = detail?.product ?? null;
+  const integrationName = detail?.integration.name?.trim() || detail?.integration.app || "Integration";
+
+  function openDelete() {
+    setMenu(false);
+    setTypedName("");
+    setConfirmDelete(true);
+  }
+
+  async function removeIntegration() {
+    if (!detail || typedName.trim() !== integrationName) return;
+    setDeleting(true);
+    try {
+      await api(`/api/integrations/${detail.integration.id}`, {
+        method: "DELETE",
+        body: JSON.stringify({ name: typedName.trim() }),
+      });
+      router.push("/integrations");
+    } catch (reason) {
+      setDeleting(false);
+      toast(reason instanceof Error ? reason.message : "Could not delete the integration.");
+    }
+  }
 
   return (
     <div className="flex h-[calc(100vh-4rem)] min-w-0 flex-col" data-testid="integration-workspace">
       <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 md:px-6">
         <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-foreground">{detail?.integration.app ?? "Integration"}</p>
+          <p className="truncate text-sm font-semibold text-foreground" data-testid="thread-title">
+            {integrationName}
+          </p>
+          {detail && integrationName !== detail.integration.app ? (
+            <p className="truncate text-xs text-muted-foreground">{detail.integration.app}</p>
+          ) : null}
           <p className="text-xs text-muted-foreground" data-testid="run-state">
             {run ? runLabel(run.state) : "Loading"}
           </p>
         </div>
-        <Button type="button" variant="outline" onClick={() => setPanel((open) => !open)}>
-          {panel ? "Hide documents" : "Documents"}
-        </Button>
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <Button
+              type="button"
+              variant="outline"
+              aria-label="Integration actions"
+              data-testid="integration-menu"
+              onClick={() => setMenu((open) => !open)}
+            >
+              <MoreHorizontal className="size-4" aria-hidden="true" />
+            </Button>
+            {menu ? (
+              <div className="absolute right-0 z-20 mt-2 w-52 rounded-xl border border-border bg-card p-1 shadow-lg">
+                <button
+                  type="button"
+                  data-testid="delete-integration"
+                  className="w-full rounded-lg px-3 py-2 text-left text-sm font-semibold text-error-text hover:bg-tint"
+                  onClick={openDelete}
+                >
+                  Delete integration
+                </button>
+              </div>
+            ) : null}
+          </div>
+          <Button type="button" variant="outline" onClick={() => setPanel((open) => !open)}>
+            {panel ? "Hide documents" : "Documents"}
+          </Button>
+        </div>
       </div>
       {error ? <p className="px-4 py-2 text-sm text-error-text">{error}</p> : null}
       <div className="flex min-h-0 flex-1">
@@ -289,6 +348,13 @@ export function IntegrationWorkspace({ id }: { id: string }) {
         {panel ? (
           <aside className="hidden w-[380px] shrink-0 flex-col overflow-hidden border-l border-border lg:flex">
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
+            <div>
+              <p className="text-xs font-medium text-muted-foreground">Integration</p>
+              <h2 className="text-sm font-semibold" data-testid="side-integration-name">{integrationName}</h2>
+              {detail && integrationName !== detail.integration.app ? (
+                <p className="text-xs text-muted-foreground">{detail.integration.app}</p>
+              ) : null}
+            </div>
             <div>
               <h2 className="text-sm font-semibold">Documents</h2>
               <div className="mt-3">
@@ -375,16 +441,68 @@ export function IntegrationWorkspace({ id }: { id: string }) {
               <div className="mt-2 h-[220px] w-full">
                 <InfraGraph
                   accent={simulation ? "#6d4cff" : "#2145ff"}
-                  integration={detail?.integration.app}
+                  integration={integrationName}
                   status={detail?.integration.status}
                   moving={detail?.integration.status === "Live" || Boolean(run && run.state !== "MONITOR")}
                   active={detail?.integration.status === "Live" ? "integration" : "workflow"}
                 />
               </div>
             </div>
+            <div className="shrink-0 border-t border-border px-4 py-3">
+              <button
+                type="button"
+                data-testid="delete-integration-panel"
+                className="text-sm font-semibold text-error-text"
+                onClick={openDelete}
+              >
+                Delete integration
+              </button>
+            </div>
           </aside>
         ) : null}
       </div>
+      {confirmDelete ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#142033]/50 p-4" role="presentation">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-integration-title"
+            data-testid="delete-dialog"
+            className="w-full max-w-md rounded-2xl bg-card p-5 text-foreground shadow-xl"
+          >
+            <h2 id="delete-integration-title" className="text-lg font-semibold">
+              Delete {integrationName}
+            </h2>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              This removes the stored keys, runs, and docs for this integration in Nest. The GitHub repo and pull request history are not deleted.
+            </p>
+            <label className="mt-4 flex flex-col gap-2 text-sm">
+              <span>Type {integrationName} to confirm</span>
+              <input
+                className="h-10 rounded-lg border border-border bg-card px-3"
+                data-testid="delete-confirm-name"
+                value={typedName}
+                onChange={(event) => setTypedName(event.target.value)}
+                autoComplete="off"
+              />
+            </label>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setConfirmDelete(false)} disabled={deleting}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                data-testid="delete-confirm"
+                disabled={deleting || typedName.trim() !== integrationName}
+                onClick={() => void removeIntegration()}
+              >
+                {deleting ? "Deleting" : "Delete"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

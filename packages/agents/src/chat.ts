@@ -84,8 +84,21 @@ export async function respondToRun(
     return finish(store, run);
   }
 
+  const label = run.product
+    ? (await store.getIntegration(run.userId, run.integrationId))?.name?.trim() || null
+    : null;
+
   if (isOffTopic(trimmed)) {
-    await speak(store, run, simulating, "orchestrator", OFF_TOPIC, "normal");
+    await speak(
+      store,
+      run,
+      simulating,
+      "orchestrator",
+      label
+        ? `That is outside ${label}. I can help with endpoints, auth, review, and changes to this connector.`
+        : OFF_TOPIC,
+      "normal",
+    );
     return finish(store, run);
   }
 
@@ -133,7 +146,7 @@ export async function respondToRun(
     return finish(store, run);
   }
 
-  const draft = scriptedReply(trimmed);
+  const draft = scriptedReply(trimmed, label);
   await speak(store, run, simulating, "orchestrator", draft, "normal");
   return finish(store, run);
 }
@@ -266,18 +279,25 @@ function changeIntent(text: string): "last-active" | "pagination" | null {
   return null;
 }
 
-function scriptedReply(text: string): string {
+function scriptedReply(text: string, label: string | null): string {
+  const on = label ? `On ${label}, ` : "";
   if (/\bendpoints?\b|\/users\/me|\bmemberships?\b/i.test(text)) {
     const named = text.match(/\/[a-z0-9/_-]+/i);
     return named
-      ? `I will sync ${named[0]}. Only that read leaves the sandbox.`
-      : "I will sync the GET endpoints you named. Only those reads leave the sandbox.";
+      ? `${on}I will sync ${named[0]}. Only that read leaves the sandbox.`
+      : `${on}I will sync the GET endpoints you named. Only those reads leave the sandbox.`;
   }
   if (/\b(bearer|oauth|auth method|authentication|api key)\b/i.test(text)) {
-    return "Bearer auth stays on this connector. I will not store the token in the client.";
+    return label
+      ? `Bearer auth stays on ${label}. I will not store the token in the client.`
+      : "Bearer auth stays on this connector. I will not store the token in the client.";
   }
   if (/\breview\b/i.test(text)) {
-    return "Review stays on. A person still approves promotion when a gate asks.";
+    return label
+      ? `Review stays on for ${label}. A person still approves promotion when a gate asks.`
+      : "Review stays on. A person still approves promotion when a gate asks.";
   }
-  return GENERIC;
+  return label
+    ? `I am staying on ${label}. Tell me which endpoints to sync, which auth method to use, whether to keep review on, or a change to the client.`
+    : GENERIC;
 }

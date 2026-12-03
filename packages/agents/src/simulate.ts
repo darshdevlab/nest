@@ -167,7 +167,7 @@ export function simulationPlan(kind: DemoScenario): SimPlan {
 
 export async function startSimulation(
   store: Store,
-  input: { userId: string; owner: string; scenario: DemoScenario },
+  input: { userId: string; owner: string; scenario: DemoScenario; name?: string },
 ): Promise<Run> {
   const halted = await store.halt(input.userId);
   const integrationId = randomUUID();
@@ -229,6 +229,7 @@ export async function startSimulation(
     id: integrationId,
     userId: input.userId,
     app: "Calendly",
+    name: input.name?.trim() || "Calendly",
     docsUrl: "https://developer.calendly.com/api-docs",
     status: run.state === "MONITOR" ? "Live" : run.state === "HALTED" ? "Halted" : "Waiting approval",
     owner: input.owner,

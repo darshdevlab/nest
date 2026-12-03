@@ -57,7 +57,7 @@ interface Run {
   error: string | null;
   simulated: boolean;
   steps: Step[];
-  spec: { app?: string; host?: string; endpoints?: Array<{ method: string; path: string }> } | null;
+  spec: { app?: string; name?: string; host?: string; endpoints?: Array<{ method: string; path: string }> } | null;
   design: { trd?: string; hld?: string; lld?: string } | null;
   plan: { files?: SimFile[]; gates?: Gate[] } | null;
   product: FlowProduct | null;
@@ -240,7 +240,7 @@ export function RunView({ id }: { id: string }) {
         <Card className="gap-4 rounded-[12px] border border-border px-4 py-4 ring-0">
           <h3 className="text-base font-semibold">Spec review</h3>
           <p className="text-sm text-muted-foreground">
-            {run.spec?.app} · {run.spec?.host}
+            {run.spec?.name || run.spec?.app} · {run.spec?.host}
           </p>
           <ul className="text-sm text-foreground">
             {(run.spec?.endpoints ?? []).map((endpoint) => (

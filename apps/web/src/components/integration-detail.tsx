@@ -11,7 +11,7 @@ import { api } from "@/lib/api";
 import type { IntegrationStatus } from "@/lib/integrations";
 
 interface Detail {
-  integration: { id: string; app: string; status: IntegrationStatus; lastSync: string | null };
+  integration: { id: string; app: string; name?: string; status: IntegrationStatus; lastSync: string | null };
   versions: Array<{ id: string; tag: string; active: boolean }>;
   records: Array<{ id: string; user: string; licence: string; lastActive: string; usage: number }>;
   runs: Array<{ id: string; state: string; scenario: string | null }>;
@@ -68,7 +68,12 @@ export function IntegrationDetail({ id }: { id: string }) {
     <div className="flex w-full max-w-[1040px] min-w-0 flex-col gap-4" data-testid="integration-detail">
       <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl font-semibold break-words">{detail.integration.app}</h2>
+          <div className="min-w-0">
+            <h2 className="text-xl font-semibold break-words">{detail.integration.name || detail.integration.app}</h2>
+            {detail.integration.name && detail.integration.name !== detail.integration.app ? (
+              <p className="text-sm text-muted-foreground">{detail.integration.app}</p>
+            ) : null}
+          </div>
           <StatusBadge status={detail.integration.status} />
         </div>
         <p className="text-sm text-muted-foreground">Last sync: {detail.integration.lastSync ?? "Not yet"}</p>

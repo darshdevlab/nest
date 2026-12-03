@@ -16,7 +16,7 @@ interface Monitor {
 }
 
 interface Row {
-  integration: { id: string; app: string; status: string };
+  integration: { id: string; app: string; name?: string; status: string };
   monitor: Monitor | null;
   state: string | null;
 }
@@ -47,7 +47,12 @@ export function MonitoringView() {
         {rows?.map((row) => (
           <article key={row.integration.id} className="rounded-2xl border border-border bg-card p-4" data-testid="monitoring">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-semibold">{row.integration.app}</h2>
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold">{row.integration.name || row.integration.app}</h2>
+                {row.integration.name && row.integration.name !== row.integration.app ? (
+                  <p className="text-xs text-muted-foreground">{row.integration.app}</p>
+                ) : null}
+              </div>
               <span className="text-xs font-semibold text-muted-foreground">{row.integration.status}</span>
             </div>
             {row.monitor ? (

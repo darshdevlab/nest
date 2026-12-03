@@ -137,7 +137,7 @@ interface InfraPayload {
   workflow: { name: string; mode: string; detail: string };
   sandboxes: Array<{ id: string; name: string; status: string; cpu: string; memory: string; egress: string; calls: string }>;
   pipelines: Array<{ name: string; status: string; detail: string }>;
-  integrations: Array<{ id: string; app: string; status: string; stage: string; state: string | null }>;
+  integrations: Array<{ id: string; app: string; name?: string; status: string; stage: string; state: string | null }>;
 }
 
 function PlatformCard({ title, testId, children }: { title: string; testId?: string; children: ReactNode }) {
@@ -167,7 +167,7 @@ export function InfraView() {
           accent={simulation ? "#6d4cff" : "#2145ff"}
           moving={Boolean(payload?.integrations.some((row) => row.status === "Live" || row.stage === "Running" || row.stage === "Sandbox"))}
           active={payload?.integrations[0] ? "integration" : payload ? "functions" : null}
-          integration={payload?.integrations[0]?.app ?? null}
+          integration={payload?.integrations[0]?.name || payload?.integrations[0]?.app || null}
           status={payload?.integrations[0]?.status ?? null}
         />
         </div>
@@ -220,7 +220,7 @@ export function InfraView() {
         <ul className="flex flex-col gap-2">
           {payload?.integrations.map((row) => (
             <li key={row.id} className="flex items-center justify-between gap-3 rounded-lg border border-[#1c2433]/15 px-3 py-2" data-testid="infra-status">
-              <span className="font-semibold">{row.app}</span>
+              <span className="font-semibold">{row.name || row.app}</span>
               <span className="rounded-full bg-[#142033] px-2 py-0.5 text-xs font-semibold text-white">{row.stage}</span>
             </li>
           ))}

@@ -69,12 +69,14 @@ export const systemFlags = ctl.table("system_flags", {
   reviewChosen: boolean("review_chosen").notNull().default(false),
   tourCompleted: boolean("tour_completed").notNull().default(false),
   simulation: boolean("simulation").notNull().default(true),
+  sampleHidden: boolean("sample_hidden").notNull().default(false),
 });
 
 export const integrations = ctl.table("integrations", {
   id: text("id").primaryKey(),
   userId: text("user_id").notNull(),
   app: text("app").notNull(),
+  name: text("name").notNull().default(""),
   docsUrl: text("docs_url").notNull().default(""),
   status: text("status").notNull(),
   owner: text("owner").notNull(),

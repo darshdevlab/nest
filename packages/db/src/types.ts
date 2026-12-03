@@ -29,6 +29,7 @@ export interface Integration {
   id: string;
   userId: string;
   app: string;
+  name: string;
   docsUrl: string;
   status: IntegrationStatus;
   owner: string;
@@ -275,6 +276,7 @@ export interface Store {
   listIntegrations(userId: string): Promise<Integration[]>;
   getIntegration(userId: string, id: string): Promise<Integration | null>;
   saveIntegration(row: Integration): Promise<void>;
+  deleteIntegration(userId: string, id: string): Promise<boolean>;
   listRuns(userId: string, integrationId?: string): Promise<Run[]>;
   getRun(userId: string, id: string): Promise<Run | null>;
   loadRun(id: string): Promise<Run | null>;
@@ -292,6 +294,8 @@ export interface Store {
   setTourCompleted(userId: string, completed: boolean): Promise<void>;
   simulationEnabled(userId: string): Promise<boolean>;
   setSimulation(userId: string, enabled: boolean): Promise<void>;
+  sampleHidden(userId: string): Promise<boolean>;
+  setSampleHidden(userId: string, hidden: boolean): Promise<void>;
   listAlerts(userId: string): Promise<Alert[]>;
   addAlert(alert: Alert): Promise<void>;
   markAlertRead(userId: string, id: string): Promise<void>;

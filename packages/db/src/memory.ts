@@ -29,6 +29,7 @@ interface Memory {
   review: Map<string, "auto" | "always">;
   tour: Map<string, boolean>;
   simulation: Map<string, boolean>;
+  sampleHidden: Map<string, boolean>;
   secrets: Map<string, { ciphertext: string; hint: string }>;
   messages: RunMessage[];
   spend: SpendLine[];
@@ -51,6 +52,7 @@ function empty(): Memory {
     review: new Map(),
     tour: new Map(),
     simulation: new Map(),
+    sampleHidden: new Map(),
     secrets: new Map(),
     messages: [],
     spend: [],
@@ -75,9 +77,27 @@ export function createMemoryStore(seed: Memory = empty()): Store {
       return db.integrations.find((row) => row.userId === userId && row.id === id) ?? null;
     },
     async saveIntegration(row) {
-      const index = db.integrations.findIndex((item) => item.id === row.id);
-      if (index === -1) db.integrations.push(row);
-      else db.integrations[index] = row;
+      const next = { ...row, name: row.name?.trim() || row.app };
+      const index = db.integrations.findIndex((item) => item.id === next.id);
+      if (index === -1) db.integrations.push(next);
+      else db.integrations[index] = next;
+    },
+    async deleteIntegration(userId, id) {
+      const owned = db.integrations.find((item) => item.userId === userId && item.id === id);
+      if (!owned) return false;
+      const runIds = new Set(db.runs.filter((run) => run.userId === userId && run.integrationId === id).map((run) => run.id));
+      db.integrations = db.integrations.filter((item) => item.id !== id);
+      db.runs = db.runs.filter((run) => !runIds.has(run.id));
+      db.versions = db.versions.filter((version) => version.integrationId !== id);
+      db.alerts = db.alerts.filter((alert) => alert.integrationId !== id);
+      db.approvals = db.approvals.filter((approval) => !runIds.has(approval.runId));
+      db.records = db.records.filter((record) => record.integrationId !== id);
+      db.messages = db.messages.filter((message) => !runIds.has(message.runId));
+      db.spend = db.spend.filter((line) => line.integrationId !== id);
+      db.memories = db.memories.filter((item) => item.integrationId !== id);
+      db.lessons = db.lessons.filter((item) => item.integrationId !== id);
+      db.decisions = db.decisions.filter((item) => item.integrationId !== id);
+      return true;
     },
     async listRuns(userId, integrationId) {
       return db.runs.filter(
@@ -160,6 +180,12 @@ export function createMemoryStore(seed: Memory = empty()): Store {
     },
     async setSimulation(userId, enabled) {
       db.simulation.set(userId, enabled);
+    },
+    async sampleHidden(userId) {
+      return db.sampleHidden.get(userId) ?? false;
+    },
+    async setSampleHidden(userId, hidden) {
+      db.sampleHidden.set(userId, hidden);
     },
     async listAlerts(userId) {
       return db.alerts.filter((alert) => alert.userId === userId);

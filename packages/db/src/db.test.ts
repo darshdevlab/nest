@@ -9,11 +9,11 @@ import { schemaStatements } from "./sql";
 const userId = "user_test";
 
 describe("integration dedupe", () => {
-  it("keeps one Calendly row and prefers Live", () => {
+  it("keeps two Calendly rows when the names differ", () => {
     const rows = dedupeIntegrations([
-      { id: "b", app: "Calendly", host: "api.calendly.com", status: "Building", lastSync: null },
-      { id: "a", app: "Calendly", host: "api.calendly.com", status: "Live", lastSync: "2026-12-02T10:00:00.000Z" },
-      { id: "c", app: "Other", host: "api.other.test", status: "Building", lastSync: null },
+      { id: "b", name: "Calendly sales", app: "Calendly", host: "api.calendly.com", status: "Building", lastSync: null },
+      { id: "a", name: "Calendly support", app: "Calendly", host: "api.calendly.com", status: "Live", lastSync: "2026-12-02T10:00:00.000Z" },
+      { id: "c", name: "Calendly sales", app: "Calendly", host: "api.calendly.com", status: "Live", lastSync: "2026-12-02T11:00:00.000Z" },
     ]);
     expect(rows.map((row) => row.id).sort()).toEqual(["a", "c"]);
   });
@@ -106,6 +106,7 @@ describe("pglite schemas", () => {
       id: "int_test",
       userId,
       app: "Calendly",
+      name: "Calendly",
       docsUrl: "https://developer.calendly.com/api-docs",
       status: "Building",
       owner: "Tester",

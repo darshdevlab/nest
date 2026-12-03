@@ -8,13 +8,15 @@ import type { IntegrationStatus } from "@/lib/integrations";
 export interface IntegrationListItem {
   id: string;
   app: string;
+  name?: string;
   host: string;
   status: IntegrationStatus;
   lastSync: string | null;
   owner: string;
+  sample?: boolean;
 }
 
-export function useIntegrationList() {
+export function useIntegrationList(refresh = 0) {
   const [rows, setRows] = useState<IntegrationListItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,7 +34,7 @@ export function useIntegrationList() {
     return () => {
       live = false;
     };
-  }, [simulation]);
+  }, [simulation, refresh]);
 
   return { rows, error };
 }

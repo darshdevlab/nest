@@ -29,7 +29,12 @@ export function NewIntegrationForm() {
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const name = String(data.get("name") ?? "").trim();
     const docsUrl = String(data.get("docsUrl") ?? "").trim();
+    if (!name) {
+      setError("Integration name is required.");
+      return;
+    }
     if (mode !== "url" && docsText.trim().length < 12) {
       setError(mode === "file" ? "Choose a documentation file." : "Paste the documentation.");
       return;
@@ -37,7 +42,7 @@ export function NewIntegrationForm() {
     setPending(true);
     setError(null);
     try {
-      const payload: Record<string, string> = { approval, flow: "product" };
+      const payload: Record<string, string> = { approval, flow: "product", name };
       if (mode === "url") payload.docsUrl = docsUrl;
       if (mode === "text" || mode === "file") {
         payload.docsText = docsText;
@@ -84,6 +89,20 @@ export function NewIntegrationForm() {
         </p>
       </div>
       <form className="flex flex-col gap-4" noValidate onSubmit={onSubmit}>
+        <label className="flex flex-col gap-2">
+          <span className="text-sm font-medium text-foreground">Integration name</span>
+          <Input
+            name="name"
+            required
+            maxLength={80}
+            placeholder="Calendly - Sales team"
+            aria-label="Integration name"
+            data-testid="integration-name"
+          />
+          <span className="text-xs text-muted-foreground">
+            Required. The same service can be added more than once when each name is different.
+          </span>
+        </label>
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Documentation source">
           {(
             [
