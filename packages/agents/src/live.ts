@@ -461,6 +461,18 @@ const fakeFetch = async (input, init = {}) => {
     const resHeaders = { "content-type": "application/json" };
     return new Response(JSON.stringify(body), { status: 200, headers: resHeaders });
   }
+  if (endpoint.list && spec.pagination.style === "page") {
+    const param = spec.pagination.requestParam || "page";
+    const n = Number(url.searchParams.get(param) || "1");
+    let out = body;
+    if (n >= 3) {
+      if (Array.isArray(out)) out = [];
+      else { const key = Object.keys(out).find((k) => Array.isArray(out[k])); if (key) out[key] = []; }
+    }
+    const resHeaders = { "content-type": "application/json" };
+    if (n < 2) { const next = new URL(url); next.searchParams.set(param, "2"); resHeaders.link = "<" + next.toString() + ">; rel=\\"next\\""; }
+    return new Response(JSON.stringify(out), { status: 200, headers: resHeaders });
+  }
   if (endpoint.list && spec.pagination.style === "link-header") {
     const second = url.searchParams.get("page") === "2";
     const next = new URL(url); next.searchParams.set("page", "2");
@@ -483,8 +495,9 @@ try {
     out.checks.push({ name: "Only GET", pass: calls.every((c) => c.method === "GET"), detail: [...new Set(calls.map((c) => c.method))].join(",") });
     out.checks.push({ name: "Retried after 429", pass: calls.length >= 2 && calls[1].path === calls[0].path, detail: calls.slice(0, 2).map((c) => c.path).join(" then ") });
     const listPaths = spec.endpoints.filter((e) => e.list);
-    const paged = spec.pagination.style === "none" || listPaths.length === 0 || calls.some((c) => c.query.includes(spec.pagination.style === "link-header" ? "page=2" : "nest-page-2"));
-    out.checks.push({ name: "Followed page 2", pass: paged, detail: spec.pagination.nextField || "Link header" });
+    const marker = spec.pagination.style === "cursor" ? "nest-page-2" : (spec.pagination.style === "page" ? (spec.pagination.requestParam || "page") : "page") + "=2";
+    const paged = spec.pagination.style === "none" || listPaths.length === 0 || calls.some((c) => c.query.includes(marker));
+    out.checks.push({ name: "Followed page 2", pass: paged, detail: spec.pagination.style === "cursor" ? spec.pagination.nextField : marker });
     out.checks.push({ name: "Mapped users", pass: out.users.length > 0, detail: out.users.length + " users" });
     out.checks.push({ name: "No token in logs", pass: !logs.join("\\n").includes(TOKEN), detail: logs.length + " log lines" });
     out.ok = out.checks.every((c) => c.pass);

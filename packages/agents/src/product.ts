@@ -1242,7 +1242,7 @@ async function liveBuild(store: Store, run: Run): Promise<Run> {
   }
   let failures: string[] = [];
   while (!state.contract?.ok) {
-    if (state.files?.length && state.contract && state.loops >= 2) {
+    if (state.files?.length && state.contract && state.loops >= 3) {
       return liveStop(store, run, `Sandbox tests still fail after ${state.loops} repair loops: ${failures.join("; ").slice(0, 400)}`);
     }
     if (!state.files?.length || state.contract) {
