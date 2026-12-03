@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { GITHUB_PR_SECRET, INTEGRATIONS_REPO, advanceLiveDelivery, githubPushAccess, DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, keyUsage, continueAfterCredentials, credentialFieldsFromDocs, liveCredentialFields, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
+import { CONNECTIONS, GITHUB_PR_SECRET, GUARDRAILS, MCP_STATEMENT, MODEL_TOOL_STATEMENT, PROFILES, INTEGRATIONS_REPO, advanceLiveDelivery, githubPushAccess, DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, keyUsage, continueAfterCredentials, credentialFieldsFromDocs, liveCredentialFields, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
 import { dedupeIntegrations, integrationKey, runWithQueryStat, type Integration, type Run, type RunProduct, type RunSummary, type Store } from "@nest/db";
 import {
@@ -614,23 +614,37 @@ export function createApp(hooks?: AppHooks) {
 
   app.get("/agents", async (c) => {
     const runs = await runViews(c.get("store"), c.get("userId"));
+    const spend = await c.get("store").listSpend(c.get("userId"));
     const latest = [...runs].reverse().find((run) => run.steps.length > 0) ?? null;
     const active = latest && !["MONITOR", "HALTED", "NEEDS_GITHUB", "G1", "NEEDS_TOKEN"].includes(latest.state) ? latest.steps.at(-1)?.agent : null;
     return c.json(
-      ROSTER.map((agent) => ({
-        id: agent.id,
-        name: agent.name,
-        model: "No model call yet",
-        fallbacks: [],
-        responsibility: agent.responsibility,
-        why: agent.why,
-        fit: agent.fit,
-        budgetUsd: agent.budgetUsd,
-        tools: agent.tools,
-        activity: latest && latest.costUsd > 0 && active === agent.id ? "Working" : "Idle",
-      })),
+      ROSTER.map((agent) => {
+        const profile = PROFILES.find((item) => item.id === agent.id);
+        const calls = spend.filter((line) => line.agent === agent.id && !line.simulated);
+        const callUsd = calls.reduce((sum, line) => sum + line.costUsd, 0);
+        return {
+          id: agent.id,
+          name: agent.name,
+          model: agent.model,
+          fallbacks: [...agent.fallbacks],
+          liveRole: profile?.liveRole ?? "code",
+          liveChain: profile?.liveChain ?? [],
+          escalation: profile?.escalation ?? null,
+          responsibility: agent.responsibility,
+          why: agent.why,
+          fit: agent.fit,
+          budgetUsd: agent.budgetUsd,
+          tools: agent.tools,
+          callStatus: calls.length ? `${calls.length} real model ${calls.length === 1 ? "call" : "calls"}, $${callUsd.toFixed(2)}` : "No model call yet",
+          activity: latest && latest.costUsd > 0 && active === agent.id ? "Working" : "Idle",
+        };
+      }),
     );
   });
+
+  app.get("/agents/harness", (c) =>
+    c.json({ guardrails: GUARDRAILS, connections: CONNECTIONS, mcp: MCP_STATEMENT, modelTools: MODEL_TOOL_STATEMENT }),
+  );
 
   app.get("/secrets", async (c) => {
     const store = c.get("store");
@@ -850,7 +864,13 @@ export function createApp(hooks?: AppHooks) {
       store.listDecisions(userId, agent),
       store.listSpend(userId),
     ]);
-    return c.json({ memories, lessons, decisions, spend: spend.filter((line) => line.agent === agent) });
+    return c.json({
+      memories,
+      lessons,
+      decisions,
+      spend: spend.filter((line) => line.agent === agent),
+      profile: PROFILES.find((item) => item.id === agent) ?? null,
+    });
   });
 
   app.get("/data", async (c) => {

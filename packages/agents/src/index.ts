@@ -21,3 +21,5 @@ export type {
 } from "./types";
 export { keyUsage } from "./live";
 export { INTEGRATIONS_REPO, githubPushAccess } from "./github";
+export { CONNECTIONS, GUARDRAILS, MCP_STATEMENT, MODEL_TOOL_STATEMENT, PROFILES } from "./profiles";
+export type { AgentProfile, AgentTool, Guardrail, GuardrailStatus } from "./profiles";

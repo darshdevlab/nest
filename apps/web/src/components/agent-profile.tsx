@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AgentPortrait } from "@/components/agent-portrait";
+import { AgentHarness, type HarnessInfo, type HarnessProfile } from "@/components/agent-harness";
 import { api } from "@/lib/api";
 
 interface Agent {
@@ -43,10 +44,14 @@ export function AgentProfile({ id }: { id: string }) {
   const [memories, setMemories] = useState<Memory[]>([]);
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [decisions, setDecisions] = useState<Decision[]>([]);
+  const [profile, setProfile] = useState<HarnessProfile | null>(null);
+  const [harness, setHarness] = useState<HarnessInfo | null>(null);
 
   useEffect(() => {
     api<Agent[]>("/api/agents").then((rows) => setAgent(rows.find((item) => item.id === id) ?? null));
-    api<{ memories: Memory[]; lessons: Lesson[]; decisions: Decision[] }>(`/api/agents/${id}`).then((body) => {
+    api<HarnessInfo>("/api/agents/harness").then(setHarness).catch(() => setHarness(null));
+    api<{ memories: Memory[]; lessons: Lesson[]; decisions: Decision[]; profile?: HarnessProfile | null }>(`/api/agents/${id}`).then((body) => {
+      setProfile(body.profile ?? null);
       setMemories(body.memories);
       setLessons(body.lessons);
       setDecisions(body.decisions);
@@ -67,16 +72,8 @@ export function AgentProfile({ id }: { id: string }) {
           <p className="text-sm text-muted-foreground">{agent.responsibility}</p>
         </div>
       </div>
+      {profile && harness ? <AgentHarness profile={profile} guardrails={harness.guardrails} mcp={harness.mcp} modelTools={harness.modelTools} /> : null}
       <div className="grid gap-4 lg:grid-cols-2">
-        <section className="rounded-2xl border border-border bg-card p-4">
-          <h3 className="font-semibold">Model</h3>
-          <p className="mt-2 text-sm">{agent.model}</p>
-          <p className="mt-2 text-sm text-muted-foreground">{agent.why}</p>
-          <p className="mt-2 text-sm text-muted-foreground">{agent.fit}</p>
-          <p className="mt-2 text-sm">About ${agent.budgetUsd.toFixed(2)} of the per-run cap.</p>
-          <p className="mt-2 text-sm text-muted-foreground">Free fallback: {agent.fallbacks.at(-1)}</p>
-          <p className="mt-2 text-sm">Tools: {agent.tools === "none" ? "none" : "Tool Gateway"}</p>
-        </section>
         <section className="rounded-2xl border border-border bg-card p-4">
           <h3 className="font-semibold">Memory</h3>
           <p className="mt-2 text-sm text-muted-foreground">Stored in Neon tables agent_memories, agent_lessons, and agent_decisions. Kept with the account.</p>

@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { AgentDialog } from "@/components/agent-dialog";
+import { GuardrailList, ROLE_LABEL, type HarnessInfo, type HarnessProfile } from "@/components/agent-harness";
 import { AgentPortrait } from "@/components/agent-portrait";
 import { InfraBoard, type EndpointHealth, type HealthItem, type MatrixRow } from "@/components/infra-board";
 import { Card } from "@/components/ui/card";
@@ -58,53 +59,125 @@ export function AlertsView() {
 
 const order = ["Orchestrator", "Doc Reader", "Architect", "Developer", "Tester", "QA", "DevOps", "Monitor"];
 
+type ArmyAgent = {
+  id: string;
+  name: string;
+  model: string;
+  why?: string;
+  fit?: string;
+  responsibility: string;
+  tools: string;
+  fallbacks: string[];
+  liveRole?: HarnessProfile["liveRole"];
+  callStatus?: string;
+  activity?: string;
+};
+
 export function ArmyView() {
-  const [agents, setAgents] = useState<
-    Array<{ id: string; name: string; model: string; why?: string; fit?: string; responsibility: string; tools: string; fallbacks: string[] }>
-  >([]);
-  const [open, setOpen] = useState<(typeof agents)[number] | null>(null);
+  const [agents, setAgents] = useState<ArmyAgent[]>([]);
+  const [open, setOpen] = useState<ArmyAgent | null>(null);
+  const [tab, setTab] = useState<"agents" | "guardrails" | "connections">("agents");
+  const [harness, setHarness] = useState<HarnessInfo | null>(null);
   useEffect(() => {
-    api<typeof agents>("/api/agents")
+    api<ArmyAgent[]>("/api/agents")
       .then(setAgents)
       .catch(() => setAgents([]));
+    api<HarnessInfo>("/api/agents/harness")
+      .then(setHarness)
+      .catch(() => setHarness(null));
   }, []);
   const roster = [...agents].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+  const tabs = [
+    ["agents", "Agents"],
+    ["guardrails", "Guardrails"],
+    ["connections", "Connections and tools"],
+  ] as const;
   return (
     <div className="flex w-full flex-col gap-4" data-tour="tour-army">
-      <p className="text-sm text-muted-foreground">Eight roles, one run. Open a card to see the model, context, memory, and lessons.</p>
-      <ol className="flex flex-wrap gap-2" data-tour="timeline">
-        {order.map((name, index) => (
-          <li key={name}>
-            <button
-              type="button"
-              className="rounded-full bg-tint px-3 py-1 text-sm font-medium text-foreground"
-              onClick={() => {
-                const match = roster.find((agent) => agent.name === name);
-                if (match) setOpen(match);
-              }}
-            >
-              {index + 1}. {name}
-            </button>
-          </li>
-        ))}
-      </ol>
-      <div className="grid gap-3 md:grid-cols-2" data-tour="army">
-        {roster.map((agent) => (
-          <Card key={agent.id} className="rounded-2xl border border-border bg-card ring-0">
-            <button type="button" className="block w-full px-4 py-4 text-left" onClick={() => setOpen(agent)} data-testid={`agent-card-${agent.id}`}>
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-3">
-                  <AgentPortrait agentId={agent.id} size="card" />
-                  <h2 className="truncate text-base font-semibold text-foreground">{agent.name}</h2>
-                </div>
-                <span className="shrink-0 rounded-full bg-tint px-2 py-1 text-xs font-semibold text-primary">{(agent as { activity?: string }).activity ?? "Idle"}</span>
-              </div>
-              <p className="mt-2 truncate text-xs text-primary">{agent.model}</p>
-              <p className="mt-2 text-sm text-muted-foreground">{agent.responsibility}</p>
-            </button>
-          </Card>
+      <p className="text-sm text-muted-foreground">Eight roles, one run. Open a card to see the model and fallbacks, the full system prompt, the tools, the connections, the access limits, the guardrails, and how the agent keeps context.</p>
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Agent Army views">
+        {tabs.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            data-testid={`army-tab-${id}`}
+            className={`rounded-full px-3 py-1.5 text-sm font-semibold ${tab === id ? "bg-primary text-white" : "bg-tint text-foreground"}`}
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
         ))}
       </div>
+      {tab === "agents" ? (
+        <>
+          <ol className="flex flex-wrap gap-2" data-tour="timeline">
+            {order.map((name, index) => (
+              <li key={name}>
+                <button
+                  type="button"
+                  className="rounded-full bg-tint px-3 py-1 text-sm font-medium text-foreground"
+                  onClick={() => {
+                    const match = roster.find((agent) => agent.name === name);
+                    if (match) setOpen(match);
+                  }}
+                >
+                  {index + 1}. {name}
+                </button>
+              </li>
+            ))}
+          </ol>
+          <div className="grid gap-3 md:grid-cols-2" data-tour="army">
+            {roster.map((agent) => (
+              <Card key={agent.id} className="rounded-2xl border border-border bg-card ring-0">
+                <button type="button" className="block w-full px-4 py-4 text-left" onClick={() => setOpen(agent)} data-testid={`agent-card-${agent.id}`}>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <AgentPortrait agentId={agent.id} size="card" />
+                      <h2 className="truncate text-base font-semibold text-foreground">{agent.name}</h2>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-tint px-2 py-1 text-xs font-semibold text-primary">{agent.activity ?? "Idle"}</span>
+                  </div>
+                  <p className="mt-2 truncate text-xs font-semibold text-primary">{agent.model}</p>
+                  {agent.fallbacks.length ? <p className="mt-1 truncate text-xs text-muted-foreground">Fallbacks: {agent.fallbacks.join(", ")}</p> : null}
+                  <p className="mt-1 text-xs text-muted-foreground">{agent.liveRole ? ROLE_LABEL[agent.liveRole] : ""}. {agent.callStatus ?? ""}</p>
+                  <p className="mt-2 text-sm text-muted-foreground">{agent.responsibility}</p>
+                  <p className="mt-2 text-xs font-semibold text-primary">Open prompt, tools and guardrails</p>
+                </button>
+              </Card>
+            ))}
+          </div>
+        </>
+      ) : null}
+      {tab === "guardrails" ? (
+        <section className="flex flex-col gap-3" data-testid="army-guardrails">
+          <p className="text-sm leading-6">Every guardrail, what it prevents and where it is enforced. Each one is labelled: enforced on Live runs, in the code but only on the Gateway pipeline, or not implemented yet.</p>
+          {harness ? <GuardrailList items={harness.guardrails} /> : <p className="text-sm text-muted-foreground">Loading guardrails.</p>}
+        </section>
+      ) : null}
+      {tab === "connections" ? (
+        <section className="flex flex-col gap-3" data-testid="army-connections">
+          {harness ? (
+            <>
+              <p className="text-sm leading-6">{harness.mcp}</p>
+              <p className="text-sm leading-6">{harness.modelTools}</p>
+              <ul className="flex flex-col gap-3">
+                {harness.connections.map((item) => (
+                  <li key={item.name} className="rounded-xl border border-border bg-card p-3 text-sm leading-6">
+                    <p className="font-semibold text-foreground">{item.name}</p>
+                    <p className="mt-1"><span className="font-medium">Used for:</span> {item.use}</p>
+                    <p className="mt-1"><span className="font-medium">Sees:</span> {item.sees}</p>
+                    <p className="mt-1"><span className="font-medium">Access:</span> {item.access}</p>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">Loading connections.</p>
+          )}
+        </section>
+      ) : null}
       {open ? <AgentDialog agent={open} onClose={() => setOpen(null)} /> : null}
     </div>
   );

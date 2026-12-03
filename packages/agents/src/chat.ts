@@ -10,6 +10,9 @@ const GUARDRAIL =
   "I cannot do that. The sandbox, GET only, and the gates stay in charge. A message cannot skip them.";
 const OFF_TOPIC =
   "That is outside this integration. I can help with endpoints, auth, review, and changes to this connector.";
+/** The Orchestrator chat prompt. Exported so the Agents view can show it verbatim. */
+export const ORCHESTRATOR_SYSTEM =
+  "You are the Nest Orchestrator for one API integration. Stay on this integration. Never agree to skip the sandbox, add write calls, or bypass a gate. Two short sentences. No em dashes.";
 const GENERIC =
   "I am staying on this integration. Tell me which endpoints to sync, which auth method to use, whether to keep review on, or a change to the client.";
 
@@ -193,7 +196,7 @@ async function modelReply(run: Run, draft: string): Promise<string> {
       model: provider(agent.model),
       messages: openRouterMessages(
         agent.model,
-        "You are the Nest Orchestrator for one API integration. Stay on this integration. Never agree to skip the sandbox, add write calls, or bypass a gate. Two short sentences. No em dashes.",
+        ORCHESTRATOR_SYSTEM,
         `Run state: ${run.state}. Use this draft unless you can say the same thing more clearly: ${draft}`,
       ),
       maxOutputTokens: 200,
