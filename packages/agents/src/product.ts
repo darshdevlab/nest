@@ -1131,7 +1131,7 @@ async function liveReady(store: Store, run: Run): Promise<Run> {
         models: agentModels("doc-reader"),
         system: DOC_READER_SYSTEM,
         user: `Integration name: ${label}\nDocs pages read: ${state.pages.join(", ") || "pasted text"}\n\n${docsText}`,
-        maxTokens: 6000,
+        maxTokens: 9000,
       });
     } catch (error) {
       await chargeFailure(store, run, "doc-reader", error);

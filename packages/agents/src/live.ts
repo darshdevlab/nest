@@ -119,6 +119,7 @@ export async function callModel<T>(input: {
           max_tokens: input.maxTokens,
           temperature: 0.1,
           usage: { include: true },
+          ...(input.parse ? {} : { response_format: { type: "json_object" } }),
           messages: [
             { role: "system", content: input.system },
             { role: "user", content: input.user },
@@ -127,7 +128,7 @@ export async function callModel<T>(input: {
         signal: AbortSignal.timeout(left),
       });
       const payload = (await response.json().catch(() => ({}))) as {
-        choices?: Array<{ message?: { content?: string } }>;
+        choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
         usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
         error?: { message?: string };
         model?: string;
@@ -146,7 +147,7 @@ export async function callModel<T>(input: {
       try {
         data = input.parse ? input.parse(text) : (firstJson(text) as T);
       } catch (error) {
-        failures.push(`${model}: ${error instanceof Error ? error.message : "unreadable"} (${text.length} chars)`);
+        failures.push(`${model}: ${error instanceof Error ? error.message : "unreadable"} (${text.length} chars, finish ${payload.choices?.[0]?.finish_reason ?? "unknown"})`);
         continue;
       }
       return {
@@ -339,7 +340,8 @@ Rules:
 - Only GET endpoints. Never include writes.
 - Pick the 3 to 5 endpoints CloudEagle needs to learn who the users are and how they use the product: the current user, the list of organization members or users with their roles, and one usage or activity signal (events, audit log, activity).
 - Paths are relative to baseUrl and use {placeholders} for ids. requiredQuery lists query params the docs say are required, or that are required in practice (for example a filter that must be one of two options; name the one you would pass).
-- "example" is a minimal but realistic response body for that endpoint that follows the documented field names exactly. For list endpoints include 2 items and the documented pagination object with the next cursor filled in.
+- "example" is a minimal but realistic response body for that endpoint that follows the documented field names exactly, with at most 8 fields per object and short string values. For list endpoints include 2 items and the documented pagination object with the next cursor filled in; if the API returns a bare JSON array, the example is that array.
+- Keep the whole answer under 2500 words. Escape every quote and newline inside strings so the JSON parses.
 - nextField is a dotted path into the response body, for example "pagination.next_page_token". If the API pages with a Link header, set style "link-header" and nextField "".
 - Use only facts from the docs. If something is not documented, say so in notes.`;
 
