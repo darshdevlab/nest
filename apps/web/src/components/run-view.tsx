@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { AgentPortrait } from "@/components/agent-portrait";
 import { RunChat, type ChatMessage } from "@/components/run-chat";
+import { RunPanels, type FlowProduct } from "@/components/run-panels";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api";
@@ -50,6 +51,7 @@ interface Run {
   spec: { app?: string; host?: string; endpoints?: Array<{ method: string; path: string }> } | null;
   design: { trd?: string; hld?: string; lld?: string } | null;
   plan: { files?: SimFile[]; gates?: Gate[] } | null;
+  product: FlowProduct | null;
   sandbox: { ok?: boolean; logs?: string[]; reason?: string } | null;
   records: RecordRow[];
 }
@@ -137,6 +139,25 @@ export function RunView({ id }: { id: string }) {
     }
   }
 
+  async function productAction(action: "approve-plan" | "request-changes" | "approve-merge" | "approve-promote" | "reject", note?: string) {
+    setError(null);
+    revision.current += 1;
+    const seen = revision.current;
+    try {
+      await api(`/api/runs/${id}/product`, {
+        method: "POST",
+        body: JSON.stringify({ action, note }),
+      });
+      const detail = await api<{ run: Run; audit: AuditRow[]; messages: ChatMessage[] }>(`/api/runs/${id}`);
+      if (seen !== revision.current) return;
+      setRun(detail.run);
+      setAudit(detail.audit);
+      setMessages(detail.messages);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not update the run.");
+    }
+  }
+
   async function send(text: string) {
     setError(null);
     revision.current += 1;
@@ -190,7 +211,21 @@ export function RunView({ id }: { id: string }) {
       ) : null}
       {error ? <p className="text-sm text-error-text">{error}</p> : null}
 
-      {run.state === "G1" ? (
+      {run.product ? (
+        <RunPanels
+          product={run.product}
+          files={run.plan?.files ?? []}
+          simulated={run.simulated}
+          onProduct={(action, note) => void productAction(action, note)}
+        />
+      ) : null}
+      {run.product ? (
+        <Link href={`/integrations/${run.integrationId}`} className="text-sm font-semibold text-primary">
+          Open the integration
+        </Link>
+      ) : null}
+
+      {run.state === "G1" && !run.product ? (
         <Card className="gap-4 rounded-[12px] border border-border px-4 py-4 ring-0">
           <h3 className="text-base font-semibold">Spec review</h3>
           <p className="text-sm text-muted-foreground">
@@ -221,7 +256,7 @@ export function RunView({ id }: { id: string }) {
         </Card>
       ) : null}
 
-      {run.state === "G2" ? (
+      {run.state === "G2" && !run.product ? (
         <Card className="gap-4 rounded-[12px] border border-border px-4 py-4 ring-0">
           <h3 className="text-base font-semibold">Promote to production</h3>
           <p className="text-sm text-muted-foreground">{qa?.message ?? "QA has not written a note."}</p>
@@ -294,7 +329,7 @@ export function RunView({ id }: { id: string }) {
         )}
       </Card>
 
-      {(run.plan?.files ?? []).length > 0 ? (
+      {!run.product && (run.plan?.files ?? []).length > 0 ? (
         <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
           <h3 className="text-base font-semibold">Generated client</h3>
           <p className="text-sm text-muted-foreground">Simulated output. The shape matches a real run.</p>
@@ -307,6 +342,7 @@ export function RunView({ id }: { id: string }) {
         </Card>
       ) : null}
 
+      {run.product ? null : (
       <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
         <h3 className="text-base font-semibold">Sandbox</h3>
         {run.sandbox?.logs?.length ? (
@@ -315,12 +351,14 @@ export function RunView({ id }: { id: string }) {
           <p className="text-sm text-muted-foreground">No sandbox result yet.</p>
         )}
       </Card>
+      )}
 
       <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
         <h3 className="text-base font-semibold">QA report</h3>
         <p className="text-sm text-muted-foreground">{qa?.message ?? "QA has not reviewed this run."}</p>
       </Card>
 
+      {run.product ? null : (
       <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
         <h3 className="text-base font-semibold">Records from this run</h3>
         {run.records.length === 0 ? (
@@ -338,6 +376,7 @@ export function RunView({ id }: { id: string }) {
           Open the integration
         </Link>
       </Card>
+      )}
 
       <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
         <h3 className="text-base font-semibold">Audit trail</h3>

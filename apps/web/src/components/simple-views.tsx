@@ -4,27 +4,58 @@ import { useEffect, useState } from "react";
 import { AgentPortrait } from "@/components/agent-portrait";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/empty-state";
+import { useIntegrationList } from "@/components/use-integrations";
 import { api } from "@/lib/api";
 
+const kinds: Record<string, string> = {
+  approval: "Run needs approval",
+  plan: "Plan ready",
+  pr: "PR ready",
+  merged: "Merged",
+  promoted: "Promoted",
+  sync: "Sync failed",
+  token: "Token expiring",
+  spend: "Spend cap",
+  rollback: "Rollback",
+  info: "Info",
+};
+
 export function AlertsView() {
-  const [alerts, setAlerts] = useState<Array<{ id: string; level: string; message: string }> | null>(null);
+  const [alerts, setAlerts] = useState<Array<{ id: string; level: string; kind?: string; read?: boolean; message: string }> | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api<Array<{ id: string; level: string; message: string }>>("/api/alerts")
+    api<Array<{ id: string; level: string; kind?: string; read?: boolean; message: string }>>("/api/alerts")
       .then(setAlerts)
       .catch((reason: Error) => setError(reason.message));
   }, []);
+
+  async function markRead() {
+    const next = await api<typeof alerts>("/api/alerts/read", { method: "POST", body: "{}" });
+    setAlerts(next);
+  }
+
   return (
     <div className="flex w-full max-w-[1040px] flex-col gap-3">
-      <p className="text-sm text-muted-foreground">Alerts are written when a run warns or a pointer rolls back.</p>
-      {error ? <p className="text-sm text-error-text">{error}</p> : null}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground">Runs write alerts for approvals, plans, pull requests, syncs, tokens, and the spend cap.</p>
+        {alerts && alerts.some((alert) => alert.read === false) ? (
+          <button type="button" className="text-sm font-semibold text-primary" data-testid="mark-alerts-read" onClick={() => void markRead()}>
+            Mark all read
+          </button>
+        ) : null}
+      </div>
+      {error ? <p className="text-sm text-error-text" data-testid="alerts-error">{error}</p> : null}
+      {alerts === null && !error ? <p className="text-sm text-muted-foreground">Loading alerts.</p> : null}
       {alerts && alerts.length === 0 ? (
         <EmptyState title="No alerts" body="Nothing has been flagged for this account." />
       ) : null}
       {alerts?.map((alert) => (
-        <Card key={alert.id} className="rounded-[12px] border border-border px-4 py-3 ring-0">
-          <p className="text-xs font-semibold text-muted-foreground uppercase">{alert.level}</p>
-          <p className="text-sm text-foreground">{alert.message}</p>
+        <Card key={alert.id} className="rounded-[12px] border border-border px-4 py-3 ring-0" data-testid="alert-row">
+          <p className="text-xs font-semibold text-muted-foreground uppercase">
+            {kinds[alert.kind ?? "info"] ?? alert.kind} · {alert.level}
+            {alert.read === false ? " · Unread" : ""}
+          </p>
+          <p className="text-sm break-words text-foreground">{alert.message}</p>
         </Card>
       ))}
     </div>
@@ -93,24 +124,26 @@ export function ArmyView() {
 }
 
 export function InfraView() {
-  const [rows, setRows] = useState<Array<{ id: string; app: string; host: string }> | null>(null);
-  useEffect(() => {
-    api<Array<{ id: string; app: string; host: string }>>("/api/integrations")
-      .then(setRows)
-      .catch(() => setRows([]));
-  }, []);
+  const { rows, error } = useIntegrationList();
   return (
     <div className="flex w-full max-w-[1040px] flex-col gap-3">
       <p className="text-sm text-muted-foreground">
         Sandbox limits are 1 vCPU, 2048 MB, 10 minutes, 2 concurrent, and 5 creations per run. Egress is deny-all except the spec host. Calls are GET or HEAD.
       </p>
+      {rows ? (
+        <p className="text-sm font-semibold text-foreground" data-testid="infra-count">
+          {rows.length} connected {rows.length === 1 ? "host" : "hosts"}
+        </p>
+      ) : null}
+      {error ? <p className="text-sm text-error-text">{error}</p> : null}
+      {rows === null && !error ? <p className="text-sm text-muted-foreground">Loading hosts.</p> : null}
       {rows && rows.length === 0 ? (
         <EmptyState title="No connected hosts" body="A host is registered when you start an integration from its docs." />
       ) : null}
       {rows?.map((row) => (
-        <Card key={row.id} className="rounded-[12px] border border-border px-4 py-3 ring-0">
-          <p className="text-sm font-semibold text-foreground">{row.app}</p>
-          <p className="text-sm text-muted-foreground">{row.host}</p>
+        <Card key={row.id} className="rounded-[12px] border border-border px-4 py-3 ring-0" data-testid="infra-card">
+          <p className="truncate text-sm font-semibold text-foreground">{row.app}</p>
+          <p className="truncate text-sm text-muted-foreground">{row.host}</p>
         </Card>
       ))}
     </div>

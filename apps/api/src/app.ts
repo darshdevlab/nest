@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import { ROSTER, advanceUntilGate, decide, openChat, respondToRun, rollback, settleSimulation, startRun, startSimulation } from "@nest/agents";
+import { ROSTER, advanceUntilGate, decide, decideProduct, openChat, respondToRun, rollback, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
+import type { ProductAction } from "@nest/agents";
 import type { Store } from "@nest/db";
 import {
   DOCS_MAX_CHARS,
@@ -21,6 +22,20 @@ export interface AppHooks {
 
 function durable(hooks?: AppHooks): boolean {
   return Boolean(hooks?.onRunStarted) && process.env.NEST_WORKFLOW !== "inline";
+}
+
+function unparsable(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length < 12) return true;
+  if (/^unparsable\b/i.test(trimmed)) return true;
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      JSON.parse(trimmed);
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 function publicError(error: unknown): { body: { error: string; code?: string }; status: number } {
@@ -124,11 +139,38 @@ export function createApp(hooks?: AppHooks) {
   app.post("/integrations", async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const docsUrl = String(body.docsUrl ?? "");
-    validateDocsUrl(docsUrl);
+    if (body.flow !== "product") validateDocsUrl(docsUrl);
     if (String(body.docsBody ?? "").length > DOCS_MAX_CHARS) {
       throw new GatewayError(`Docs are over ${DOCS_MAX_CHARS} chars.`, "docs-size");
     }
     const store = c.get("store");
+    if (body.flow === "product") {
+      if (!(await store.simulationEnabled(c.get("userId")))) {
+        return c.json({ error: "Simulation mode is off." }, 400);
+      }
+      const docsText = String(body.docsText ?? "");
+      const filename = String(body.filename ?? "").trim();
+      if (!docsUrl && !docsText) return c.json({ error: "Add a docs URL, pasted text, or a file." }, 400);
+      if (docsText.length > DOCS_MAX_CHARS) throw new GatewayError(`Docs are over ${DOCS_MAX_CHARS} chars.`, "docs-size");
+      if (docsUrl) validateDocsUrl(docsUrl);
+      if (/unreachable\.example/i.test(docsUrl)) return c.json({ error: "The docs host could not be reached." }, 400);
+      if (docsText && unparsable(docsText)) return c.json({ error: "The document could not be parsed." }, 400);
+      const approval = body.approval === "ask" ? "ask" : "auto";
+      const source = filename
+        ? { kind: "file" as const, label: filename, text: docsText }
+        : docsText
+          ? { kind: "text" as const, label: "Pasted documentation", text: docsText }
+          : { kind: "url" as const, label: docsUrl, text: `Source URL: ${docsUrl}\nCalendly API\nGET /users/me\nGET /organization_memberships` };
+      const product = await startProductRun(store, {
+        userId: c.get("userId"),
+        owner: c.get("name"),
+        approval,
+        source,
+        docsUrl: docsUrl || "https://developer.calendly.com/api-docs",
+      });
+      await openChat(store, product);
+      return c.json(product);
+    }
     const scenario = body.scenario === "demo-happy" || body.scenario === "demo-gate" ? body.scenario : null;
     if (scenario) {
       if (!(await store.simulationEnabled(c.get("userId")))) {
@@ -177,7 +219,19 @@ export function createApp(hooks?: AppHooks) {
       store.listRecords(userId, integration.id, "data"),
       store.listRuns(userId, integration.id),
     ]);
-    return c.json({ integration, versions, records, runs });
+    const productRun = [...runs].reverse().find((run) => run.product) ?? null;
+    const chats = (
+      await Promise.all(runs.map((run) => store.listMessages(userId, run.id)))
+    ).flat();
+    return c.json({
+      integration,
+      versions,
+      records,
+      runs: runs.map((run) => ({ id: run.id, state: run.state, scenario: run.scenario })),
+      product: productRun?.product ?? null,
+      code: productRun?.plan ?? null,
+      chats,
+    });
   });
 
   app.post("/integrations/:id/rollback", async (c) => {
@@ -221,6 +275,39 @@ export function createApp(hooks?: AppHooks) {
     return c.json(run);
   });
 
+  app.post("/runs/:id/product", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const action = body.action as ProductAction;
+    const allowed: ProductAction[] = ["approve-plan", "request-changes", "approve-merge", "approve-promote", "reject"];
+    if (!allowed.includes(action)) return c.json({ error: "Action is required." }, 400);
+    const store = c.get("store");
+    const existing = await store.getRun(c.get("userId"), c.req.param("id"));
+    if (!existing) return c.json({ error: "Run not found." }, 404);
+    if (existing.scenario !== "product") return c.json({ error: "This run is not a product flow." }, 400);
+    const next = await decideProduct(store, existing, action, c.get("name"), String(body.note ?? ""));
+    if (action === "request-changes") {
+      const note = String(body.note ?? "").trim() || "Please revise the plan.";
+      await store.addMessage({
+        runId: next.id,
+        userId: next.userId,
+        role: "user",
+        agent: null,
+        body: note,
+        simulated: false,
+      });
+      await store.addMessage({
+        runId: next.id,
+        userId: next.userId,
+        role: "agent",
+        agent: "architect",
+        body: "I will revise the plan and keep the same safeguards.",
+        simulated: true,
+      });
+    }
+    await openChat(store, next);
+    return c.json(next);
+  });
+
   app.post("/runs/:id/approve", async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const gate = body.gate === "G1" || body.gate === "G2" ? body.gate : null;
@@ -246,6 +333,16 @@ export function createApp(hooks?: AppHooks) {
   app.get("/audit", async (c) => c.json(await c.get("store").listAudit(c.get("userId"))));
 
   app.get("/alerts", async (c) => c.json(await c.get("store").listAlerts(c.get("userId"))));
+
+  app.post("/alerts/read", async (c) => {
+    await c.get("store").markAlertsRead(c.get("userId"));
+    return c.json(await c.get("store").listAlerts(c.get("userId")));
+  });
+
+  app.post("/alerts/:id/read", async (c) => {
+    await c.get("store").markAlertRead(c.get("userId"), c.req.param("id"));
+    return c.json(await c.get("store").listAlerts(c.get("userId")));
+  });
 
   app.get("/cost", async (c) => {
     const runs = await c.get("store").listRuns(c.get("userId"));

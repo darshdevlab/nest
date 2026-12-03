@@ -4,15 +4,17 @@ import { RunView } from "@/components/run-view";
 
 export default function RunPage({ params }: { params: Promise<{ id: string }> }) {
   return (
-    <AppShell title="Run" active="/new">
-      <Suspense fallback={<p className="text-sm text-muted-foreground">Agents are working.</p>}>
-        <Resolved id={params} />
-      </Suspense>
-    </AppShell>
+    <Suspense fallback={<p className="px-4 py-8 text-sm text-muted-foreground">Agents are working.</p>}>
+      <Resolved id={params} />
+    </Suspense>
   );
 }
 
 async function Resolved({ id }: { id: Promise<{ id: string }> }) {
   const { id: runId } = await id;
-  return <RunView id={runId} />;
+  return (
+    <AppShell title="Run" active="/new">
+      <RunView id={runId} />
+    </AppShell>
+  );
 }

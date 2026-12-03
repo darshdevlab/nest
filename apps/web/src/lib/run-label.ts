@@ -7,7 +7,7 @@ const labels: Record<string, string> = {
   TEST: "Running in the sandbox",
   REVIEW: "QA review",
   G2: "Waiting to promote",
-  MERGE: "Merging",
+  MERGE: "Waiting to merge",
   ACTIVATE: "Promoting",
   MONITOR: "Watching production",
   NEEDS_HUMAN: "Needs a person",

@@ -192,6 +192,85 @@ describe("api", () => {
     expect(await always.json()).toEqual({ review: "always" });
   });
 
+  it("accepts a product flow in test mode and rejects a bad document", async () => {
+    const cookie = await signIn(`product-${Date.now()}@example.com`);
+    const headers = { "content-type": "application/json", cookie };
+    const missing = await app.request("/api/integrations", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ flow: "product", approval: "auto" }),
+    });
+    expect(missing.status).toBe(400);
+    expect((await missing.json()).error).toContain("Add a docs URL");
+    const bad = await app.request("/api/integrations", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ flow: "product", docsUrl: "not a url" }),
+    });
+    expect(bad.status).toBe(400);
+    const unreachable = await app.request("/api/integrations", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ flow: "product", docsUrl: "https://unreachable.example/docs" }),
+    });
+    expect(unreachable.status).toBe(400);
+    expect((await unreachable.json()).error).toContain("could not be reached");
+    const junk = await app.request("/api/integrations", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ flow: "product", docsText: "{not json" }),
+    });
+    expect(junk.status).toBe(400);
+    expect((await junk.json()).error).toContain("could not be parsed");
+    const created = await app.request("/api/integrations", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        flow: "product",
+        approval: "ask",
+        docsText: "Calendly API documentation for GET /users/me and memberships.",
+      }),
+    });
+    expect(created.status).toBe(200);
+    const run = (await created.json()) as { id: string; state: string; integrationId: string };
+    expect(run.state).toBe("G1");
+    const planned = await app.request(`/api/runs/${run.id}/product`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ action: "approve-plan" }),
+    });
+    expect(planned.status).toBe(200);
+    expect((await planned.json()).state).toBe("MERGE");
+    const detail = await app.request(`/api/integrations/${run.integrationId}`, { headers: { cookie } });
+    expect(detail.status).toBe(200);
+    const body = (await detail.json()) as { product: { trd: string }; runs: unknown[] };
+    expect(body.product.trd).toContain("Safeguards");
+    expect(body.runs).toHaveLength(1);
+  });
+
+  it("refuses the product flow when simulation is off", async () => {
+    const cookie = await signIn(`live-${Date.now()}@example.com`);
+    const headers = { "content-type": "application/json", cookie };
+    await app.request("/api/account/simulation", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ enabled: false }),
+    });
+    const refused = await app.request("/api/integrations", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ flow: "product", docsUrl: "https://developer.calendly.com/api-docs" }),
+    });
+    expect(refused.status).toBe(400);
+    const live = await app.request("/api/integrations", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ docsUrl: "https://developer.calendly.com/api-docs" }),
+    });
+    expect(live.status).toBe(200);
+    expect((await live.json()).state).toBe("NEEDS_KEY");
+  });
+
   it("reports a zero cost meter", async () => {
     const cookie = await signIn(`cost-${Date.now()}@example.com`);
     const cost = await app.request("/api/cost", { headers: { cookie } });

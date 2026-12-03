@@ -35,27 +35,31 @@ test("the seeded admin signs in, and sign-up is gone", async ({ page }) => {
 
   await page.locator("a:visible", { hasText: "New integration" }).first().click();
   const create = page.locator("form").filter({ has: page.getByTestId("start-run") });
+  await expect(create.getByTestId("approval-auto")).toBeChecked();
   await create.getByLabel("API docs URL").fill("https://developer.calendly.com/api-docs");
   await create.getByTestId("start-run").click();
-  await expect(page.getByTestId("run-state")).toHaveText("Needs an API token", { timeout: 40_000 });
+  await expect(page.getByTestId("run-state")).toHaveText("Watching production", { timeout: 20_000 });
+  await expect(page.getByTestId("plan-review")).toBeVisible();
+  await expect(page.getByTestId("trd")).toContainText("Safeguards");
+  await expect(page.getByTestId("code-viewer")).toContainText("usage.ts");
+  await expect(page.getByTestId("sandbox-logs")).toContainText("page 2");
+  await expect(page.getByTestId("pull-request")).toContainText("Merged");
+  await expect(page.getByTestId("data-table")).toContainText("ava.patel@calendly.example");
+  await expect(page.getByTestId("monitoring")).toContainText("Latency p95");
   await expect(page.getByText("Docs URL redirected")).toHaveCount(0);
   await expect(page.getByText("AI: simulated until key added").first()).toBeVisible();
   await expect(page.getByText("ada@acme.com")).toHaveCount(0);
   await expect(page.getByText("First-time admin")).toHaveCount(0);
+  await expect(page.locator("header:visible").getByTestId("notification-count")).toBeVisible();
   await page.screenshot({ path: "/opt/cursor/artifacts/run-g1.png" });
 
-  await page.getByRole("link", { name: "Open settings" }).click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
   await page.getByLabel("API host").fill("api.calendly.com");
   await page.getByLabel("Personal access token").fill("pat-not-a-real-token");
   await page.getByTestId("save-token").click();
   await expect(page.getByText("••••oken")).toBeVisible();
   await page.locator("header:visible").getByTestId("theme-toggle").click();
   await page.screenshot({ path: "/opt/cursor/artifacts/settings-dark.png" });
-  await page.goBack();
-  await page.getByTestId("continue-run").click();
-  await expect(page.getByTestId("run-state")).toHaveText("Needs a person", { timeout: 40_000 });
-  await expect(page.getByRole("alert").filter({ hasText: "credentials are not available" })).toBeVisible();
-  await expect(page.getByTestId("record-user")).toHaveCount(0);
 });
 
 test("sign-in, kill switch, and layouts from 375 to 3840", async ({ page }) => {
@@ -253,6 +257,154 @@ test("a simulated run chats, takes a change, and declines an off-topic question"
   await page.getByTestId("chat-input").fill("What is the weather today?");
   await page.getByTestId("chat-send").click();
   await expect(chat).toContainText("outside this integration");
+});
+
+async function signInAdmin(page: import("@playwright/test").Page) {
+  await page.goto("/");
+  const signin = page.locator("form").filter({ has: page.getByTestId("sign-in") });
+  await signin.getByLabel("Work email").fill(email);
+  await signin.getByLabel("Password").fill(password);
+  await signin.getByTestId("sign-in").click();
+  await page.waitForURL("**/integrations");
+  const skip = page.getByTestId("tour-skip");
+  if (await skip.isVisible()) {
+    await skip.click();
+    await expect(page.getByTestId("tour")).toHaveCount(0);
+  }
+}
+
+test("ask mode pauses for the plan, the merge, and promotion", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signInAdmin(page);
+  const halt = await page.request.get("/api/system/halt");
+  if ((await halt.json()).halt) {
+    await page.request.post("/api/system/halt", { data: { halt: false } });
+  }
+  const session = await page.request.get("/api/session");
+  if (!(await session.json()).simulation) {
+    await page.request.post("/api/account/simulation", { data: { enabled: true } });
+  }
+  await page.goto("/new");
+  const create = page.locator("form").filter({ has: page.getByTestId("start-run") });
+  await create.getByTestId("source-text").click();
+  await create.getByTestId("docs-text").fill("Calendly API documentation for GET /users/me and organization memberships.");
+  await create.getByTestId("approval-ask").check();
+  await create.getByTestId("start-run").click();
+  await page.waitForURL("**/runs/**");
+  await expect(page.getByTestId("run-state")).toHaveText("Waiting for spec review");
+  await expect(page.getByTestId("code-viewer")).toHaveCount(0);
+  await page.getByTestId("change-note").fill("Also pull last active date");
+  await page.getByTestId("request-changes").click();
+  await expect(page.getByTestId("trd")).toContainText("Also pull last active date");
+  await expect(page.getByTestId("run-chat")).toContainText("Also pull last active date");
+  await page.getByTestId("approve-plan").click();
+  await expect(page.getByTestId("run-state")).toHaveText("Waiting to merge");
+  await expect(page.getByTestId("pull-request")).toContainText("Open");
+  await page.getByTestId("merge-pr").click();
+  await expect(page.getByTestId("run-state")).toHaveText("Waiting to promote");
+  await page.getByTestId("promote-run").click();
+  await expect(page.getByTestId("run-state")).toHaveText("Watching production");
+  await expect(page.getByTestId("data-table")).toContainText("leo.nguyen@calendly.example");
+});
+
+test("a file upload and the error states stay on the form", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signInAdmin(page);
+  await page.goto("/new");
+  const skip = page.getByTestId("tour-skip");
+  if (await skip.isVisible()) await skip.click();
+  const create = page.locator("form").filter({ has: page.getByTestId("start-run") });
+  await create.getByLabel("API docs URL").fill("notaurl");
+  await create.getByTestId("start-run").click();
+  await expect(page.getByTestId("form-error")).toBeVisible();
+
+  await create.getByLabel("API docs URL").fill("https://unreachable.example/docs");
+  await create.getByTestId("start-run").click();
+  await expect(page.getByTestId("form-error")).toContainText("could not be reached");
+
+  await create.getByTestId("source-text").click();
+  await create.getByTestId("docs-text").fill("{not json, this document cannot be parsed at all}");
+  await create.getByTestId("start-run").click();
+  await expect(page.getByTestId("form-error")).toContainText("could not be parsed");
+
+  await create.getByTestId("source-file").click();
+  await create.getByTestId("docs-file").setInputFiles({
+    name: "calendly.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# Calendly\nGET /users/me\nGET /organization_memberships\nRead only memberships and the current user.\n"),
+  });
+  await expect(create.getByText("calendly.md")).toBeVisible();
+  await create.getByTestId("approval-auto").check();
+  await create.getByTestId("start-run").click();
+  await page.waitForURL("**/runs/**");
+  await expect(page.getByTestId("run-state")).toHaveText("Watching production");
+  await expect(page.getByTestId("docs-tab")).toHaveCount(0);
+  await page.getByRole("link", { name: "Open the integration" }).click();
+  await expect(page.getByTestId("integration-detail")).toBeVisible();
+  await page.getByTestId("tab-docs").click();
+  await expect(page.getByTestId("docs-tab")).toContainText("calendly.md");
+  await page.getByTestId("tab-monitoring").click();
+  await expect(page.getByTestId("integration-detail").getByTestId("monitoring")).toBeVisible();
+  await page.getByTestId("tab-chat-history").click();
+  await expect(page.getByTestId("chat-history")).toBeVisible();
+});
+
+test("live mode without a key stops and asks for one", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signInAdmin(page);
+  await page.request.post("/api/account/simulation", { data: { enabled: false } });
+  await page.goto("/new");
+  const create = page.locator("form").filter({ has: page.getByTestId("start-run") });
+  await create.getByLabel("API docs URL").fill("https://developer.calendly.com/api-docs");
+  await create.getByTestId("start-run").click();
+  await expect(page.getByTestId("run-state")).toHaveText("Add a key", { timeout: 20_000 });
+  await expect(page.getByRole("alert").filter({ hasText: "Add an OpenRouter key to run in live mode." })).toBeVisible();
+  await page.request.post("/api/account/simulation", { data: { enabled: true } });
+});
+
+test("the integrations list and existing infra share one count", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signInAdmin(page);
+  await page.goto("/integrations");
+  await expect(page.getByTestId("integration-count")).toHaveText(/\d+ apps?/);
+  const listed = (await page.getByTestId("integration-count").innerText()).trim().split(" ")[0];
+  await page.getByRole("link", { name: "Existing infra" }).first().click();
+  await expect(page.getByTestId("infra-count")).toContainText(listed ?? "");
+  const cards = await page.getByTestId("infra-card").count();
+  expect(String(cards)).toBe(listed);
+});
+
+test("mobile width does not overflow and sign-in shows a pending state", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/");
+  await page.route("**/api/auth/sign-in/email", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.continue();
+  });
+  const signin = page.locator("form").filter({ has: page.getByTestId("sign-in") });
+  await signin.getByLabel("Work email").fill(email);
+  await signin.getByLabel("Password").fill(password);
+  await signin.getByTestId("sign-in").click();
+  await expect(signin.getByTestId("sign-in")).toHaveText("Signing in");
+  await page.unroute("**/api/auth/sign-in/email");
+  await page.waitForURL("**/integrations");
+  const skip = page.getByTestId("tour-skip");
+  if (await skip.isVisible()) await skip.click();
+  await page.goto("/new");
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
+  expect(overflow).toBe(true);
+  await page.goto("/");
+  await page.unroute("**/api/auth/sign-in/email").catch(() => undefined);
+});
+
+test("a wrong password shows an error", async ({ page }) => {
+  await page.goto("/");
+  const signin = page.locator("form").filter({ has: page.getByTestId("sign-in") });
+  await signin.getByLabel("Work email").fill(email);
+  await signin.getByLabel("Password").fill("not-the-password");
+  await signin.getByTestId("sign-in").click();
+  await expect(page.getByTestId("sign-in-error")).toBeVisible();
+  await expect(page.getByTestId("sign-in")).toHaveText("Sign in");
 });
 
 test("email and password is the only sign-in", async ({ page }) => {

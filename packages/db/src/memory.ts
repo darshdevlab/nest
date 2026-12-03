@@ -153,6 +153,15 @@ export function createMemoryStore(seed: Memory = empty()): Store {
     async addAlert(alert) {
       db.alerts.push(alert);
     },
+    async markAlertRead(userId, id) {
+      const alert = db.alerts.find((item) => item.id === id && item.userId === userId);
+      if (alert) alert.read = true;
+    },
+    async markAlertsRead(userId) {
+      for (const alert of db.alerts) {
+        if (alert.userId === userId) alert.read = true;
+      }
+    },
     async addApproval(approval) {
       db.approvals.push(approval);
     },
