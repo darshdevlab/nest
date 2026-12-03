@@ -388,7 +388,7 @@ Write exactly these four files:
    export interface UsageRow { userId: string; email: string; metric: string; value: number }
    export async function readAll(client: ApiClient, options?: { maxPages?: number }): Promise<{ users: UserRow[]; usage: UsageRow[]; counts: Record<string, number> }>
    It reads the current user, then the organization members or users (passing required filters from earlier responses), then the usage signal, and maps them into rows. counts holds how many records each endpoint returned.
-4. client.test.ts: vitest tests with a fake fetch covering the auth header, pagination across two pages, one 429 then success, and an error status.
+4. client.test.ts: vitest tests with a fake fetch covering the auth header, pagination across two pages, one 429 then success, and an error status. In the pagination test the first fake page must really have a next page by your own rules: for cursor APIs set the next cursor; for page number APIs either send a Link header with rel="next" on page 1 or call paginate with per_page equal to the number of items on page 1. A short first page with no Link header ends pagination, so a test that expects page 2 after it is wrong.
 Quality bar, checked in the sandbox: the files must pass tsc --strict, the tests must pass with vitest run, and the code runs against responses shaped like the documented examples.
 - Never import a file from itself. Every call must match the callee's signature exactly; if sync.ts passes maxPages, the resources.ts functions must accept an optional maxPages and pass it to paginate.
 - Only network errors, 429 and 5xx are retried. Any other non 2xx status throws ApiError at once; make sure no catch block swallows or retries an ApiError.
