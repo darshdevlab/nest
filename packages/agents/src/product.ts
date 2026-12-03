@@ -999,6 +999,8 @@ interface LiveState {
   review?: Array<{ name: string; pass: boolean; detail: string }>;
   contract?: SandboxReport;
   liveRead?: SandboxReport;
+  /** Why the last live read failed, fed to the Developer on the next repair. Never holds the token. */
+  liveFailure?: string;
   loops: number;
   models: Record<string, string>;
 }
@@ -1230,7 +1232,7 @@ async function liveReady(store: Store, run: Run): Promise<Run> {
   return run;
 }
 
-async function liveBuild(store: Store, run: Run): Promise<Run> {
+async function liveBuild(store: Store, run: Run, deadline = Date.now() + 280_000): Promise<Run> {
   const product = run.product;
   if (!product) return run;
   const state = liveState(run);
@@ -1239,7 +1241,6 @@ async function liveBuild(store: Store, run: Run): Promise<Run> {
   if (!spec || !state.design) return liveReady(store, run);
   const apiKey = await providerKey(store, run);
   if (!apiKey) return liveStop(store, run, OPENROUTER_SENTENCE);
-  const deadline = Date.now() + 280_000;
   run.g1 = "approve";
   run.error = null;
   product.docApproval = { trd: "Architect", hld: "Architect", lld: "Architect" };
@@ -1248,9 +1249,9 @@ async function liveBuild(store: Store, run: Run): Promise<Run> {
     building.status = "Building";
     await store.saveIntegration(building);
   }
-  let failures: string[] = [];
+  let failures: string[] = state.liveFailure ? [`Live read against the real API failed: ${state.liveFailure}`] : [];
   while (!state.contract?.ok) {
-    if (state.files?.length && state.contract && state.loops >= 3) {
+    if (state.files?.length && state.contract && state.loops >= (state.liveFailure ? 5 : 3)) {
       return liveStop(store, run, `Sandbox tests still fail after ${state.loops} repair loops: ${failures.join("; ").slice(0, 400)}`);
     }
     if (!state.files?.length || state.contract) {
@@ -1348,10 +1349,10 @@ async function liveBuild(store: Store, run: Run): Promise<Run> {
     await store.saveRun(run);
     return run;
   }
-  return liveVerify(store, run, ciphertext);
+  return liveVerify(store, run, ciphertext, deadline);
 }
 
-async function liveVerify(store: Store, run: Run, ciphertext: string): Promise<Run> {
+async function liveVerify(store: Store, run: Run, ciphertext: string, deadline: number): Promise<Run> {
   const product = run.product;
   const state = liveState(run);
   if (!product || !state.spec || !state.files?.length) return run;
@@ -1377,17 +1378,31 @@ async function liveVerify(store: Store, run: Run, ciphertext: string): Promise<R
     decision: report.ok ? `Live read passed: ${report.users.length} users.` : `Live read failed: ${report.error ?? "no users"}`,
     costUsd: 0,
   });
+  const liveError = report.error ?? report.checks.filter((check) => !check.pass).map((check) => check.detail).join(", ");
+  // A 401 means the token is wrong. Anything else that the real API returned is a code problem the Developer can fix.
+  const codeProblem = !report.ok && !/HTTP 401|did not start|Token leaked|Sandbox failed/i.test(liveError) && state.loops < 5 && !overCap(run);
+  if (codeProblem) {
+    state.liveFailure = `${liveError}. Recent requests: ${report.logs.slice(-8).join(" | ")}`.slice(0, 1200);
+    state.contract = { ...(state.contract ?? report), ok: false };
+    await talk(store, run, "tester", `The live read against ${state.spec.host} failed: ${liveError.slice(0, 300)}. Sending it back to the Developer with the real response.`, "activity");
+    await store.saveRun(run);
+    return liveBuild(store, run, deadline);
+  }
   if (!report.ok) {
     product.gate = "credential";
     run.state = "NEEDS_TOKEN";
     await store.saveRun(run);
     return liveStop(store, run, `The live read in Vercel Sandbox failed: ${report.error ?? report.checks.filter((check) => !check.pass).map((check) => check.detail).join(", ")}. Check the token and press Ready to build again.`);
   }
-  const usageByEmail = new Map<string, number>();
+  state.liveFailure = undefined;
+  // Count usage per user id, and per email only when the API gave one, so blank emails never pool everyone's usage.
+  const usageByUser = new Map<string, number>();
   for (const row of report.usage) {
-    const email = String(row.email ?? "");
-    usageByEmail.set(email, (usageByEmail.get(email) ?? 0) + Number(row.value ?? 0));
+    const keys = [`id:${String(row.userId ?? "")}`, ...(row.email ? [`email:${String(row.email).toLowerCase()}`] : [])];
+    for (const key of keys) usageByUser.set(key, (usageByUser.get(key) ?? 0) + Number(row.value ?? 0));
   }
+  const usageFor = (user: { id?: unknown; email?: unknown }) =>
+    usageByUser.get(`id:${String(user.id ?? "")}`) ?? (user.email ? usageByUser.get(`email:${String(user.email).toLowerCase()}`) : undefined) ?? 0;
   const rows: ProductRow[] = report.users.map((user, index) => ({
     id: String(user.id ?? `row-${index}`),
     user: String(user.email || user.name || user.id || "unknown"),
@@ -1395,7 +1410,7 @@ async function liveVerify(store: Store, run: Run, ciphertext: string): Promise<R
     role: String(user.role ?? "member"),
     lastActive: user.lastActive ? String(user.lastActive) : new Date(0).toISOString(),
     logins: 0,
-    events: usageByEmail.get(String(user.email ?? "")) ?? 0,
+    events: usageFor(user),
   }));
   product.rows = rows;
   run.records = rows.map((row) => ({ user: row.user, licence: row.licence, usage: row.events, lastActive: row.lastActive, role: row.role, events: row.events }));
