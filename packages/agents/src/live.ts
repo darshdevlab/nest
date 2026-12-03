@@ -343,7 +343,7 @@ Rules:
 - Only GET endpoints. Never include writes.
 - Pick the 3 to 5 endpoints CloudEagle needs to learn who the users are and how they use the product: the current user, the list of organization members or users with their roles, and one usage or activity signal (events, audit log, activity).
 - Paths are relative to baseUrl and use {placeholders} for ids. requiredQuery lists query params the docs say are required, or that are required in practice (for example a filter that must be one of two options; name the one you would pass).
-- "example" is a minimal but realistic response body for that endpoint that follows the documented field names exactly, with at most 8 fields per object and short string values. For list endpoints include 2 items and the documented pagination object with the next cursor filled in; if the API returns a bare JSON array, the example is that array.
+- "example" is a minimal but realistic response body for that endpoint that follows the documented field names exactly, with at most 8 fields per object and short string values. For list endpoints include 2 items and the documented pagination object with the next cursor filled in; if the API returns a bare JSON array, the example is that array. Always keep the identifying fields (id, login, uri, email, name) and any field whose value fills a path parameter of another endpoint you list, in the documented nesting (for example a membership row keeps organization.login when /orgs/{org}/... is listed). Those fields count toward the 8.
 - Keep the whole answer under 2500 words. Escape every quote and newline inside strings so the JSON parses.
 - nextField is a dotted path into the response body, for example "pagination.next_page_token". If the API pages with a Link header, set style "link-header" and nextField "".
 - Use only facts from the docs. If something is not documented, say so in notes.`;
@@ -449,6 +449,29 @@ function matches(template, pathname) {
   return re.test(pathname);
 }
 let first = true;
+// Real APIs never return the same rows on two pages, so tag every row with its page and slot.
+const ID_KEYS = /^(id|uuid|uri|login|email|node_id|gid|key|slug|name|username)$/i;
+function tagRow(row, pageNo, slot) {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return row;
+  const copy = JSON.parse(JSON.stringify(row));
+  let tagged = false;
+  for (const k of Object.keys(copy)) {
+    if (!ID_KEYS.test(k) || copy[k] === null) continue;
+    tagged = true;
+    if (typeof copy[k] === "number") copy[k] = copy[k] + pageNo * 1000 + slot;
+    else if (typeof copy[k] === "string" && /^[a-z]+:\\/\\//i.test(copy[k])) copy[k] = copy[k].replace(/\\/?$/, "") + "-p" + pageNo + "-" + slot;
+    else if (typeof copy[k] === "string" && copy[k].includes("@")) copy[k] = copy[k].replace("@", "+p" + pageNo + "-" + slot + "@");
+    else if (typeof copy[k] === "string") copy[k] = copy[k] + "-p" + pageNo + "-" + slot;
+  }
+  if (!tagged) copy._nest_row = "p" + pageNo + "-" + slot;
+  return copy;
+}
+function tagList(items, pageNo) { return Array.isArray(items) ? items.map((row, slot) => tagRow(row, pageNo, slot)) : items; }
+function tagBody(body, pageNo) {
+  if (Array.isArray(body)) return tagList(body, pageNo);
+  if (body && typeof body === "object") { const key = Object.keys(body).find((k) => Array.isArray(body[k])); if (key) body[key] = tagList(body[key], pageNo); }
+  return body;
+}
 const fakeFetch = async (input, init = {}) => {
   const url = new URL(typeof input === "string" ? input : input.url);
   const method = (init.method || "GET").toUpperCase();
@@ -462,7 +485,7 @@ const fakeFetch = async (input, init = {}) => {
     const second = url.searchParams.get(spec.pagination.requestParam);
     setPath(body, spec.pagination.nextField, second ? null : "nest-page-2");
     const resHeaders = { "content-type": "application/json" };
-    return new Response(JSON.stringify(body), { status: 200, headers: resHeaders });
+    return new Response(JSON.stringify(tagBody(body, second ? 2 : 1)), { status: 200, headers: resHeaders });
   }
   if (endpoint.list && spec.pagination.style === "page") {
     const param = spec.pagination.requestParam || "page";
@@ -474,14 +497,14 @@ const fakeFetch = async (input, init = {}) => {
     else { const key = Object.keys(out).find((k) => Array.isArray(out[k])); if (key) out[key] = n >= 3 ? [] : fill(out[key]); }
     const resHeaders = { "content-type": "application/json" };
     if (n < 2) { const next = new URL(url); next.searchParams.set(param, "2"); resHeaders.link = "<" + next.toString() + ">; rel=\\"next\\""; }
-    return new Response(JSON.stringify(out), { status: 200, headers: resHeaders });
+    return new Response(JSON.stringify(tagBody(out, n)), { status: 200, headers: resHeaders });
   }
   if (endpoint.list && spec.pagination.style === "link-header") {
     const second = url.searchParams.get("page") === "2";
     const next = new URL(url); next.searchParams.set("page", "2");
     const resHeaders = { "content-type": "application/json" };
     if (!second) resHeaders.link = "<" + next.toString() + ">; rel=\\"next\\"";
-    return new Response(JSON.stringify(body), { status: 200, headers: resHeaders });
+    return new Response(JSON.stringify(tagBody(body, second ? 2 : 1)), { status: 200, headers: resHeaders });
   }
   return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
 };

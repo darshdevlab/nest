@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, keyUsage, continueAfterCredentials, credentialFieldsFromDocs, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
+import { DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, keyUsage, continueAfterCredentials, credentialFieldsFromDocs, liveCredentialFields, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, openChat, planPullDetail, respondToRun, rollback, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation } from "@nest/agents";
 import type { ProductAction } from "@nest/agents";
 import { dedupeIntegrations, integrationKey, runWithQueryStat, type Integration, type Run, type RunProduct, type RunSummary, type Store } from "@nest/db";
 import {
@@ -456,7 +456,9 @@ export function createApp(hooks?: AppHooks) {
       quiet,
       chats,
       credentials: !quiet && productRun?.product
-        ? credentialFieldsFromDocs(`${productRun.product.source.text}\n${productRun.product.auth}`)
+        ? liveCredentialFields(productRun).length
+          ? liveCredentialFields(productRun)
+          : credentialFieldsFromDocs(`${productRun.product.source.text}\n${productRun.product.auth}`)
         : [],
     });
   });
@@ -708,8 +710,9 @@ export function createApp(hooks?: AppHooks) {
     for (const field of fields) {
       const hint = tokenHint(field.value.trim());
       const ciphertext = encryptToken(field.value.trim(), key);
+      const live = liveCredentialFields(run).map((item) => item.id);
       const targets = field.id === "token"
-        ? documented.map((item) => item.id).filter((item) => /key|token|secret/i.test(item))
+        ? live.length ? live : documented.map((item) => item.id).filter((item) => /key|token|secret/i.test(item))
         : [field.id];
       for (const target of targets.length ? targets : [field.id]) {
         await store.saveSecret(c.get("userId"), integrationSecretHost(run.integrationId, target), ciphertext, hint);

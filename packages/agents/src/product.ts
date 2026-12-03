@@ -1088,6 +1088,12 @@ function liveCredentialField(spec: LiveSpec): CredentialField {
   };
 }
 
+/** The one credential a Live run reads, so the Keys panel and the API save where liveBuild looks. */
+export function liveCredentialFields(run: Run): CredentialField[] {
+  const spec = ((run.design ?? {}) as { live?: LiveState }).live?.spec;
+  return !run.simulated && spec ? [liveCredentialField(spec)] : [];
+}
+
 function filesAsPatches(files: LiveFile[]) {
   return files.map((file) => ({
     name: file.name,
