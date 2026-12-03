@@ -416,24 +416,27 @@ test("infra shows the platform instead of a second integration list", async ({ p
 test("mobile width does not overflow and sign-in shows a pending state", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   await page.route("**/api/auth/sign-in/email", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    await route.continue();
+    await held;
+    await route.continue().catch(() => undefined);
   });
   const signin = page.locator("form").filter({ has: page.getByTestId("sign-in") });
   await signin.getByLabel("Work email").fill(email);
   await signin.getByLabel("Password").fill(password);
   await signin.getByTestId("sign-in").click();
   await expect(signin.getByTestId("sign-in")).toHaveText("Signing in");
-  await page.unroute("**/api/auth/sign-in/email");
+  release();
   await page.waitForURL("**/integrations");
+  await page.unroute("**/api/auth/sign-in/email");
   const skip = page.getByTestId("tour-skip");
   if (await skip.isVisible()) await skip.click();
   await page.goto("/new");
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
   expect(overflow).toBe(true);
-  await page.goto("/");
-  await page.unroute("**/api/auth/sign-in/email").catch(() => undefined);
 });
 
 test("a wrong password shows an error", async ({ page }) => {
