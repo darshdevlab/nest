@@ -323,5 +323,4 @@ body {
 /* Inside the chat and canvas, flex and grid children may shrink so wrapped text stays inside its card. */
 [data-testid="run-chat"] form {
   min-width: 0;
-  max-width: 100%;
 }
