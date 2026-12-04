@@ -95,7 +95,7 @@ export function ArchitectureFlow({
               {endpoints.map((endpoint) => (
                 <li key={`${endpoint.method} ${endpoint.path}`} className="flex items-center gap-2 text-sm">
                   <span className="rounded-md bg-tint px-1.5 py-0.5 font-mono text-xs font-semibold text-primary">{endpoint.method}</span>
-                  <span className="font-mono text-xs">{endpoint.path}</span>
+                  <span className="min-w-0 font-mono text-xs break-all">{endpoint.path}</span>
                 </li>
               ))}
             </ul>

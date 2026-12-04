@@ -319,3 +319,9 @@ body {
 [data-testid="mobile-panel"] :is(p, li, h1, h2, h3, h4, td, th, a) {
   overflow-wrap: break-word;
 }
+
+/* Inside the chat and canvas, flex and grid children may shrink so wrapped text stays inside its card. */
+[data-testid="run-chat"] form {
+  min-width: 0;
+  max-width: 100%;
+}

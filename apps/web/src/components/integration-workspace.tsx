@@ -1075,7 +1075,7 @@ function SideCredentials({
           const saved = Boolean(hints[field.id]);
           return (
             <li key={field.id} className="rounded-[12px] border border-border p-3">
-              <p className="text-sm font-semibold">{sanitizeUserCopy(field.label)}</p>
+              <p className="text-sm font-semibold [overflow-wrap:anywhere]">{sanitizeUserCopy(field.label)}</p>
               {field.purpose ? <p className="text-xs text-muted-foreground">{field.purpose}</p> : null}
               {field.endpoints?.length ? <p className="text-xs text-muted-foreground">{field.endpoints.join(", ")}</p> : null}
               {loaded ? (
@@ -1248,7 +1248,7 @@ function CredentialCard({
       <div className="flex flex-col gap-2">
         {spec.fields.map((field, index) => (
           <div key={field.id} className="flex flex-col gap-1">
-            <label className="text-sm font-semibold" htmlFor={`credential-${field.id}`}>{field.label}</label>
+            <label className="text-sm font-semibold [overflow-wrap:anywhere]" htmlFor={`credential-${field.id}`}>{field.label}</label>
             {field.purpose ? <p className="text-xs text-muted-foreground">{field.purpose}</p> : null}
             {field.endpoints?.length ? <p className="text-xs text-muted-foreground">{field.endpoints.join(", ")}</p> : null}
             {!known ? null : hints[field.id] && !replacing[field.id] ? (

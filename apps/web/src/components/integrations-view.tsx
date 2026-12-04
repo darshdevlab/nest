@@ -19,7 +19,7 @@ type IntegrationRow = IntegrationListItem;
 const filters = ["All", "Live", "Building", "Waiting approval", "Needs token", "Waiting for GitHub", "Failing", "Halted"] as const;
 
 export function IntegrationsView() {
-  const { simulation, switching } = useSimulation();
+  const { simulation, switching, ready } = useSimulation();
   const [tick, setTick] = useState(0);
   const [restoring, setRestoring] = useState(false);
   const { rows, error } = useIntegrationList(tick);
@@ -48,7 +48,7 @@ export function IntegrationsView() {
           {rows && !switching ? `${rows.length} ${rows.length === 1 ? "integration" : "integrations"}` : "Loading integrations"}
         </p>
         <div className="flex flex-wrap items-center gap-3">
-          {simulation && !switching && rows && !rows.some((row) => row.sample) ? (
+          {ready && simulation && !switching && rows && !rows.some((row) => row.sample) ? (
             <button
               type="button"
               className="text-sm font-semibold text-primary"
