@@ -59,7 +59,7 @@ export function InfraBoard({
     grouped.set(endpoint.name, list);
   }
   return (
-    <div className="flex flex-col gap-4" data-testid="infra-board">
+    <div className="flex w-full min-w-0 flex-col gap-4" data-testid="infra-board">
       <InfraDiagram health={health} rows={rows} />
       <section>
         <h2 className="text-sm font-semibold">Component health</h2>

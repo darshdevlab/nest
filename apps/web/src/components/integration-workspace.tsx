@@ -152,7 +152,7 @@ function GithubPanel({ product, hasRun }: { product: ProductState | null; hasRun
             </a>
           ) : null}
           {pr.ciUrl ? (
-            <a className="inline-flex h-8 w-fit items-center rounded-lg border border-border px-3 text-sm font-semibold text-primary" href={pr.ciUrl} data-testid="ci-link">
+            <a className="inline-flex min-h-8 w-fit max-w-full items-center rounded-lg border border-border px-3 py-1 text-left text-sm font-semibold text-primary" href={pr.ciUrl} data-testid="ci-link">
               {ciRunLabel(pr.checks)}
             </a>
           ) : (
@@ -863,14 +863,14 @@ function MessageCard({
           <StatusBadge status={card.status} />
         </div>
         {card.ciUrl ? (
-          <a className="mt-2 inline-flex h-8 items-center rounded-lg border border-border px-3 text-sm font-semibold text-primary" href={card.ciUrl} data-testid="chat-ci-link">
+          <a className="mt-2 inline-flex min-h-8 max-w-full items-center rounded-lg border border-border px-3 py-1 text-left text-sm font-semibold text-primary" href={card.ciUrl} data-testid="chat-ci-link">
             {ciRunLabel(card.checks)}
           </a>
         ) : null}
         {card.files?.length ? (
-          <ul className="mt-2 text-sm" data-testid="chat-pr-files">
+          <ul className="mt-2 flex flex-col gap-0.5 rounded-lg bg-muted px-2 py-1.5 text-sm" data-testid="chat-pr-files">
             {card.files.map((file) => (
-              <li key={file.name} className="font-mono text-xs">{file.name}</li>
+              <li key={file.name} className="truncate font-mono text-xs text-muted-foreground" title={file.name}>{file.name}</li>
             ))}
           </ul>
         ) : null}

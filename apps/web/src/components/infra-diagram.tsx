@@ -49,15 +49,16 @@ export function InfraDiagram({
   const focus = rowId ? rows.find((row) => row.id === rowId) : null;
 
   return (
-    <div className="flex flex-col gap-3" data-testid="infra-diagram">
+    <div className="flex min-w-0 flex-col gap-3" data-testid="infra-diagram">
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={`rounded-full px-3 py-1 text-xs font-semibold ${!rowId && !nodeId ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`} onClick={() => { setNodeId(null); setRowId(null); }}>
+        <button type="button" aria-pressed={!rowId && !nodeId} className={`rounded-full px-3 py-1 text-xs font-semibold ${!rowId && !nodeId ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`} onClick={() => { setNodeId(null); setRowId(null); }}>
           All paths
         </button>
         {rows.map((row, index) => (
           <button
             key={row.id}
             type="button"
+            aria-pressed={rowId === row.id}
             className="rounded-full px-3 py-1 text-xs font-semibold text-white"
             style={{ background: COLORS[index % COLORS.length], opacity: !rowId || rowId === row.id ? 1 : 0.35 }}
             onClick={() => { setRowId(row.id === rowId ? null : row.id); setNodeId(null); }}
@@ -66,8 +67,8 @@ export function InfraDiagram({
           </button>
         ))}
       </div>
-      <div>
-        <ol className="flex flex-col items-stretch gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-y-3">
+      <div className="min-w-0">
+        <ol className="flex min-w-0 flex-col items-stretch gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-y-3">
           {NODES.map((node, index) => {
             const status = healthOf(health, node.id);
             const here = selected.filter((row) => nodeForPhase(row.phase) === node.id);
@@ -76,12 +77,13 @@ export function InfraDiagram({
             const unhealthy = status === "down" || status === "degraded";
             const color = status === "down" ? "#f04438" : status === "degraded" || status === "unknown" ? "#f79009" : "#12b76a";
             return (
-              <li key={node.id} className="flex flex-col items-stretch sm:flex-row sm:items-center">
+              <li key={node.id} className="flex min-w-0 flex-col items-stretch sm:flex-row sm:items-center">
                 <button
                   type="button"
                   data-testid={`infra-node-${node.id}`}
+                  aria-pressed={nodeId === node.id}
                   onClick={() => { setNodeId(node.id === nodeId ? null : node.id); setRowId(null); }}
-                  className={`relative flex flex-col gap-1 rounded-2xl border bg-card px-3 py-3 text-left sm:min-h-[104px] sm:w-[156px] ${nodeId === node.id ? "border-primary" : "border-border"} ${dim ? "opacity-35" : ""}`}
+                  className={`relative flex min-w-0 flex-col gap-1 rounded-2xl border bg-card px-3 py-3 text-left sm:min-h-[104px] sm:w-[156px] ${nodeId === node.id ? "border-primary" : "border-border"} ${dim ? "opacity-35" : ""}`}
                 >
                   <motion.span
                     className="size-2.5 rounded-full"

@@ -124,30 +124,30 @@ export function IntegrationsView() {
               <TableBody>
                 {visible.map((integration) => (
                   <TableRow key={integration.id} className="border-border hover:bg-tint">
-                    <TableCell className="h-14 px-4 text-sm text-foreground">
+                    <TableCell className="h-14 px-3 text-sm whitespace-normal text-foreground sm:px-4">
                       <div className="font-medium">{integration.name || integration.app}</div>
                       {integration.name && integration.name !== integration.app ? (
                         <div className="text-xs text-muted-foreground">{integration.app}</div>
                       ) : null}
                       <div className="text-xs text-muted-foreground sm:hidden">Last sync {formatSync(integration.lastSync)}</div>
                     </TableCell>
-                    <TableCell className="h-14 px-4">
+                    <TableCell className="h-14 px-2 sm:px-4">
                       <StatusBadge status={integration.status} />
                     </TableCell>
                     <TableCell className="hidden h-14 px-4 text-sm text-foreground sm:table-cell">
                       {formatSync(integration.lastSync)}
                     </TableCell>
                     <TableCell className="hidden h-14 px-4 text-sm text-foreground md:table-cell">{integration.owner}</TableCell>
-                    <TableCell className="h-14 px-4 pr-4 text-right sm:pr-6">
+                    <TableCell className="h-14 px-2 pr-3 text-right sm:px-4 sm:pr-6">
                       <div className="relative inline-flex items-center gap-3">
                         <Link href={`/integrations/${integration.id}`} data-tour="tour-open" className="text-sm leading-5 font-semibold text-primary">
                           Open
                         </Link>
-                        <button type="button" aria-label={`Actions for ${integration.name || integration.app}`} className="text-muted-foreground" onClick={() => setMenuId(menuId === integration.id ? null : integration.id)}>
+                        <button type="button" aria-label={`Actions for ${integration.name || integration.app}`} aria-expanded={menuId === integration.id} className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted" onClick={() => setMenuId(menuId === integration.id ? null : integration.id)}>
                           <MoreHorizontal className="size-4" aria-hidden="true" />
                         </button>
                         {menuId === integration.id ? (
-                          <div className="absolute right-0 z-20 mt-24 w-44 rounded-xl border border-border bg-card p-1 text-left shadow-lg">
+                          <div className="absolute top-1/2 right-full z-20 mr-2 w-44 -translate-y-1/2 rounded-xl border border-border bg-card p-1 text-left shadow-lg">
                             <button
                               type="button"
                               className="w-full rounded-lg px-3 py-2 text-left text-sm font-semibold text-error-text"
