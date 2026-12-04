@@ -71,6 +71,7 @@ export function IntegrationsView() {
             onClick={() => setFilter(item)}
             className={cn(
               "h-8 rounded-lg px-3 text-sm leading-5 font-medium",
+              item === "All" && "min-w-[4.75rem] tabular-nums",
               filter === item ? "bg-tint text-primary" : "border border-border bg-card text-foreground",
             )}
           >

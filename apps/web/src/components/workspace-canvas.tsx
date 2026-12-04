@@ -195,9 +195,11 @@ export function WorkspaceCanvas({
         {layout.chatLeft ? canvas : chatPane}
       </div> : null}
       {!desktop ? <div className="flex min-h-0 flex-1 flex-col" data-testid="workspace-mobile">
-        <div className="nest-scroll min-h-0 flex-1 overflow-y-auto p-3">
-          {mobile === "chat" ? chat : panels[mobile]}
-        </div>
+        {mobile === "chat" ? (
+          <div className="flex min-h-0 flex-1 flex-col" data-testid="mobile-chat">{chat}</div>
+        ) : (
+          <div className="nest-scroll min-h-0 flex-1 overflow-y-auto p-3" data-testid="mobile-panel">{panels[mobile]}</div>
+        )}
         {sheet ? (
           <div className="border-t border-border bg-card px-2 py-2 shadow-[0_-8px_24px_rgba(0,0,0,0.08)]" data-testid="mobile-canvas-sheet">
             <div className="flex flex-wrap gap-1" role="tablist" aria-label="Preview">

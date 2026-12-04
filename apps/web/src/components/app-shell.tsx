@@ -241,14 +241,14 @@ export function AppShell({
             <ThemeToggle />
           </div>
         </header>
-        <motion.div
+        <motion.main id="main"
           className={bleed ? "nest-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden" : "nest-scroll min-h-0 w-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pt-6 pb-8 md:px-8 md:pt-8"}
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.28 }}
         >
           {children}
-        </motion.div>
+        </motion.main>
       </div>
       <ProductTour ready={ready} completed={tourCompleted} />
     </div>
