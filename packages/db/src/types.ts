@@ -13,15 +13,18 @@ export type RunState =
   | "NEEDS_HUMAN"
   | "NEEDS_TOKEN"
   | "NEEDS_KEY"
+  | "NEEDS_GITHUB"
   | "HALTED";
 
 export type Scenario = "happy" | "fix-loop" | "qa-reject" | "human-reject" | "demo-happy" | "demo-gate" | "product";
 
 export type IntegrationStatus =
   | "Live"
+  | "Starting"
   | "Building"
   | "Waiting approval"
   | "Needs token"
+  | "Waiting for GitHub"
   | "Failing"
   | "Halted";
 
@@ -29,12 +32,14 @@ export interface Integration {
   id: string;
   userId: string;
   app: string;
+  name: string;
   docsUrl: string;
   status: IntegrationStatus;
   owner: string;
   lastSync: string | null;
   host: string;
   activeVersionId: string | null;
+  sample?: boolean;
 }
 
 export interface RunStep {
@@ -69,6 +74,7 @@ export interface Run {
   simulated: boolean;
   steps: RunStep[];
   product: RunProduct | null;
+  createdAt?: string;
   delivery?: RunDelivery | null;
   budgetHold?: BudgetHold | null;
   agentSpend?: Record<string, number>;
@@ -94,6 +100,7 @@ export interface AuditEvent {
   prevHash: string;
   hash: string;
   costUsd: number;
+  createdAt?: string;
 }
 
 export interface Alert {
@@ -189,7 +196,7 @@ export interface AgentDecision {
 
 export interface RunProduct {
   approval: "auto" | "ask";
-  gate: "brief" | "credential" | "plan" | "merge" | "promote" | "done";
+  gate: "brief" | "credential" | "plan" | "build" | "github" | "merge" | "promote" | "done";
   source: ProductSource;
   trd: string;
   planSteps: Array<{ agent: string; title: string; detail: string }>;
@@ -198,15 +205,20 @@ export interface RunProduct {
   pagination: string;
   fields: string[];
   risk: string;
+  hld: string;
+  lld: string;
+  docApproval: { trd: string; hld: string; lld: string } | null;
+  commits: Array<{ id: string; url: string | null; agent: string; reason: string; at: string }>;
   pr: {
     title: string;
     number: number;
     branch: string;
     status: "open" | "merged";
-    checks: Array<{ name: string; status: "pass" | "fail" }>;
+    checks: Array<{ name: string; status: "pass" | "fail" | "pending" }>;
     files: Array<{ name: string; patch: string }>;
     url?: string | null;
     mergeSha?: string | null;
+    ciUrl?: string | null;
   };
   monitor: {
     lastSync: string | null;
@@ -264,11 +276,38 @@ export interface RunMessage {
   createdAt: string;
 }
 
+/** Column sized run view. The payload jsonb stays in the database. */
+export interface RunSummary {
+  id: string;
+  integrationId: string;
+  state: RunState;
+  scenario: Scenario;
+  mode: "auto" | "manual";
+  simulated: boolean;
+  costUsd: number;
+  hasProduct: boolean;
+  prUrl: string | null;
+  gate: string | null;
+  lastAgent: string | null;
+  createdAt: string | null;
+  monitor: RunProduct["monitor"] | null;
+  sandboxOk: boolean;
+  specApp: string | null;
+}
+
+export interface AccountFlags {
+  sampleVersion: number;
+  tourCompleted: boolean;
+  simulation: boolean;
+}
+
 export interface Store {
   listIntegrations(userId: string): Promise<Integration[]>;
   getIntegration(userId: string, id: string): Promise<Integration | null>;
   saveIntegration(row: Integration): Promise<void>;
+  deleteIntegration(userId: string, id: string): Promise<boolean>;
   listRuns(userId: string, integrationId?: string): Promise<Run[]>;
+  listRunSummaries(userId: string): Promise<RunSummary[]>;
   getRun(userId: string, id: string): Promise<Run | null>;
   loadRun(id: string): Promise<Run | null>;
   saveRun(run: Run): Promise<void>;
@@ -276,7 +315,7 @@ export interface Store {
   saveVersion(version: Version): Promise<void>;
   activateVersion(userId: string, integrationId: string, versionId: string): Promise<void>;
   appendAudit(event: Omit<AuditEvent, "id" | "prevHash" | "hash">): Promise<AuditEvent>;
-  listAudit(userId: string, runId?: string): Promise<AuditEvent[]>;
+  listAudit(userId: string, runId?: string, since?: string): Promise<AuditEvent[]>;
   halt(userId: string): Promise<boolean>;
   setHalt(userId: string, halt: boolean): Promise<void>;
   reviewPolicy(userId: string): Promise<"auto" | "always">;
@@ -285,7 +324,12 @@ export interface Store {
   setTourCompleted(userId: string, completed: boolean): Promise<void>;
   simulationEnabled(userId: string): Promise<boolean>;
   setSimulation(userId: string, enabled: boolean): Promise<void>;
-  listAlerts(userId: string): Promise<Alert[]>;
+  sampleHidden(userId: string): Promise<boolean>;
+  setSampleHidden(userId: string, hidden: boolean): Promise<void>;
+  readFlags(userId: string): Promise<AccountFlags>;
+  sampleVersion(userId: string): Promise<number>;
+  setSampleVersion(userId: string, version: number): Promise<void>;
+  listAlerts(userId: string, since?: string): Promise<Alert[]>;
   addAlert(alert: Alert): Promise<void>;
   markAlertRead(userId: string, id: string): Promise<void>;
   markAlertsRead(userId: string): Promise<void>;
@@ -302,9 +346,15 @@ export interface Store {
   saveSecret(userId: string, host: string, ciphertext: string, hint: string): Promise<void>;
   readSecret(userId: string, host: string): Promise<string | null>;
   deleteSecret(userId: string, host: string): Promise<void>;
+  clearIntegrationAlerts(userId: string, integrationId: string): Promise<void>;
+  deleteAlert(userId: string, alertId: string): Promise<void>;
   membership(userId: string): Promise<Membership | null>;
-  listMessages(userId: string, runId: string): Promise<RunMessage[]>;
-  addMessage(message: Omit<RunMessage, "id" | "createdAt" | "kind"> & { kind?: string }): Promise<RunMessage>;
+  listMessages(userId: string, runId: string, since?: string): Promise<RunMessage[]>;
+  latestMessageAt(userId: string, runId: string): Promise<string | null>;
+  clearMessages(userId: string, runId: string): Promise<void>;
+  updateMessageBody(userId: string, id: string, body: string): Promise<void>;
+  updateAlertMessage(userId: string, id: string, message: string): Promise<void>;
+  addMessage(message: Omit<RunMessage, "id" | "createdAt" | "kind"> & { kind?: string; createdAt?: string }): Promise<RunMessage>;
   listSpend(userId: string): Promise<SpendLine[]>;
   addSpend(line: Omit<SpendLine, "id" | "createdAt">): Promise<SpendLine>;
   listMemories(userId: string, agent?: string): Promise<AgentMemory[]>;

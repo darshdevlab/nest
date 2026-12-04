@@ -5,7 +5,6 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { useSimulation } from "@/components/simulation-context";
 import { api } from "@/lib/api";
 
 type SourceMode = "url" | "text" | "file";
@@ -16,9 +15,25 @@ export function NewIntegrationForm() {
   const [pending, setPending] = useState(false);
   const [mode, setMode] = useState<SourceMode>("url");
   const [approval, setApproval] = useState<"auto" | "ask">("ask");
+  const [name, setName] = useState("");
+  const [docsUrl, setDocsUrl] = useState("");
   const [docsText, setDocsText] = useState("");
   const [filename, setFilename] = useState("");
-  const { simulation } = useSimulation();
+  const [fresh, setFresh] = useState("start");
+
+  useEffect(() => {
+    setFresh(new URLSearchParams(window.location.search).get("fresh") ?? "start");
+  }, []);
+
+  useEffect(() => {
+    setError(null);
+    setPending(false);
+    setMode("url");
+    setName("");
+    setDocsUrl("");
+    setDocsText("");
+    setFilename("");
+  }, [fresh]);
 
   useEffect(() => {
     api<{ review: string }>("/api/system/halt")
@@ -28,8 +43,12 @@ export function NewIntegrationForm() {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const docsUrl = String(data.get("docsUrl") ?? "").trim();
+    const trimmedName = name.trim();
+    const trimmedDocs = docsUrl.trim();
+    if (!trimmedName) {
+      setError("Integration name is required.");
+      return;
+    }
     if (mode !== "url" && docsText.trim().length < 12) {
       setError(mode === "file" ? "Choose a documentation file." : "Paste the documentation.");
       return;
@@ -37,8 +56,8 @@ export function NewIntegrationForm() {
     setPending(true);
     setError(null);
     try {
-      const payload: Record<string, string> = { approval, flow: "product" };
-      if (mode === "url") payload.docsUrl = docsUrl;
+      const payload: Record<string, string> = { approval, flow: "product", name: trimmedName };
+      if (mode === "url") payload.docsUrl = trimmedDocs;
       if (mode === "text" || mode === "file") {
         payload.docsText = docsText;
         if (mode === "file") payload.filename = filename;
@@ -51,21 +70,6 @@ export function NewIntegrationForm() {
     } catch (reason) {
       setPending(false);
       setError(reason instanceof Error ? reason.message : "Could not start the run.");
-    }
-  }
-
-  async function demo(scenario: "demo-happy" | "demo-gate") {
-    setPending(true);
-    setError(null);
-    try {
-      const run = await api<{ id: string }>("/api/integrations", {
-        method: "POST",
-        body: JSON.stringify({ docsUrl: "https://developer.calendly.com/api-docs", scenario }),
-      });
-      router.push(`/runs/${run.id}`);
-    } catch (reason) {
-      setPending(false);
-      setError(reason instanceof Error ? reason.message : "Could not start the simulation.");
     }
   }
 
@@ -84,6 +88,22 @@ export function NewIntegrationForm() {
         </p>
       </div>
       <form className="flex flex-col gap-4" noValidate onSubmit={onSubmit}>
+        <label className="flex flex-col gap-2">
+          <span className="text-sm font-medium text-foreground">Integration name</span>
+          <Input
+            name="name"
+            required
+            maxLength={80}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Sales team API"
+            aria-label="Integration name"
+            data-testid="integration-name"
+          />
+          <span className="text-xs text-muted-foreground">
+            Required. The same service can be added more than once when each name is different.
+          </span>
+        </label>
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Documentation source">
           {(
             [
@@ -108,7 +128,7 @@ export function NewIntegrationForm() {
         {mode === "url" ? (
           <label className="flex flex-col gap-2">
             <span className="text-sm font-medium text-foreground">API docs URL</span>
-            <Input name="docsUrl" type="url" required placeholder="https://developer.calendly.com/api-docs" aria-label="API docs URL" data-tour="docs-url" />
+            <Input name="docsUrl" type="url" required value={docsUrl} onChange={(event) => setDocsUrl(event.target.value)} placeholder="Link to the API docs" aria-label="API docs URL" data-tour="docs-url" />
           </label>
         ) : null}
         {mode === "text" ? (
@@ -160,16 +180,6 @@ export function NewIntegrationForm() {
         <Button type="submit" disabled={pending} data-testid="start-run">
           {pending ? "Reading docs" : "Start run"}
         </Button>
-        {simulation ? (
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" disabled={pending} data-testid="demo-happy" onClick={() => void demo("demo-happy")}>
-              Happy path demo
-            </Button>
-            <Button type="button" variant="outline" disabled={pending} data-testid="demo-gate" onClick={() => void demo("demo-gate")}>
-              Gate failure demo
-            </Button>
-          </div>
-        ) : null}
       </form>
     </Card>
   );

@@ -8,10 +8,12 @@ import { Card } from "@/components/ui/card";
 import { DataTable, type FlowProduct } from "@/components/run-panels";
 import { runLabel } from "@/lib/run-label";
 import { api } from "@/lib/api";
+import { sanitizeUserCopy } from "@/lib/format";
 import type { IntegrationStatus } from "@/lib/integrations";
+import { lastActiveLabel } from "@/lib/last-active";
 
 interface Detail {
-  integration: { id: string; app: string; status: IntegrationStatus; lastSync: string | null };
+  integration: { id: string; app: string; name?: string; status: IntegrationStatus; lastSync: string | null };
   versions: Array<{ id: string; tag: string; active: boolean }>;
   records: Array<{ id: string; user: string; licence: string; lastActive: string; usage: number }>;
   runs: Array<{ id: string; state: string; scenario: string | null }>;
@@ -44,6 +46,20 @@ export function IntegrationDetail({ id }: { id: string }) {
     };
   }, [id, tick]);
 
+  useEffect(() => {
+    if (tab !== "Code") return;
+    let live = true;
+    api<Detail>(`/api/integrations/${id}?code=1`)
+      .then((next) => {
+        if (!live) return;
+        setDetail((current) => (current ? { ...current, code: next.code } : next));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [id, tab, tick]);
+
   async function rollback() {
     await api(`/api/integrations/${id}/rollback`, { method: "POST" });
     setTick((value) => value + 1);
@@ -68,7 +84,12 @@ export function IntegrationDetail({ id }: { id: string }) {
     <div className="flex w-full max-w-[1040px] min-w-0 flex-col gap-4" data-testid="integration-detail">
       <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl font-semibold break-words">{detail.integration.app}</h2>
+          <div className="min-w-0">
+            <h2 className="text-xl font-semibold break-words">{detail.integration.name || detail.integration.app}</h2>
+            {detail.integration.name && detail.integration.name !== detail.integration.app ? (
+              <p className="text-sm text-muted-foreground">{detail.integration.app}</p>
+            ) : null}
+          </div>
           <StatusBadge status={detail.integration.status} />
         </div>
         <p className="text-sm text-muted-foreground">Last sync: {detail.integration.lastSync ?? "Not yet"}</p>
@@ -110,9 +131,9 @@ export function IntegrationDetail({ id }: { id: string }) {
           {product ? (
             <>
               <p className="text-sm font-semibold break-words">Source · {product.source.label}</p>
-              <pre className="overflow-x-auto text-sm break-words whitespace-pre-wrap text-muted-foreground">{product.source.text}</pre>
+              <pre className="overflow-x-auto text-sm break-words whitespace-pre-wrap text-muted-foreground">{sanitizeUserCopy(product.source.text)}</pre>
               <p className="text-sm font-semibold">TRD</p>
-              <pre className="overflow-x-auto text-sm break-words whitespace-pre-wrap text-muted-foreground">{product.trd}</pre>
+              <pre className="overflow-x-auto text-sm break-words whitespace-pre-wrap text-muted-foreground">{sanitizeUserCopy(product.trd)}</pre>
             </>
           ) : (
             <p className="text-sm text-muted-foreground">No documentation is stored for this integration.</p>
@@ -141,7 +162,7 @@ export function IntegrationDetail({ id }: { id: string }) {
           ) : (
             detail.records.map((row) => (
               <p key={row.id} className="text-sm" data-testid="record-user">
-                {row.user} · {row.licence} · {row.lastActive} · {row.usage} logins
+                {row.user} · {row.licence} · {lastActiveLabel(row.lastActive, true)} · {row.usage} logins
               </p>
             ))
           )}

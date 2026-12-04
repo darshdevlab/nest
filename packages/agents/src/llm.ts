@@ -2,6 +2,9 @@ import { assertModelAllowed, usingOpenRouter, withFallback, type AgentId } from 
 import { ROSTER } from "./roster";
 import { mockOutput, mockUsage, type MockInput, type ModelUsage } from "./mock-llm";
 
+/** The shared prompt of the Gateway pipeline, which runs only when the server has OPENROUTER_API_KEY. */
+export const PIPELINE_SYSTEM = "You are a Nest integration agent. Reply with one JSON object and no markdown.";
+
 export interface Completion {
   model: string;
   output: unknown;
@@ -44,7 +47,7 @@ async function callOpenRouter(model: string, input: { agentId: AgentId; mock: Mo
     model: provider(model),
     messages: openRouterMessages(
       model,
-      "You are a Nest integration agent. Reply with one JSON object and no markdown.",
+      PIPELINE_SYSTEM,
       JSON.stringify({ agent: input.agentId, docs: input.mock.docsText.slice(0, 4000) }),
     ),
     maxOutputTokens: 1024,

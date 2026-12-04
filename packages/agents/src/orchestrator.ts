@@ -62,6 +62,7 @@ function emptyRun(userId: string, integrationId: string, scenario: Scenario, mod
     simulated: !usingOpenRouter(),
     steps: [],
     product: null,
+    createdAt: new Date().toISOString(),
   };
 }
 
@@ -111,7 +112,7 @@ async function bill(store: Store, run: Run, costUsd: number, tokensIn: number, t
   }
 }
 
-const RISK_USD = 1;
+const RISK_USD = 2.5;
 
 function humanSpec(run: Run): string | null {
   if (run.mode === "manual") return "This account reviews every run.";
@@ -119,13 +120,13 @@ function humanSpec(run: Run): string | null {
   const write = endpoints.find((endpoint) => endpoint.method && endpoint.method !== "GET" && endpoint.method !== "HEAD");
   if (write) return `Spec includes ${write.method}, so a person has to approve it.`;
   if (run.steps.some((step) => step.message.includes("Injection"))) return "Injection-like text was flagged.";
-  if (run.costUsd >= RISK_USD) return "Spend crossed the $1 review threshold.";
+  if (run.costUsd >= RISK_USD) return "Spend crossed the $2.50 review line.";
   return null;
 }
 
 function humanPromote(run: Run): string | null {
   if (run.mode === "manual") return "This account reviews every run.";
-  if (run.costUsd >= RISK_USD) return "Spend crossed the $1 review threshold.";
+  if (run.costUsd >= RISK_USD) return "Spend crossed the $2.50 review line.";
   return null;
 }
 
@@ -142,6 +143,7 @@ export async function startRun(
   input: {
     userId: string;
     app: string;
+    name?: string;
     docsUrl: string;
     owner: string;
     scenario?: Scenario;
@@ -154,6 +156,7 @@ export async function startRun(
     id: integrationId,
     userId: input.userId,
     app: input.app,
+    name: input.name?.trim() || input.app,
     docsUrl: docs.toString(),
     status: "Building",
     owner: input.owner,
@@ -275,7 +278,7 @@ export async function advance(store: Store, runId: string, options: AdvanceOptio
         const ciphertext = await store.readSecret(run.userId, spec.host);
         if (!ciphertext) {
           run.state = "NEEDS_TOKEN";
-          run.error = `Add a personal access token for ${spec.host} in Settings.`;
+          run.error = `Add an API key for ${spec.host} in Settings.`;
           step(run, "tester", run.error);
           await audit(store, run, "tester", "needs-token");
           await mark(store, run, "Needs token");

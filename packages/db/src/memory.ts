@@ -11,6 +11,7 @@ import type {
   Integration,
   Run,
   RunMessage,
+  RunSummary,
   SecretHint,
   SpendLine,
   Store,
@@ -29,6 +30,8 @@ interface Memory {
   review: Map<string, "auto" | "always">;
   tour: Map<string, boolean>;
   simulation: Map<string, boolean>;
+  sampleHidden: Map<string, boolean>;
+  sampleVersion: Map<string, number>;
   secrets: Map<string, { ciphertext: string; hint: string }>;
   messages: RunMessage[];
   spend: SpendLine[];
@@ -51,6 +54,8 @@ function empty(): Memory {
     review: new Map(),
     tour: new Map(),
     simulation: new Map(),
+    sampleHidden: new Map(),
+    sampleVersion: new Map(),
     secrets: new Map(),
     messages: [],
     spend: [],
@@ -75,14 +80,54 @@ export function createMemoryStore(seed: Memory = empty()): Store {
       return db.integrations.find((row) => row.userId === userId && row.id === id) ?? null;
     },
     async saveIntegration(row) {
-      const index = db.integrations.findIndex((item) => item.id === row.id);
-      if (index === -1) db.integrations.push(row);
-      else db.integrations[index] = row;
+      const next = { ...row, name: row.name?.trim() || row.app };
+      const index = db.integrations.findIndex((item) => item.id === next.id);
+      if (index === -1) db.integrations.push(next);
+      else db.integrations[index] = next;
+    },
+    async deleteIntegration(userId, id) {
+      const owned = db.integrations.find((item) => item.userId === userId && item.id === id);
+      if (!owned) return false;
+      const runIds = new Set(db.runs.filter((run) => run.userId === userId && run.integrationId === id).map((run) => run.id));
+      db.integrations = db.integrations.filter((item) => item.id !== id);
+      db.runs = db.runs.filter((run) => !runIds.has(run.id));
+      db.versions = db.versions.filter((version) => version.integrationId !== id);
+      db.alerts = db.alerts.filter((alert) => alert.integrationId !== id);
+      db.approvals = db.approvals.filter((approval) => !runIds.has(approval.runId));
+      db.records = db.records.filter((record) => record.integrationId !== id);
+      db.messages = db.messages.filter((message) => !runIds.has(message.runId));
+      db.spend = db.spend.filter((line) => line.integrationId !== id);
+      db.memories = db.memories.filter((item) => item.integrationId !== id);
+      db.lessons = db.lessons.filter((item) => item.integrationId !== id);
+      db.decisions = db.decisions.filter((item) => item.integrationId !== id);
+      return true;
     },
     async listRuns(userId, integrationId) {
-      return db.runs.filter(
-        (run) => run.userId === userId && (!integrationId || run.integrationId === integrationId),
-      );
+      return db.runs
+        .filter((run) => run.userId === userId && (!integrationId || run.integrationId === integrationId))
+        .sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""));
+    },
+    async listRunSummaries(userId) {
+      return db.runs
+        .filter((run) => run.userId === userId)
+        .sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""))
+        .map((run): RunSummary => ({
+          id: run.id,
+          integrationId: run.integrationId,
+          state: run.state,
+          scenario: run.scenario,
+          mode: run.mode,
+          simulated: run.simulated,
+          costUsd: run.costUsd,
+          hasProduct: Boolean(run.product),
+          prUrl: run.product?.pr?.url ?? null,
+          gate: run.product?.gate ?? null,
+          lastAgent: run.steps.at(-1)?.agent ?? null,
+          createdAt: run.createdAt ?? null,
+          monitor: run.product?.monitor ?? null,
+          sandboxOk: Boolean(run.sandbox && typeof run.sandbox === "object" && "ok" in run.sandbox && (run.sandbox as { ok?: boolean }).ok),
+          specApp: run.spec && typeof run.spec === "object" && "app" in run.spec ? String((run.spec as { app?: string }).app ?? "") || null : null,
+        }));
     },
     async getRun(userId, id) {
       return db.runs.find((run) => run.userId === userId && run.id === id) ?? null;
@@ -131,11 +176,15 @@ export function createMemoryStore(seed: Memory = empty()): Store {
         prevHash: prev,
         hash: auditHash(prev, body),
       };
+      row.createdAt = new Date().toISOString();
       db.audit.push(row);
       return row;
     },
-    async listAudit(userId, runId) {
-      return db.audit.filter((event) => event.userId === userId && (!runId || event.runId === runId));
+    async listAudit(userId, runId, since) {
+      return db.audit
+        .filter((event) => event.userId === userId && (!runId || event.runId === runId) && (!since || (event.createdAt ?? "") > since))
+        .slice(-200)
+        .reverse();
     },
     async halt(userId) {
       return db.halt.get(userId) ?? false;
@@ -161,8 +210,30 @@ export function createMemoryStore(seed: Memory = empty()): Store {
     async setSimulation(userId, enabled) {
       db.simulation.set(userId, enabled);
     },
-    async listAlerts(userId) {
-      return db.alerts.filter((alert) => alert.userId === userId);
+    async sampleHidden(userId) {
+      return db.sampleHidden.get(userId) ?? false;
+    },
+    async setSampleHidden(userId, hidden) {
+      db.sampleHidden.set(userId, hidden);
+    },
+    async readFlags(userId) {
+      return {
+        sampleVersion: db.sampleVersion.get(userId) ?? 0,
+        tourCompleted: db.tour.get(userId) ?? false,
+        simulation: db.simulation.get(userId) ?? true,
+      };
+    },
+    async sampleVersion(userId) {
+      return db.sampleVersion.get(userId) ?? 0;
+    },
+    async setSampleVersion(userId, version) {
+      db.sampleVersion.set(userId, version);
+    },
+    async listAlerts(userId, since) {
+      return db.alerts
+        .filter((alert) => alert.userId === userId && (!since || alert.createdAt > since))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, 100);
     },
     async addAlert(alert) {
       db.alerts.push(alert);
@@ -212,17 +283,42 @@ export function createMemoryStore(seed: Memory = empty()): Store {
     async deleteSecret(userId, host) {
       db.secrets.delete(secretKey(userId, host));
     },
-    async listMessages(userId, runId) {
+    async clearIntegrationAlerts(userId, integrationId) {
+      db.alerts = db.alerts.filter((alert) => !(alert.userId === userId && alert.integrationId === integrationId));
+    },
+    async deleteAlert(userId, alertId) {
+      db.alerts = db.alerts.filter((alert) => !(alert.userId === userId && alert.id === alertId));
+    },
+    async listMessages(userId, runId, since) {
       return db.messages
+        .filter((message) => message.userId === userId && message.runId === runId && (!since || message.createdAt > since))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .slice(-500);
+    },
+    async latestMessageAt(userId, runId) {
+      const times = db.messages
         .filter((message) => message.userId === userId && message.runId === runId)
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        .map((message) => message.createdAt)
+        .sort();
+      return times.at(-1) ?? null;
+    },
+    async clearMessages(userId, runId) {
+      db.messages = db.messages.filter((message) => !(message.userId === userId && message.runId === runId));
+    },
+    async updateMessageBody(userId, id, body) {
+      const message = db.messages.find((item) => item.id === id && item.userId === userId);
+      if (message) message.body = body;
+    },
+    async updateAlertMessage(userId, id, message) {
+      const alert = db.alerts.find((item) => item.id === id && item.userId === userId);
+      if (alert) alert.message = message;
     },
     async addMessage(message) {
       const row: RunMessage = {
         ...message,
         kind: message.kind ?? "text",
         id: randomUUID(),
-        createdAt: new Date().toISOString(),
+        createdAt: message.createdAt ?? new Date().toISOString(),
       };
       db.messages.push(row);
       return row;

@@ -3,6 +3,8 @@ import { connection } from "next/server";
 import { start } from "workflow/api";
 import { gateHook, integrationWorkflow, tokenHook } from "@/workflows/integration";
 
+export const maxDuration = 300;
+
 const app = createApp({
   async onRunStarted(runId) {
     await start(integrationWorkflow, [runId]);

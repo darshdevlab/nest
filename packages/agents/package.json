@@ -13,6 +13,7 @@
     "@nest/gateway": "workspace:*",
     "@nest/sandbox": "workspace:*",
     "@openrouter/ai-sdk-provider": "^1.2.0",
-    "ai": "^5.0.52"
+    "ai": "^5.0.52",
+    "@vercel/sandbox": "^5.1.0"
   }
 }

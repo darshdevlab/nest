@@ -1,14 +1,34 @@
 "use client";
 
-import { useState } from "react";
-import { FlaskConical } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Compass, FlaskConical, LogOut } from "lucide-react";
 import { useSimulation } from "@/components/simulation-context";
 
-export function ProfileMenu({ name, email }: { name: string; email: string }) {
+export function ProfileMenu({
+  name,
+  organization,
+  role,
+  ready,
+}: {
+  name: string;
+  email: string;
+  organization: string | null;
+  role: string | null;
+  ready: boolean;
+}) {
   const [pending, setPending] = useState(false);
+  const [confirmMode, setConfirmMode] = useState<"live" | "test" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { ready, simulation, setSimulation } = useSimulation();
-  const label = name || "Signed in";
+  const { simulation, setSimulation, switching } = useSimulation();
+
+  useEffect(() => {
+    if (!confirmMode) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setConfirmMode(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [confirmMode]);
   const initials = name
     .split(" ")
     .map((part) => part[0])
@@ -33,65 +53,119 @@ export function ProfileMenu({ name, email }: { name: string; email: string }) {
     window.location.assign("/");
   }
 
+  function startTour() {
+    sessionStorage.setItem("nest-tour", "active");
+    sessionStorage.setItem("nest-tour-step", "0");
+    window.location.assign("/integrations");
+  }
+
+  if (!ready) {
+    return (
+      <div data-testid="profile-menu" aria-busy="true" className="flex w-full min-w-0 flex-col gap-3">
+        <div className="h-10 rounded-lg bg-muted" />
+        <div className="h-9 rounded-lg" />
+        <div className="h-9 rounded-lg" />
+        <div className="flex h-[38px] items-center gap-3 px-1">
+          <span className="size-8 shrink-0 rounded-full bg-muted" />
+          <span className="h-3 w-24 rounded bg-muted" />
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div data-testid="profile-menu">
-      <div className="flex items-center gap-3 px-1 py-1">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs leading-4 font-semibold text-white">
+    <div data-testid="profile-menu" className="relative flex w-full min-w-0 flex-col gap-3">
+      <div role="group" aria-label="Mode" aria-busy={switching} className={`grid grid-cols-2 gap-1 rounded-lg bg-muted p-1 ${switching ? "opacity-70" : ""}`}>
+        <button
+          type="button"
+          data-testid="mode-test"
+          aria-pressed={simulation}
+          onClick={() => {
+            if (simulation) return;
+            setConfirmMode("test");
+          }}
+          className={`flex h-8 items-center justify-center gap-1.5 rounded-md text-sm font-semibold ${simulation ? "bg-[#6d4cff] text-white" : "text-muted-foreground"}`}
+        >
+          <FlaskConical className="size-3.5" aria-hidden="true" data-testid={simulation ? "test-mode-badge" : undefined} />
+          Test
+        </button>
+        <button
+          type="button"
+          data-testid="mode-live"
+          aria-pressed={!simulation}
+          onClick={() => {
+            if (!simulation) return;
+            setConfirmMode("live");
+          }}
+          className={`flex h-8 items-center justify-center rounded-md text-sm font-semibold ${simulation ? "text-muted-foreground" : "bg-[#2145ff] text-white"}`}
+        >
+          Live
+        </button>
+      </div>
+      <button
+        type="button"
+        data-testid="take-tour"
+        onClick={startTour}
+        className="flex h-9 w-full items-center gap-2 rounded-lg px-3 text-sm font-medium text-foreground hover:bg-muted"
+      >
+        <Compass className="size-4 shrink-0" aria-hidden="true" />
+        Product tour
+      </button>
+      <button
+        type="button"
+        data-testid="sign-out"
+        disabled={pending}
+        onClick={() => void signOut()}
+        className="flex h-9 w-full items-center gap-2 rounded-lg px-3 text-left text-sm font-medium text-foreground hover:bg-muted disabled:text-muted-foreground"
+      >
+        <LogOut className="size-4 shrink-0" aria-hidden="true" />
+        {pending ? "Signing out" : "Log out"}
+      </button>
+      <div className="flex items-center gap-3 px-1">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
           {initials || "·"}
         </span>
-        <span className="min-w-0">
-          <span className="block truncate text-sm leading-5 font-medium text-foreground">{label}</span>
-          <span className="block truncate text-xs leading-4 text-muted-foreground">{email}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium text-foreground">{name}</span>
+          {organization ? (
+            <span className="mt-0.5 block truncate text-xs leading-4 text-muted-foreground" data-testid="workspace">
+              {organization} · {role}
+            </span>
+          ) : null}
         </span>
       </div>
-      {ready ? (
-        <div className="mt-2 flex flex-col gap-1">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={simulation}
-              aria-label="Test mode"
-              data-testid="test-mode"
-              onClick={() => void setSimulation(!simulation)}
-              className={`relative h-5 w-9 shrink-0 rounded-full ${simulation ? "bg-primary" : "bg-border"}`}
-            >
-              <span className={`absolute top-0.5 size-4 rounded-full bg-white shadow ${simulation ? "left-4" : "left-0.5"}`} />
-            </button>
-            <span data-testid="test-mode-state" className="inline-flex items-center gap-1 text-xs font-semibold text-foreground">
-              {simulation ? <FlaskConical className="size-3.5 text-primary" aria-hidden="true" /> : null}
-              {simulation ? "Test mode" : "Live"}
-            </span>
-          </div>
-        </div>
-      ) : null}
-      <div className="mt-2 grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          data-testid="take-tour"
-          onClick={() => {
-            sessionStorage.setItem("nest-tour", "active");
-            sessionStorage.setItem("nest-tour-step", "0");
-            window.location.assign("/integrations");
-          }}
-          className="h-8 rounded-lg border border-border bg-card px-2 text-xs leading-4 font-semibold text-foreground hover:bg-tint"
-        >
-          Take the tour
-        </button>
-        <button
-          type="button"
-          data-testid="sign-out"
-          disabled={pending}
-          onClick={() => void signOut()}
-          className="h-8 rounded-lg border border-border bg-card px-2 text-xs leading-4 font-semibold text-foreground hover:bg-tint disabled:opacity-50"
-        >
-          {pending ? "Signing out" : "Sign out"}
-        </button>
-      </div>
+      <span className="sr-only" data-testid="test-mode-state">
+        {simulation ? "Test" : "Live"}
+      </span>
       {error ? (
-        <p className="px-1 pt-1 text-xs leading-4 text-error-text" role="alert">
+        <p className="text-xs text-error-text" role="alert">
           {error}
         </p>
+      ) : null}
+      {confirmMode ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#142033]/50 p-4" role="presentation">
+          <div role="dialog" aria-modal="true" aria-labelledby="switch-live-title" className="w-full max-w-sm rounded-[12px] border border-border bg-card p-4">
+            <h2 id="switch-live-title" className="text-base font-semibold">{confirmMode === "live" ? "Switch to Live?" : "Switch to Test?"}</h2>
+            <p className="mt-2 text-sm text-muted-foreground">Current integrations stay saved and will be waiting when you switch back.</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" className="h-9 rounded-lg px-3 text-sm font-semibold" onClick={() => setConfirmMode(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid={confirmMode === "live" ? "confirm-live" : "confirm-test"}
+                className={`h-9 rounded-lg px-3 text-sm font-semibold text-white ${confirmMode === "live" ? "bg-[#2145ff]" : "bg-[#6d4cff]"}`}
+                onClick={() => {
+                  const next = confirmMode === "test";
+                  setConfirmMode(null);
+                  void setSimulation(next);
+                }}
+              >
+                {confirmMode === "live" ? "Switch to Live" : "Switch to Test"}
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   );

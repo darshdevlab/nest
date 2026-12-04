@@ -48,6 +48,7 @@ async function create(): Promise<Auth> {
       baseURL,
       "http://127.0.0.1:3210",
       "http://localhost:3000",
+      "https://nest.darshdave.com",
       "https://nest-darsh-s-team.vercel.app",
       "https://*.vercel.app",
     ],

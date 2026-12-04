@@ -51,12 +51,12 @@ export const ROSTER: readonly AgentDefinition[] = [
   {
     id: "developer",
     name: "Developer",
-    model: "moonshotai/kimi-k3.1-pro",
-    fallbacks: ["baidu/ernie-5.5-flash-preview:free"],
+    model: "qwen/qwen3-coder",
+    fallbacks: ["deepseek/deepseek-v4.1-flash-1017", "moonshotai/kimi-k3.1-pro", "baidu/ernie-5.5-flash-preview:free"],
     responsibility:
       "Generates the client, auth, pagination, errors and logging, then opens a PR.",
-    why: "Kimi writes long code at a lower rate than the largest general models, which keeps the run near $1.96.",
-    fit: "Best at a typed client with pagination, retries, and logging. The plan cap leaves room for one repair loop.",
+    why: "Qwen3 Coder is a code specialist that answers directly without long hidden reasoning, so a full client lands in about a minute for a few cents.",
+    fit: "Best at a typed client with pagination, retries, and logging. Kimi K3.1 Pro stays as a fallback: in live tests it took over two minutes and about $0.11 per attempt, and its first answer did not parse.",
     budgetUsd: 0.62,
     tools: "gateway",
   },

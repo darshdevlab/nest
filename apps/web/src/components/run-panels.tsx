@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { AgentPortrait } from "@/components/agent-portrait";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { formatSync, sanitizeUserCopy } from "@/lib/format";
+import { lastActiveLabel } from "@/lib/last-active";
 
 export interface FlowFile {
   name: string;
@@ -87,7 +89,7 @@ export function DataTable({
                 <td className="max-w-48 truncate px-2 py-2">{row.user}</td>
                 <td className="px-2 py-2">{row.licence}</td>
                 <td className="px-2 py-2">{row.role}</td>
-                <td className="px-2 py-2">{row.lastActive.slice(0, 10)}</td>
+                <td className="px-2 py-2">{lastActiveLabel(row.lastActive)}</td>
                 <td className="px-2 py-2">{row.logins}</td>
                 <td className="px-2 py-2">{row.events}</td>
               </tr>
@@ -113,7 +115,7 @@ export function DataTable({
 }
 
 function Markdown({ text }: { text: string }) {
-  const blocks = text.trim().split(/\n\n+/);
+  const blocks = sanitizeUserCopy(text).split(/\n\n+/).filter(Boolean);
   return (
     <div className="flex flex-col gap-3 text-sm break-words" data-testid="trd">
       {blocks.map((block) => {
@@ -179,13 +181,13 @@ export function RunPanels({
             <li key={step.title} className="flex items-start gap-3">
               <AgentPortrait agentId={step.agent} size="step" />
               <span>
-                <span className="text-sm font-semibold">{index + 1}. {step.title}</span>
-                <span className="block text-sm text-muted-foreground">{step.detail}</span>
+                <span className="text-sm font-semibold">{index + 1}. {sanitizeUserCopy(step.title)}</span>
+                <span className="block text-sm text-muted-foreground">{sanitizeUserCopy(step.detail)}</span>
               </span>
             </li>
           ))}
         </ol>
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div className="rounded-xl bg-tint/60 px-3 py-3 text-sm">
             <p className="font-semibold">Endpoints</p>
             {product.endpoints.map((endpoint) => (
@@ -194,9 +196,9 @@ export function RunPanels({
           </div>
           <div className="rounded-xl bg-tint/60 px-3 py-3 text-sm">
             <p className="font-semibold">Auth</p>
-            <p className="text-muted-foreground">{product.auth}</p>
+            <p className="text-muted-foreground">{sanitizeUserCopy(product.auth)}</p>
             <p className="mt-2 font-semibold">Pagination</p>
-            <p className="text-muted-foreground">{product.pagination}</p>
+            <p className="text-muted-foreground">{sanitizeUserCopy(product.pagination)}</p>
           </div>
           <div className="rounded-xl bg-tint/60 px-3 py-3 text-sm">
             <p className="font-semibold">Data fields</p>
@@ -204,7 +206,7 @@ export function RunPanels({
           </div>
           <div className="rounded-xl bg-tint/60 px-3 py-3 text-sm">
             <p className="font-semibold">Risk</p>
-            <p className="text-muted-foreground">{product.risk}</p>
+            <p className="text-muted-foreground">{sanitizeUserCopy(product.risk)}</p>
           </div>
         </div>
         {product.gate === "plan" && product.approval === "ask" ? (
@@ -272,7 +274,7 @@ export function RunPanels({
       {showBuild ? (
         <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0" data-testid="sandbox-logs">
           <h3 className="text-base font-semibold">Sandbox</h3>
-          <pre className="overflow-x-auto text-xs text-muted-foreground">{product.sandboxLogs.join("\n")}</pre>
+          <pre className="overflow-x-auto text-xs text-muted-foreground">{product.sandboxLogs.map((line) => line.replace(/https:\/\/[^/\s]+/g, "")).join("\n")}</pre>
           {product.samples.map((sample) => (
             <div key={sample.name}>
               <p className="text-xs font-semibold">{sample.name}</p>
@@ -331,7 +333,7 @@ export function RunPanels({
         <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0" data-testid="monitoring">
           <h3 className="text-base font-semibold">Monitoring</h3>
           <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-3">
-            <div><dt className="text-muted-foreground">Last sync</dt><dd>{product.monitor.lastSync ? product.monitor.lastSync.slice(0, 16).replace("T", " ") : "Not synced"}</dd></div>
+            <div><dt className="text-muted-foreground">Last sync</dt><dd>{formatSync(product.monitor.lastSync)}</dd></div>
             <div><dt className="text-muted-foreground">Success rate</dt><dd>{Math.round(product.monitor.successRate * 100)}%</dd></div>
             <div><dt className="text-muted-foreground">Latency p95</dt><dd>{product.monitor.latencyP95} ms</dd></div>
             <div><dt className="text-muted-foreground">Records synced</dt><dd>{product.monitor.recordsSynced}</dd></div>

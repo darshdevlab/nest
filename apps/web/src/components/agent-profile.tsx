@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AgentPortrait } from "@/components/agent-portrait";
+import { AgentHarness, type HarnessInfo, type HarnessProfile } from "@/components/agent-harness";
 import { api } from "@/lib/api";
 
 interface Agent {
@@ -43,17 +44,36 @@ export function AgentProfile({ id }: { id: string }) {
   const [memories, setMemories] = useState<Memory[]>([]);
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [decisions, setDecisions] = useState<Decision[]>([]);
+  const [profile, setProfile] = useState<HarnessProfile | null>(null);
+  const [harness, setHarness] = useState<HarnessInfo | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    api<Agent[]>("/api/agents").then((rows) => setAgent(rows.find((item) => item.id === id) ?? null));
-    api<{ memories: Memory[]; lessons: Lesson[]; decisions: Decision[] }>(`/api/agents/${id}`).then((body) => {
-      setMemories(body.memories);
-      setLessons(body.lessons);
-      setDecisions(body.decisions);
+    let live = true;
+    setLoaded(false);
+    void Promise.allSettled([
+      api<Agent[]>("/api/agents"),
+      api<HarnessInfo>("/api/agents/harness"),
+      api<{ memories: Memory[]; lessons: Lesson[]; decisions: Decision[]; profile?: HarnessProfile | null }>(`/api/agents/${id}`),
+    ]).then(([agents, info, body]) => {
+      if (!live) return;
+      if (agents.status === "fulfilled") setAgent(agents.value.find((item) => item.id === id) ?? null);
+      setHarness(info.status === "fulfilled" ? info.value : null);
+      if (body.status === "fulfilled") {
+        setProfile(body.value.profile ?? null);
+        setMemories(body.value.memories);
+        setLessons(body.value.lessons);
+        setDecisions(body.value.decisions);
+      }
+      setLoaded(true);
     });
+    return () => {
+      live = false;
+    };
   }, [id]);
 
-  if (!agent) return <div className="h-40 animate-pulse rounded-2xl bg-muted" />;
+  if (loaded && !agent) return <p className="text-sm text-muted-foreground">This agent could not be loaded.</p>;
+  if (!agent || !loaded) return <div className="h-40 animate-pulse rounded-2xl bg-muted" />;
 
   return (
     <div className="flex w-full flex-col gap-4" data-testid="agent-profile">
@@ -67,16 +87,8 @@ export function AgentProfile({ id }: { id: string }) {
           <p className="text-sm text-muted-foreground">{agent.responsibility}</p>
         </div>
       </div>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section className="rounded-2xl border border-border bg-card p-4">
-          <h3 className="font-semibold">Model</h3>
-          <p className="mt-2 text-sm">{agent.model}</p>
-          <p className="mt-2 text-sm text-muted-foreground">{agent.why}</p>
-          <p className="mt-2 text-sm text-muted-foreground">{agent.fit}</p>
-          <p className="mt-2 text-sm">About ${agent.budgetUsd.toFixed(2)} on a Calendly run.</p>
-          <p className="mt-2 text-sm text-muted-foreground">Free fallback: {agent.fallbacks.at(-1)}</p>
-          <p className="mt-2 text-sm">Tools: {agent.tools === "none" ? "none" : "Tool Gateway"}</p>
-        </section>
+      {profile && harness ? <AgentHarness profile={profile} guardrails={harness.guardrails} mcp={harness.mcp} modelTools={harness.modelTools} /> : null}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="rounded-2xl border border-border bg-card p-4">
           <h3 className="font-semibold">Memory</h3>
           <p className="mt-2 text-sm text-muted-foreground">Stored in Neon tables agent_memories, agent_lessons, and agent_decisions. Kept with the account.</p>

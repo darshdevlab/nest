@@ -6,7 +6,7 @@ const models: Record<string, string> = {
   orchestrator: "openai/gpt-6.1-terra",
   "doc-reader": "anthropic/claude-haiku-5.5",
   architect: "openai/gpt-6.2-sol",
-  developer: "moonshotai/kimi-k3.1-pro",
+  developer: "qwen/qwen3-coder",
   tester: "openai/gpt-6.1-terra",
   qa: "google/gemini-4-hydrogen",
   devops: "openai/gpt-6-luna",

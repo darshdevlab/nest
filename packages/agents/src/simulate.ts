@@ -113,10 +113,10 @@ function gates(kind: DemoScenario): SimGate[] {
     },
     {
       id: "spend",
-      name: "Spend cap $1",
+      name: "Spend cap $2.50",
       status: over ? "fail" : "pass",
-      why: over ? "Simulated spend is $1.20, over the $1 review line." : "Simulated spend is $0.04, under $1.",
-      evidence: over ? "$1.2000 simulated" : "$0.0400 simulated",
+      why: over ? "Simulated spend is $2.80, over the $2.50 review line." : "Simulated spend is $0.04, under $2.50.",
+      evidence: over ? "$2.8000 simulated" : "$0.0400 simulated",
       simulated: true,
     },
     {
@@ -167,7 +167,7 @@ export function simulationPlan(kind: DemoScenario): SimPlan {
 
 export async function startSimulation(
   store: Store,
-  input: { userId: string; owner: string; scenario: DemoScenario },
+  input: { userId: string; owner: string; scenario: DemoScenario; name?: string },
 ): Promise<Run> {
   const halted = await store.halt(input.userId);
   const integrationId = randomUUID();
@@ -181,7 +181,7 @@ export async function startSimulation(
     steps.push(step("devops", "Promoted v2. v1 stays available for rollback. Simulated."));
     steps.push(step("monitor", "Watching production syncs. Simulated."));
   } else {
-    steps.push(step("orchestrator", "Spend crossed $1. A person has to approve promotion. Simulated."));
+    steps.push(step("orchestrator", "Spend crossed $2.50. A person has to approve promotion. Simulated."));
   }
   const run: Run = {
     id: runId,
@@ -223,11 +223,13 @@ export async function startSimulation(
     simulated: true,
     steps,
     product: null,
+    createdAt: new Date().toISOString(),
   };
   await store.saveIntegration({
     id: integrationId,
     userId: input.userId,
     app: "Calendly",
+    name: input.name?.trim() || "Calendly",
     docsUrl: "https://developer.calendly.com/api-docs",
     status: run.state === "MONITOR" ? "Live" : run.state === "HALTED" ? "Halted" : "Waiting approval",
     owner: input.owner,

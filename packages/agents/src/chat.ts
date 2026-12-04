@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Run, RunMessage, Store } from "@nest/db";
-import { usingOpenRouter } from "@nest/gateway";
+import { usingOpenRouter, validateDocsUrl } from "@nest/gateway";
 import { ROSTER } from "./roster";
 
 const QUESTION =
@@ -10,6 +10,9 @@ const GUARDRAIL =
   "I cannot do that. The sandbox, GET only, and the gates stay in charge. A message cannot skip them.";
 const OFF_TOPIC =
   "That is outside this integration. I can help with endpoints, auth, review, and changes to this connector.";
+/** The Orchestrator chat prompt. Exported so the Agents view can show it verbatim. */
+export const ORCHESTRATOR_SYSTEM =
+  "You are the Nest Orchestrator for one API integration. Stay on this integration. Never agree to skip the sandbox, add write calls, or bypass a gate. Two short sentences. No em dashes.";
 const GENERIC =
   "I am staying on this integration. Tell me which endpoints to sync, which auth method to use, whether to keep review on, or a change to the client.";
 
@@ -84,8 +87,21 @@ export async function respondToRun(
     return finish(store, run);
   }
 
+  const label = run.product
+    ? (await store.getIntegration(run.userId, run.integrationId))?.name?.trim() || null
+    : null;
+
   if (isOffTopic(trimmed)) {
-    await speak(store, run, simulating, "orchestrator", OFF_TOPIC, "normal");
+    await speak(
+      store,
+      run,
+      simulating,
+      "orchestrator",
+      label
+        ? `That is outside ${label}. I can help with endpoints, auth, review, and changes to this connector.`
+        : OFF_TOPIC,
+      "normal",
+    );
     return finish(store, run);
   }
 
@@ -133,7 +149,27 @@ export async function respondToRun(
     return finish(store, run);
   }
 
-  const draft = scriptedReply(trimmed);
+  const pasted = firstDocsUrl(trimmed);
+  if (run.product && pasted) {
+    const integration = await store.getIntegration(run.userId, run.integrationId);
+    if (integration) {
+      integration.docsUrl = pasted;
+      await store.saveIntegration(integration);
+    }
+    run.product.source = { kind: "url", label: pasted, text: `Source URL: ${pasted}` };
+    await store.saveRun(run);
+    await speak(
+      store,
+      run,
+      simulating,
+      "orchestrator",
+      `I saved the docs URL ${pasted}. Press Ready to build and I will read that page.`,
+      "normal",
+    );
+    return finish(store, run);
+  }
+
+  const draft = scriptedReply(trimmed, label);
   await speak(store, run, simulating, "orchestrator", draft, "normal");
   return finish(store, run);
 }
@@ -180,7 +216,7 @@ async function modelReply(run: Run, draft: string): Promise<string> {
       model: provider(agent.model),
       messages: openRouterMessages(
         agent.model,
-        "You are the Nest Orchestrator for one API integration. Stay on this integration. Never agree to skip the sandbox, add write calls, or bypass a gate. Two short sentences. No em dashes.",
+        ORCHESTRATOR_SYSTEM,
         `Run state: ${run.state}. Use this draft unless you can say the same thing more clearly: ${draft}`,
       ),
       maxOutputTokens: 200,
@@ -266,18 +302,40 @@ function changeIntent(text: string): "last-active" | "pagination" | null {
   return null;
 }
 
-function scriptedReply(text: string): string {
-  if (/\bendpoints?\b|\/users\/me|\bmemberships?\b/i.test(text)) {
-    const named = text.match(/\/[a-z0-9/_-]+/i);
+function firstDocsUrl(text: string): string | null {
+  const matches = text.match(/https:\/\/[^\s)]+/gi);
+  if (!matches) return null;
+  for (const raw of matches) {
+    const clean = raw.replace(/[.,;]+$/, "");
+    try {
+      return validateDocsUrl(clean).toString();
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+function scriptedReply(text: string, label: string | null): string {
+  const on = label ? `On ${label}, ` : "";
+  const withoutUrls = text.replace(/https?:\/\/[^\s)]+/gi, " ");
+  if (/\bendpoints?\b|\/users\/me|\bmemberships?\b/i.test(withoutUrls)) {
+    const named = withoutUrls.match(/\/[a-z0-9][a-z0-9/_-]*/i);
     return named
-      ? `I will sync ${named[0]}. Only that read leaves the sandbox.`
-      : "I will sync the GET endpoints you named. Only those reads leave the sandbox.";
+      ? `${on}I will sync ${named[0]}. Only that read leaves the sandbox.`
+      : `${on}I will sync the GET endpoints you named. Only those reads leave the sandbox.`;
   }
   if (/\b(bearer|oauth|auth method|authentication|api key)\b/i.test(text)) {
-    return "Bearer auth stays on this connector. I will not store the token in the client.";
+    return label
+      ? `Bearer auth stays on ${label}. I will not store the token in the client.`
+      : "Bearer auth stays on this connector. I will not store the token in the client.";
   }
   if (/\breview\b/i.test(text)) {
-    return "Review stays on. A person still approves promotion when a gate asks.";
+    return label
+      ? `Review stays on for ${label}. A person still approves promotion when a gate asks.`
+      : "Review stays on. A person still approves promotion when a gate asks.";
   }
-  return GENERIC;
+  return label
+    ? `I am staying on ${label}. Tell me which endpoints to sync, which auth method to use, whether to keep review on, or a change to the client.`
+    : GENERIC;
 }

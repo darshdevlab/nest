@@ -12,6 +12,7 @@
     "@base-ui/react": "^1.9.0",
     "@nest/agents": "workspace:*",
     "@nest/api": "workspace:*",
+    "@xyflow/react": "^13.0.3",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "lucide-react": "^1.86.0",

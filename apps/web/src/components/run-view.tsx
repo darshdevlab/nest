@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { usePoll } from "@/lib/use-poll";
 import { motion } from "motion/react";
 import { AgentPortrait } from "@/components/agent-portrait";
 import { RunChat, type ChatMessage } from "@/components/run-chat";
@@ -11,6 +12,7 @@ import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api";
 import { runLabel } from "@/lib/run-label";
 import { CALENDLY_RUN_ESTIMATE, ROSTER } from "@nest/agents/roster";
+import { lastActiveLabel } from "@/lib/last-active";
 
 interface Step {
   id: string;
@@ -57,7 +59,7 @@ interface Run {
   error: string | null;
   simulated: boolean;
   steps: Step[];
-  spec: { app?: string; host?: string; endpoints?: Array<{ method: string; path: string }> } | null;
+  spec: { app?: string; name?: string; host?: string; endpoints?: Array<{ method: string; path: string }> } | null;
   design: { trd?: string; hld?: string; lld?: string } | null;
   plan: { files?: SimFile[]; gates?: Gate[] } | null;
   product: FlowProduct | null;
@@ -82,26 +84,22 @@ export function RunView({ id }: { id: string }) {
   const [shown, setShown] = useState(1);
   const revision = useRef(0);
 
-  useEffect(() => {
-    let stop = false;
-    async function tick() {
-      const seen = revision.current;
-      try {
-        const body = await api<{ run: Run; audit: AuditRow[]; messages: ChatMessage[] }>(`/api/runs/${id}`);
-        if (stop || seen !== revision.current) return;
-        setRun(body.run);
-        setAudit(body.audit);
-        setMessages(body.messages);
-        if (!settled.has(body.run.state)) window.setTimeout(() => void tick(), 1500);
-      } catch (reason) {
-        if (!stop) setError(reason instanceof Error ? reason.message : "Run failed.");
-      }
+  const live = !run || !settled.has(run.state);
+  usePoll(async () => {
+    const seen = revision.current;
+    try {
+      const body = await api<{ run: Run; audit: AuditRow[]; messages: ChatMessage[] }>(`/api/runs/${id}`);
+      if (seen !== revision.current) return body.run.state;
+      setRun(body.run);
+      setAudit(body.audit);
+      setMessages(body.messages);
+      setError(null);
+      return body.run.state;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Run failed.");
+      return "error";
     }
-    void tick();
-    return () => {
-      stop = true;
-    };
-  }, [id]);
+  }, 3_000, { enabled: live, resetKey: id });
 
   const runId = run?.id ?? "";
   const stepCount = run?.steps.length ?? 0;
@@ -240,7 +238,7 @@ export function RunView({ id }: { id: string }) {
         <Card className="gap-4 rounded-[12px] border border-border px-4 py-4 ring-0">
           <h3 className="text-base font-semibold">Spec review</h3>
           <p className="text-sm text-muted-foreground">
-            {run.spec?.app} · {run.spec?.host}
+            {run.spec?.name || run.spec?.app} · {run.spec?.host}
           </p>
           <ul className="text-sm text-foreground">
             {(run.spec?.endpoints ?? []).map((endpoint) => (
@@ -345,7 +343,7 @@ export function RunView({ id }: { id: string }) {
       {!run.product && (run.plan?.files ?? []).length > 0 ? (
         <Card className="gap-3 rounded-[12px] border border-border px-4 py-4 ring-0">
           <h3 className="text-base font-semibold">Generated client</h3>
-          <p className="text-sm text-muted-foreground">Sample output. The shape matches a real run.</p>
+          <p className="text-sm text-muted-foreground">Generated output. The shape matches a real run.</p>
           {run.plan?.files?.map((file) => (
             <div key={file.name}>
               <p className="text-xs font-semibold text-primary">{file.name}</p>
@@ -380,7 +378,7 @@ export function RunView({ id }: { id: string }) {
           <ul className="text-sm">
             {run.records.map((record) => (
               <li key={record.user} data-testid="record-user">
-                {record.user} · {record.licence} · {record.usage} · {record.lastActive}
+                {record.user} · {record.licence} · {record.usage} · {lastActiveLabel(record.lastActive, true)}
               </li>
             ))}
           </ul>

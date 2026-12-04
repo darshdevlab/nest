@@ -5,6 +5,8 @@ import { createContext, useContext, type ReactNode } from "react";
 export interface SimulationMode {
   ready: boolean;
   simulation: boolean;
+  revision: number;
+  switching: boolean;
   llm: "mock" | "openrouter" | null;
   setSimulation: (enabled: boolean) => Promise<void>;
 }
