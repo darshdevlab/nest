@@ -1174,6 +1174,7 @@ function honestIntegration(row: Integration, runs: Run[]) {
   if (!url && (row.status === "Live" || state === "MONITOR" || state === "G2" || state === "ACTIVATE" || state === "MERGE" || state === "NEEDS_GITHUB" || state === "REVIEW")) {
     return { ...row, status: "Waiting for GitHub" as const, lastSync: null };
   }
+  if (state === "INTAKE" && run?.product?.gate === "brief") return { ...row, status: "Waiting approval" as const, lastSync: null };
   if (state === "INTAKE") return { ...row, status: "Starting" as const, lastSync: null };
   if (state === "NEEDS_TOKEN") return { ...row, status: "Needs token" as const, lastSync: null };
   if (state === "G1" || state === "DESIGN") return { ...row, status: "Waiting approval" as const, lastSync: null };
