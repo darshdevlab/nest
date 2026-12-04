@@ -46,19 +46,34 @@ export function AgentProfile({ id }: { id: string }) {
   const [decisions, setDecisions] = useState<Decision[]>([]);
   const [profile, setProfile] = useState<HarnessProfile | null>(null);
   const [harness, setHarness] = useState<HarnessInfo | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    api<Agent[]>("/api/agents").then((rows) => setAgent(rows.find((item) => item.id === id) ?? null));
-    api<HarnessInfo>("/api/agents/harness").then(setHarness).catch(() => setHarness(null));
-    api<{ memories: Memory[]; lessons: Lesson[]; decisions: Decision[]; profile?: HarnessProfile | null }>(`/api/agents/${id}`).then((body) => {
-      setProfile(body.profile ?? null);
-      setMemories(body.memories);
-      setLessons(body.lessons);
-      setDecisions(body.decisions);
+    let live = true;
+    setLoaded(false);
+    void Promise.allSettled([
+      api<Agent[]>("/api/agents"),
+      api<HarnessInfo>("/api/agents/harness"),
+      api<{ memories: Memory[]; lessons: Lesson[]; decisions: Decision[]; profile?: HarnessProfile | null }>(`/api/agents/${id}`),
+    ]).then(([agents, info, body]) => {
+      if (!live) return;
+      if (agents.status === "fulfilled") setAgent(agents.value.find((item) => item.id === id) ?? null);
+      setHarness(info.status === "fulfilled" ? info.value : null);
+      if (body.status === "fulfilled") {
+        setProfile(body.value.profile ?? null);
+        setMemories(body.value.memories);
+        setLessons(body.value.lessons);
+        setDecisions(body.value.decisions);
+      }
+      setLoaded(true);
     });
+    return () => {
+      live = false;
+    };
   }, [id]);
 
-  if (!agent) return <div className="h-40 animate-pulse rounded-2xl bg-muted" />;
+  if (loaded && !agent) return <p className="text-sm text-muted-foreground">This agent could not be loaded.</p>;
+  if (!agent || !loaded) return <div className="h-40 animate-pulse rounded-2xl bg-muted" />;
 
   return (
     <div className="flex w-full flex-col gap-4" data-testid="agent-profile">

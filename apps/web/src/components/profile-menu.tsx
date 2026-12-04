@@ -60,7 +60,17 @@ export function ProfileMenu({
   }
 
   if (!ready) {
-    return <div data-testid="profile-menu" className="h-16 w-full" />;
+    return (
+      <div data-testid="profile-menu" aria-busy="true" className="flex w-full min-w-0 flex-col gap-3">
+        <div className="h-10 rounded-lg bg-muted" />
+        <div className="h-9 rounded-lg" />
+        <div className="h-9 rounded-lg" />
+        <div className="flex h-[38px] items-center gap-3 px-1">
+          <span className="size-8 shrink-0 rounded-full bg-muted" />
+          <span className="h-3 w-24 rounded bg-muted" />
+        </div>
+      </div>
+    );
   }
 
   return (

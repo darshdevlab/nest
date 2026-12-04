@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { MoreHorizontal } from "lucide-react";
+import { Maximize2, MoreHorizontal } from "lucide-react";
 
 type Tab = "architecture" | "documents" | "github" | "infra" | "keys";
 
@@ -130,30 +130,41 @@ export function WorkspaceCanvas({
                 </button>
               ))}
         </div>
-        <div className="relative">
+        {layout.minimized ? (
           <button
             type="button"
-            aria-label="Canvas actions"
-            data-testid="canvas-menu"
+            aria-label="Show canvas"
+            title="Show canvas"
+            data-testid="canvas-restore"
             className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-tint"
-            onClick={() => setMenu((open) => !open)}
+            onClick={() => update({ minimized: false })}
           >
-            <MoreHorizontal className="size-4" aria-hidden="true" />
+            <Maximize2 className="size-4" aria-hidden="true" />
           </button>
-          {menu ? (
-            <div className="absolute right-0 z-20 mt-1 w-44 rounded-xl border border-border bg-card p-1 shadow-lg">
-              <button type="button" data-testid="canvas-minimize" className="block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold" onClick={() => update({ minimized: true })}>
-                Minimize
-              </button>
-              <button type="button" data-testid="canvas-restore" className="block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold" onClick={() => update({ minimized: false })}>
-                Restore
-              </button>
-              <button type="button" data-testid="canvas-swap" className="block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold" onClick={() => update({ chatLeft: !layout.chatLeft })}>
-                Swap sides
-              </button>
-            </div>
-          ) : null}
-        </div>
+        ) : (
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="Canvas actions"
+              aria-expanded={menu}
+              data-testid="canvas-menu"
+              className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-tint"
+              onClick={() => setMenu((open) => !open)}
+            >
+              <MoreHorizontal className="size-4" aria-hidden="true" />
+            </button>
+            {menu ? (
+              <div className="absolute right-0 z-20 mt-1 w-44 rounded-xl border border-border bg-card p-1 shadow-lg">
+                <button type="button" data-testid="canvas-minimize" className="block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold hover:bg-tint" onClick={() => { setMenu(false); update({ minimized: true }); }}>
+                  Minimize
+                </button>
+                <button type="button" data-testid="canvas-swap" className="block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold hover:bg-tint" onClick={() => { setMenu(false); update({ chatLeft: !layout.chatLeft }); }}>
+                  Swap sides
+                </button>
+              </div>
+            ) : null}
+          </div>
+        )}
       </div>
       {layout.minimized ? null : (
         <div className="nest-scroll min-h-0 flex-1 overflow-y-auto p-4" data-testid="canvas-body">

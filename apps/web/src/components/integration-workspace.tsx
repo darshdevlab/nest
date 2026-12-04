@@ -469,11 +469,11 @@ export function IntegrationWorkspace({ id }: { id: string }) {
           <p className="truncate text-sm font-semibold text-foreground" data-testid="thread-title">
             {integrationName}
           </p>
-          {detail && integrationName !== detail.integration.app ? (
-            <p className="truncate text-xs text-muted-foreground">{detail.integration.app}</p>
-          ) : null}
-          <p className="text-xs text-muted-foreground" data-testid="run-state">
-            {run ? (!product?.pr?.url && ["MONITOR", "G2", "MERGE", "ACTIVATE", "NEEDS_GITHUB"].includes(run.state) ? "Waiting for GitHub access to open the pull request" : runLabel(run.state)) : "Loading"}
+          <p className="truncate text-xs text-muted-foreground">
+            {detail && integrationName !== detail.integration.app ? <span>{detail.integration.app} · </span> : null}
+            <span data-testid="run-state">
+              {run ? (!product?.pr?.url && ["MONITOR", "G2", "MERGE", "ACTIVATE", "NEEDS_GITHUB"].includes(run.state) ? "Waiting for GitHub access to open the pull request" : runLabel(run.state)) : "Loading"}
+            </span>
           </p>
         </div>
         <div className="flex items-center gap-2">

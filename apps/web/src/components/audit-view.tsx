@@ -55,11 +55,11 @@ export function AuditView() {
   const [now, setNow] = useState<number | null>(null);
   const [runCap, setRunCap] = useState(2.5);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const { revision } = useSimulation();
 
   useEffect(() => {
-    setLines([]);
-    setEvents([]);
+    setLoaded(false);
     Promise.all([
       api<SpendLine[]>("/api/spend"),
       api<Integration[]>("/api/integrations"),
@@ -71,8 +71,10 @@ export function AuditView() {
         setIntegrations(apps);
         setEvents(audit);
         setRunCap(budgets.runCapUsd);
+        setError(null);
       })
-      .catch((reason: Error) => setError(reason.message));
+      .catch((reason: Error) => setError(reason.message))
+      .finally(() => setLoaded(true));
   }, [revision]);
 
   useEffect(() => {
@@ -113,7 +115,7 @@ export function AuditView() {
           <div>
             <p className="text-sm text-muted-foreground">Total spend</p>
             <p className="text-3xl font-semibold" data-testid="spend-total">
-              ${total.toFixed(2)}
+              {loaded ? `$${total.toFixed(2)}` : <span className="inline-block h-9 w-24 animate-pulse rounded-lg bg-muted align-middle" />}
             </p>
           </div>
           <label className="text-sm">
@@ -126,11 +128,17 @@ export function AuditView() {
           </label>
         </div>
         <p className="text-sm text-muted-foreground" data-testid="cost-meter">
-          Per-run cap ${runCap.toFixed(2)}. Change it in Settings.
+          {loaded ? `Per-run cap $${runCap.toFixed(2)}. Change it in Settings.` : "Loading spend and the audit log."}
         </p>
       </Card>
       {error ? <p className="text-sm text-error-text">{error}</p> : null}
-      {byIntegration.length === 0 ? <RichEmpty title="No spend yet" body="A line appears only after a model call is billed. Local steps are not charged." preview={["Agent", "Time", "Amount"]} showPlatform /> : null}
+      {!loaded ? (
+        <div className="flex flex-col gap-3" aria-busy="true" data-testid="audit-loading">
+          <div className="h-48 animate-pulse rounded-2xl bg-muted" />
+          <div className="h-64 animate-pulse rounded-2xl bg-muted" />
+        </div>
+      ) : null}
+      {loaded && byIntegration.length === 0 ? <RichEmpty title="No spend yet" body="A line appears only after a model call is billed. Local steps are not charged." preview={["Agent", "Time", "Amount"]} showPlatform /> : null}
       {byIntegration.map((row) => (
         <article key={row.app} className="rounded-2xl border border-border bg-card p-4">
           <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setOpen(open === row.app ? null : row.app)}>
@@ -172,7 +180,7 @@ export function AuditView() {
             : null}
         </article>
       ))}
-      <section>
+      {loaded ? <section>
         <h2 className="mb-2 text-sm font-semibold">Hashed audit log</h2>
         {events.length === 0 ? (
           <RichEmpty title="No audit events" body="Each line will show the time, the actor, the action, and the amount." preview={["Time", "Actor", "Action"]} showPlatform={byIntegration.length > 0} />
@@ -187,7 +195,7 @@ export function AuditView() {
             ))}
           </ul>
         )}
-      </section>
+      </section> : null}
     </div>
   );
 }
