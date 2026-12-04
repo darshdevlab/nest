@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Compass, FlaskConical, LogOut } from "lucide-react";
 import { useSimulation } from "@/components/simulation-context";
 
@@ -19,7 +19,16 @@ export function ProfileMenu({
   const [pending, setPending] = useState(false);
   const [confirmMode, setConfirmMode] = useState<"live" | "test" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { simulation, setSimulation } = useSimulation();
+  const { simulation, setSimulation, switching } = useSimulation();
+
+  useEffect(() => {
+    if (!confirmMode) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setConfirmMode(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [confirmMode]);
   const initials = name
     .split(" ")
     .map((part) => part[0])
@@ -56,7 +65,7 @@ export function ProfileMenu({
 
   return (
     <div data-testid="profile-menu" className="relative flex w-full min-w-0 flex-col gap-3">
-      <div role="group" aria-label="Mode" className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+      <div role="group" aria-label="Mode" aria-busy={switching} className={`grid grid-cols-2 gap-1 rounded-lg bg-muted p-1 ${switching ? "opacity-70" : ""}`}>
         <button
           type="button"
           data-testid="mode-test"
