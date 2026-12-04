@@ -114,8 +114,8 @@ export function IntegrationsView() {
                 <TableRow className="border-border bg-background hover:bg-background">
                   <TableHead className="h-10 px-4 text-xs font-semibold text-muted-foreground">Name</TableHead>
                   <TableHead className="h-10 px-4 text-xs font-semibold text-muted-foreground">Status</TableHead>
-                  <TableHead className="h-10 px-4 text-xs font-semibold text-muted-foreground">Last sync</TableHead>
-                  <TableHead className="h-10 px-4 text-xs font-semibold text-muted-foreground">Owner</TableHead>
+                  <TableHead className="hidden h-10 px-4 text-xs font-semibold text-muted-foreground sm:table-cell">Last sync</TableHead>
+                  <TableHead className="hidden h-10 px-4 text-xs font-semibold text-muted-foreground md:table-cell">Owner</TableHead>
                   <TableHead className="h-10 px-4 text-right">
                     <span className="sr-only">Open</span>
                   </TableHead>
@@ -129,15 +129,16 @@ export function IntegrationsView() {
                       {integration.name && integration.name !== integration.app ? (
                         <div className="text-xs text-muted-foreground">{integration.app}</div>
                       ) : null}
+                      <div className="text-xs text-muted-foreground sm:hidden">Last sync {formatSync(integration.lastSync)}</div>
                     </TableCell>
                     <TableCell className="h-14 px-4">
                       <StatusBadge status={integration.status} />
                     </TableCell>
-                    <TableCell className="h-14 px-4 text-sm text-foreground">
+                    <TableCell className="hidden h-14 px-4 text-sm text-foreground sm:table-cell">
                       {formatSync(integration.lastSync)}
                     </TableCell>
-                    <TableCell className="h-14 px-4 text-sm text-foreground">{integration.owner}</TableCell>
-                    <TableCell className="h-14 px-4 pr-6 text-right">
+                    <TableCell className="hidden h-14 px-4 text-sm text-foreground md:table-cell">{integration.owner}</TableCell>
+                    <TableCell className="h-14 px-4 pr-4 text-right sm:pr-6">
                       <div className="relative inline-flex items-center gap-3">
                         <Link href={`/integrations/${integration.id}`} data-tour="tour-open" className="text-sm leading-5 font-semibold text-primary">
                           Open

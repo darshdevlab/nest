@@ -14,6 +14,9 @@ export function sanitizeUserCopy(body: string): string {
     .replace(/\bsample pull request\b/gi, "pull request")
     .replace(/\bsample\b/gi, "")
     .replace(/\bdummy\b/gi, "")
+    // House style: no em or en dashes in anything Nest shows, including quoted docs and model output.
+    .replace(/(\d)\s*[\u2013\u2014]\s*(\d)/g, "$1 to $2")
+    .replace(/\s*[\u2013\u2014]\s*/g, " - ")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/[ \t]*\n[ \t]*/g, "\n")
     .replace(/\s+([.,])/g, "$1")

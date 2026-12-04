@@ -463,6 +463,41 @@ describe("GitHub token for Test pull requests", () => {
     expect(input.files.some((file) => file.path.includes(".github/workflows"))).toBe(false);
   });
 
+  it("does not merge a Test pull request while CI is pending or failed, and merges once it passes", async () => {
+    const store = resetMemoryStore();
+    await saveGithub(store);
+    mockOpen();
+    withoutServerToken();
+    mergeIntegrationPullRequest.mockReset();
+    mergeIntegrationPullRequest.mockResolvedValue({ sha: "fedcba9876543210" });
+    const planned = await planReady(store);
+    const opened = await decideProduct(store, planned, "approve-plan", "Tester");
+    expect(opened.state).toBe("MERGE");
+    const pending = await decideProduct(store, opened, "approve-merge", "Tester");
+    expect(mergeIntegrationPullRequest).not.toHaveBeenCalled();
+    expect(pending.state).toBe("MERGE");
+    expect(pending.product?.pr.status).toBe("open");
+    readPullRequestChecks.mockResolvedValue({
+      ciUrl: "https://github.com/nest-integrations-demo/integrations/actions/runs/1",
+      status: "fail",
+      checks: [{ name: "Nest integrations", status: "fail" }],
+    });
+    const failed = await decideProduct(store, pending, "approve-merge", "Tester");
+    expect(mergeIntegrationPullRequest).not.toHaveBeenCalled();
+    expect(failed.state).toBe("NEEDS_HUMAN");
+    readPullRequestChecks.mockResolvedValue({
+      ciUrl: "https://github.com/nest-integrations-demo/integrations/actions/runs/2",
+      status: "pass",
+      checks: [{ name: "Nest integrations", status: "pass" }],
+    });
+    failed.state = "MERGE";
+    failed.product!.gate = "merge";
+    const merged = await decideProduct(store, failed, "approve-merge", "Tester");
+    expect(mergeIntegrationPullRequest).toHaveBeenCalledTimes(1);
+    expect(merged.product?.pr.status).toBe("merged");
+    expect(merged.product?.pr.checks.every((check) => check.status === "pass")).toBe(true);
+  });
+
   it("shows the GitHub error when a token is present but the push fails", async () => {
     const store = resetMemoryStore();
     await saveGithub(store);

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { CONNECTIONS, GITHUB_PR_SECRET, GUARDRAILS, MCP_STATEMENT, MODEL_TOOL_STATEMENT, PROFILES, INTEGRATIONS_REPO, advanceLiveDelivery, advanceProductDelivery, githubPushAccess, DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, keyUsage, adoptReusableVendorToken, continueAfterCredentials, credentialFieldsFromDocs, isTokenFieldId, liveCredentialFields, missingCredentialFields, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, integrationTokenHosts, openChat, planPullDetail, respondToRun, rollback, reusableVendorSecret, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation, testOnlyIntegrationIds } from "@nest/agents";
+import { CONNECTIONS, GITHUB_PR_SECRET, GUARDRAILS, MCP_STATEMENT, MODEL_TOOL_STATEMENT, PROFILES, INTEGRATIONS_REPO, advanceLiveDelivery, advanceProductDelivery, githubPushAccess, DEMO_CI_URL, DEMO_MERGE, DEMO_PR_URL, DEMO_REPO, ROSTER, advanceUntilGate, keyUsage, adoptReusableVendorToken, continueAfterCredentials, credentialFieldsFromDocs, isTokenFieldId, liveCredentialFields, missingCredentialFields, decide, decideProduct, demoAlertBody, demoCommits, demoPrCardBody, integrationAlert, integrationPullRequest, integrationSecretHost, integrationTokenHosts, openChat, planPullDetail, respondToRun, rollback, reusableVendorSecret, sanitizeStoredText, sanitizeUserCopy, settleSimulation, startProductRun, startRun, startSimulation, testOnlyIntegrationIds, setRunCapResolver } from "@nest/agents";
+
 import type { ProductAction } from "@nest/agents";
 import { dedupeIntegrations, integrationKey, runWithQueryStat, type Integration, type Run, type RunProduct, type RunSummary, type Store } from "@nest/db";
 import {
@@ -15,6 +16,9 @@ import {
 } from "@nest/gateway";
 import { getAuth } from "./auth";
 import { getBackend, getStore } from "./store";
+
+// Live runs stop at the per-run cap and safety ceiling saved in Settings.
+setRunCapResolver(async (userId) => readBudgets(userId));
 
 export interface AppHooks {
   onRunStarted?: (runId: string) => Promise<void>;
@@ -408,6 +412,10 @@ export function createApp(hooks?: AppHooks) {
       if (!quiet && !run.simulated && run.state === "MERGE" && run.delivery?.prUrl && !run.delivery.mergeSha && run.product?.approval === "auto") {
         Object.assign(run, await advanceLiveDelivery(store, run, 0).catch(() => run));
       }
+      // Automatic Test runs also wait for green CI on their real pull request before merging.
+      if (!quiet && run.simulated && run.state === "MERGE" && run.product?.gate === "merge" && run.delivery?.prUrl && !run.delivery.mergeSha && run.product?.approval === "auto") {
+        Object.assign(run, await advanceProductDelivery(store, run, 0).catch(() => run));
+      }
     }
     if (!simulation && runs.length > 0 && runs.every((run) => run.simulated)) {
       return c.json({ error: "Integration not found." }, 404);
@@ -709,7 +717,9 @@ export function createApp(hooks?: AppHooks) {
   });
 
   app.delete("/secrets/:host", async (c) => {
-    await c.get("store").deleteSecret(c.get("userId"), decodeURIComponent(c.req.param("host")));
+    const revoked = decodeURIComponent(c.req.param("host"));
+    await c.get("store").deleteSecret(c.get("userId"), revoked);
+    await c.get("store").appendAudit({ userId: c.get("userId"), runId: null, agent: "orchestrator", model: null, tool: "revoke_secret", args: { host: revoked }, decision: `Revoked the saved key for ${revoked}.`, costUsd: 0 });
     return c.json(await c.get("store").listSecrets(c.get("userId")));
   });
 
@@ -717,6 +727,7 @@ export function createApp(hooks?: AppHooks) {
     const host = c.req.query("host")?.trim() ?? "";
     if (!host) return c.json({ error: "Host is required." }, 400);
     await c.get("store").deleteSecret(c.get("userId"), host);
+    await c.get("store").appendAudit({ userId: c.get("userId"), runId: null, agent: "orchestrator", model: null, tool: "revoke_secret", args: { host: host }, decision: `Revoked the saved key for ${host}.`, costUsd: 0 });
     return c.json(await c.get("store").listSecrets(c.get("userId")));
   });
 
@@ -879,11 +890,13 @@ export function createApp(hooks?: AppHooks) {
 
   app.delete("/github-token", async (c) => {
     await c.get("store").deleteSecret(c.get("userId"), GITHUB_PR_SECRET);
+    await c.get("store").appendAudit({ userId: c.get("userId"), runId: null, agent: "orchestrator", model: null, tool: "revoke_secret", args: { host: GITHUB_PR_SECRET }, decision: `Revoked the saved GitHub token.`, costUsd: 0 });
     return c.json({ hint: null });
   });
 
   app.delete("/provider-key", async (c) => {
     await c.get("store").deleteProviderKey(c.get("userId"));
+    await c.get("store").appendAudit({ userId: c.get("userId"), runId: null, agent: "orchestrator", model: null, tool: "revoke_secret", args: { host: "openrouter" }, decision: `Revoked the saved OpenRouter key.`, costUsd: 0 });
     return c.json({ hint: null });
   });
 

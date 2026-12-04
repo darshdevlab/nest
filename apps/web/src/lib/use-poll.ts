@@ -6,10 +6,11 @@ import { useEffect, useRef } from "react";
 export function usePoll(
   fn: () => Promise<unknown> | unknown,
   intervalMs: number,
-  options?: { enabled?: boolean; resetKey?: unknown },
+  options?: { enabled?: boolean; resetKey?: unknown; maxMs?: number },
 ) {
   const enabled = options?.enabled !== false;
   const resetKey = options?.resetKey;
+  const maxMs = options?.maxMs ?? 60_000;
   const fnRef = useRef(fn);
   fnRef.current = fn;
 
@@ -31,11 +32,11 @@ export function usePoll(
       try {
         const value = await fnRef.current();
         const next = JSON.stringify(value ?? null);
-        if (previous && next === previous) delay = Math.min(delay * 2, 60_000);
+        if (previous && next === previous) delay = Math.min(delay * 2, maxMs);
         else delay = intervalMs;
         previous = next;
       } catch {
-        delay = Math.min(delay * 2, 60_000);
+        delay = Math.min(delay * 2, maxMs);
       }
       schedule();
     };
@@ -54,5 +55,5 @@ export function usePoll(
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [enabled, intervalMs, resetKey]);
+  }, [enabled, intervalMs, resetKey, maxMs]);
 }

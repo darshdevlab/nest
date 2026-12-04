@@ -75,7 +75,7 @@ export function MonitoringView() {
                 </div>
                 <div>
                   <dt className="text-muted-foreground">Latency p95</dt>
-                  <dd>{row.monitor.latencyP95 === null ? "Not measured" : `${row.monitor.latencyP95} ms`}</dd>
+                  <dd>{!row.monitor.latencyP95 ? "Not measured" : `${row.monitor.latencyP95} ms`}</dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground">Records</dt>
@@ -97,7 +97,7 @@ export function MonitoringView() {
               <ul className="mt-3 flex flex-col gap-1 text-xs text-muted-foreground">
                 {row.monitor.history.map((item) => (
                   <li key={item.at}>
-                    {item.status} · {item.latencyMs} ms · {item.records} rows
+                    {item.status} · {item.latencyMs ? `${item.latencyMs} ms` : "latency not measured"} · {item.records} {item.records === 1 ? "row" : "rows"}
                   </li>
                 ))}
               </ul>

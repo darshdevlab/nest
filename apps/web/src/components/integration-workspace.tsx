@@ -158,7 +158,7 @@ function GithubPanel({ product, hasRun }: { product: ProductState | null; hasRun
           ) : (
             <p className="text-muted-foreground">CI appears when checks finish.</p>
           )}
-          <PullHistory gate={product?.gate} status={pr.status} />
+          <PullHistory gate={product?.gate} status={pr.status} checks={pr.checks} />
           {pr.files?.length ? (
             <ul className="flex flex-col gap-2" data-testid="pr-files">
               {pr.files.map((file) => (
@@ -193,16 +193,16 @@ function GithubPanel({ product, hasRun }: { product: ProductState | null; hasRun
   );
 }
 
-function prStage(gate: string | undefined, status: string | undefined) {
+function prStage(gate: string | undefined, status: string | undefined, checks?: Array<{ status: string }>) {
   if (gate === "done") return "Live";
   if (status === "merged" || gate === "promote") return "Merged";
-  if (gate === "merge") return "Open";
-  return "Closed";
+  if (checks?.length && checks.every((check) => check.status === "pass")) return "CI passed";
+  return "Opened";
 }
 
-function PullHistory({ gate, status }: { gate?: string; status?: string }) {
-  const order = ["Open", "Closed", "Merged", "Live"];
-  const current = prStage(gate, status);
+function PullHistory({ gate, status, checks }: { gate?: string; status?: string; checks?: Array<{ status: string }> }) {
+  const order = ["Opened", "CI passed", "Merged", "Live"];
+  const current = prStage(gate, status, checks);
   const index = order.indexOf(current);
   return (
     <ol className="mt-2 flex flex-wrap gap-1.5" data-testid="pr-history">
@@ -332,7 +332,8 @@ export function IntegrationWorkspace({ id }: { id: string }) {
         return null;
       }),
     settledRun ? 60_000 : 3_000,
-    { enabled: ready, resetKey: `${id}:${revision}` },
+    // While a pull request waits on CI, keep checking often so the merge shows up without a refresh.
+    { enabled: ready, resetKey: `${id}:${revision}`, maxMs: runState === "MERGE" ? 10_000 : 60_000 },
   );
 
   const run = detail?.runs.find((item) => item.id === detail.runId) ?? detail?.runs.at(-1) ?? null;
@@ -555,7 +556,7 @@ export function IntegrationWorkspace({ id }: { id: string }) {
                 </Button>
               </div>
             ) : null}
-            {product?.gate === "merge" ? (
+            {product?.gate === "merge" && product?.pr?.status !== "merged" ? (
               <Button type="button" data-testid="merge-pr" disabled={pending !== null} onClick={() => void act("approve-merge")}>
                 {pending === "approve-merge" ? "Merging" : "Approve merge"}
               </Button>
@@ -839,8 +840,15 @@ function MessageCard({
     );
   }
   if (message.kind === "pr") {
-    const card = parseCard(message.body) as (ProductState["pr"] & { gate?: string; sample?: boolean; commits?: ProductState["commits"]; ciUrl?: string | null }) | null;
-    if (!card) return null;
+    const snapshot = parseCard(message.body) as (ProductState["pr"] & { gate?: string; sample?: boolean; commits?: ProductState["commits"]; ciUrl?: string | null }) | null;
+    if (!snapshot) return null;
+    // A PR card is a snapshot from when it was posted. Show the pull request's current state so an
+    // earlier card never says checks are pending after the PR has merged.
+    const latest = product?.pr;
+    const same = latest && ((snapshot.number && latest.number === snapshot.number) || (snapshot.url && latest.url === snapshot.url));
+    const card = same
+      ? { ...snapshot, status: latest.status, checks: latest.checks?.length ? latest.checks : snapshot.checks, ciUrl: latest.ciUrl ?? snapshot.ciUrl, gate: product?.gate ?? snapshot.gate }
+      : snapshot;
     const commits = card.commits?.length ? card.commits : product?.commits ?? [];
     return (
       <article className="rounded-[12px] border border-border bg-card p-4" data-testid="pr-card">
@@ -866,7 +874,7 @@ function MessageCard({
             ))}
           </ul>
         ) : null}
-        <PullHistory gate={card.gate} status={card.status} />
+        <PullHistory gate={card.gate} status={card.status} checks={card.checks} />
         {commits.length ? (
           <ul className="mt-3 flex flex-col gap-2">
             {commits.map((commit) => (

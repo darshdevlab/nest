@@ -55,7 +55,8 @@ export function DataView() {
     const needle = query.trim().toLowerCase();
     return (records ?? []).filter((row) => !needle || row.user.toLowerCase().includes(needle) || row.licence.toLowerCase().includes(needle));
   }, [records, query]);
-  const pageSize = 4;
+  const pageSize = 10;
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const visible = filtered.slice(page * pageSize, page * pageSize + pageSize);
   const active = filtered.filter((row) => row.usage >= 10).length;
   const chart = [
@@ -84,7 +85,7 @@ export function DataView() {
           ))}
         </SelectField>
         <input
-          className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-card px-3 text-sm"
+          className="h-10 w-full min-w-0 flex-1 basis-full rounded-lg border border-border bg-card px-3 text-sm sm:basis-auto"
           placeholder="Search users"
           value={query}
           onChange={(event) => {
@@ -107,29 +108,32 @@ export function DataView() {
                 <tr>
                   <th className="px-4 py-3 font-medium">User</th>
                   <th className="px-4 py-3 font-medium">Licence</th>
-                  <th className="px-4 py-3 font-medium">Last active</th>
+                  <th className="hidden px-4 py-3 font-medium sm:table-cell">Last active</th>
                   <th className="px-4 py-3 font-medium">Usage</th>
                 </tr>
               </thead>
               <tbody>
                 {visible.map((row) => (
                   <tr key={row.id} className="border-t border-border">
-                    <td className="px-4 py-3">{row.user}</td>
+                    <td className="px-4 py-3 break-all sm:break-normal">
+                      {row.user}
+                      <span className="mt-0.5 block text-xs text-muted-foreground sm:hidden">Last active {lastActiveLabel(row.lastActive)}</span>
+                    </td>
                     <td className="px-4 py-3">{row.licence}</td>
-                    <td className="px-4 py-3">{lastActiveLabel(row.lastActive)}</td>
+                    <td className="hidden px-4 py-3 sm:table-cell">{lastActiveLabel(row.lastActive)}</td>
                     <td className="px-4 py-3">{row.usage}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
             <div className="flex items-center justify-between gap-3 px-6 py-4 text-sm">
-              <button type="button" className="rounded-lg px-3 py-2 font-semibold text-primary" onClick={() => setPage((value) => Math.max(0, value - 1))}>
+              <button type="button" disabled={page === 0} className="rounded-lg px-3 py-2 font-semibold text-primary disabled:cursor-not-allowed disabled:text-muted-foreground" onClick={() => setPage((value) => Math.max(0, value - 1))}>
                 Previous
               </button>
               <span>
-                {page + 1} / {Math.max(1, Math.ceil(filtered.length / pageSize))}
+                {page + 1} / {pageCount}
               </span>
-              <button type="button" className="rounded-lg px-3 py-2 font-semibold text-primary" onClick={() => setPage((value) => value + 1)}>
+              <button type="button" disabled={page >= pageCount - 1} className="rounded-lg px-3 py-2 font-semibold text-primary disabled:cursor-not-allowed disabled:text-muted-foreground" onClick={() => setPage((value) => Math.min(pageCount - 1, value + 1))}>
                 Next
               </button>
             </div>

@@ -69,7 +69,44 @@ function useReducedMotion() {
   return reduce;
 }
 
+const LINK = /(https:\/\/[^\s)]+?)(?=[.,;:]?(?:\s|$|\)))/g;
+
+/** Short, human label for a URL in agent copy, so the chat never shows a raw link. */
+export function linkLabel(url: string) {
+  const pull = url.match(/github\.com\/[^/]+\/[^/]+\/pull\/(\d+)/);
+  if (pull) return `PR #${pull[1]}`;
+  if (/github\.com\/[^/]+\/[^/]+\/actions/.test(url)) return "CI run";
+  const commit = url.match(/github\.com\/[^/]+\/[^/]+\/commit\/([0-9a-f]{7})/);
+  if (commit) return `commit ${commit[1]}`;
+  try {
+    return new URL(url).host;
+  } catch {
+    return "link";
+  }
+}
+
+function friendly(text: string) {
+  return text.replace(LINK, (url) => linkLabel(url));
+}
+
 function RichText({ text }: { text: string }) {
+  const chunks = text.split(LINK);
+  return (
+    <>
+      {chunks.map((chunk, chunkIndex) =>
+        /^https:\/\//.test(chunk) ? (
+          <a key={`${chunk}-${chunkIndex}`} href={chunk} target="_blank" rel="noreferrer" className="font-semibold text-primary underline-offset-2 hover:underline">
+            {linkLabel(chunk)}
+          </a>
+        ) : (
+          <TokenText key={`t-${chunkIndex}`} text={chunk} />
+        ),
+      )}
+    </>
+  );
+}
+
+function TokenText({ text }: { text: string }) {
   const parts = text.split(TOKEN);
   return (
     <>
@@ -87,7 +124,7 @@ function RichText({ text }: { text: string }) {
 }
 
 function oneLine(text: string) {
-  const line = text.replace(/\s+/g, " ").trim();
+  const line = friendly(text).replace(/\s+/g, " ").trim();
   return line.length > 96 ? `${line.slice(0, 93)}...` : line;
 }
 

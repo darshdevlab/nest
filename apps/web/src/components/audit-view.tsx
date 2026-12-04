@@ -42,6 +42,8 @@ interface EventRow {
   decision: string;
   hash: string;
   createdAt?: string;
+  costUsd?: number;
+  model?: string | null;
 }
 
 export function AuditView() {
@@ -179,7 +181,7 @@ export function AuditView() {
             {events.map((event) => (
               <li key={event.id} className="rounded-xl border border-border bg-card px-4 py-3 text-sm">
                 <span className="font-medium">{event.agent}</span> · {event.decision}
-                <span className="mt-1 block text-xs text-muted-foreground" data-testid="audit-event-time">{auditEventWhen(event.createdAt)} · $0.00 if no model call was billed</span>
+                <span className="mt-1 block text-xs text-muted-foreground" data-testid="audit-event-time">{auditEventWhen(event.createdAt)} · {Number(event.costUsd ?? 0) > 0 ? `$${Number(event.costUsd).toFixed(4)} model cost` : "No model cost"}{event.model ? ` · ${event.model}` : ""}</span>
                 <span className="mt-1 block truncate text-xs text-muted-foreground">Hash {event.hash.slice(0, 12)}</span>
               </li>
             ))}

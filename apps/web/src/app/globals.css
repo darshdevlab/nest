@@ -102,7 +102,8 @@
   --sidebar-ring: oklch(0.708 0 0);
 }
 
-[data-mode="test"] {
+[data-mode="test"],
+html:not([data-nest-mode="live"]) [data-mode="boot"] {
   --primary: #6d4cff;
   --primary-hover: #5838e0;
   --primary-foreground: #ffffff;
@@ -123,7 +124,8 @@
   --sidebar-ring: #6d4cff;
 }
 
-[data-mode="test"] header {
+[data-mode="test"] header,
+html:not([data-nest-mode="live"]) [data-mode="boot"] header {
   background: color-mix(in srgb, var(--tint) 72%, var(--card));
 }
 
@@ -171,7 +173,8 @@
   --sidebar-ring: #6d86ff;
 }
 
-.dark [data-mode="test"] {
+.dark [data-mode="test"],
+html.dark:not([data-nest-mode="live"]) [data-mode="boot"] {
   --primary: #c4b5fd;
   --primary-hover: #a78bfa;
   --primary-foreground: #1b1433;

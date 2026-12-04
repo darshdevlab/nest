@@ -83,6 +83,8 @@ export function parseAlertCopy(message: string, fallbackTitle: string): AlertCop
       }
       return clean;
     })
+    // A full 40 character commit SHA is unreadable in chat. Show the short form GitHub uses.
+    .replace(/\b([0-9a-f]{7})[0-9a-f]{33}\b/g, "$1")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\s+([.,])/g, "$1")
     .trim();

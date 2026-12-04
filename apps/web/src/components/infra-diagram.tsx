@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ArrowDown, ArrowRight } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import type { HealthItem, MatrixRow } from "@/components/infra-board";
 
@@ -65,8 +66,8 @@ export function InfraDiagram({
           </button>
         ))}
       </div>
-      <div className="overflow-x-auto">
-        <ol className="flex min-w-[720px] items-stretch gap-2 md:min-w-0 md:grid md:grid-cols-7">
+      <div>
+        <ol className="flex flex-col items-stretch gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-y-3">
           {NODES.map((node, index) => {
             const status = healthOf(health, node.id);
             const here = selected.filter((row) => nodeForPhase(row.phase) === node.id);
@@ -75,12 +76,12 @@ export function InfraDiagram({
             const unhealthy = status === "down" || status === "degraded";
             const color = status === "down" ? "#f04438" : status === "degraded" || status === "unknown" ? "#f79009" : "#12b76a";
             return (
-              <li key={node.id} className="flex min-w-[140px] flex-1 items-center gap-2 md:min-w-0">
+              <li key={node.id} className="flex flex-col items-stretch sm:flex-row sm:items-center">
                 <button
                   type="button"
                   data-testid={`infra-node-${node.id}`}
                   onClick={() => { setNodeId(node.id === nodeId ? null : node.id); setRowId(null); }}
-                  className={`relative flex w-full flex-col gap-1 rounded-2xl border bg-card px-3 py-3 text-left ${nodeId === node.id ? "border-primary" : "border-border"} ${dim ? "opacity-35" : ""}`}
+                  className={`relative flex flex-col gap-1 rounded-2xl border bg-card px-3 py-3 text-left sm:min-h-[104px] sm:w-[156px] ${nodeId === node.id ? "border-primary" : "border-border"} ${dim ? "opacity-35" : ""}`}
                 >
                   <motion.span
                     className="size-2.5 rounded-full"
@@ -100,14 +101,18 @@ export function InfraDiagram({
                   })}
                 </button>
                 {index < NODES.length - 1 ? (
-                  <span className="relative hidden h-1 w-6 shrink-0 overflow-hidden rounded-full bg-border md:block" aria-hidden="true">
-                    {!reduce && !dim ? (
-                      <motion.span
-                        className="absolute top-0 size-1 rounded-full bg-primary"
-                        animate={{ left: ["-10%", "110%"] }}
-                        transition={{ duration: here.length ? 1.1 : 2.4, repeat: Infinity, ease: "linear" }}
-                      />
-                    ) : null}
+                  <span className={`relative flex h-5 items-center justify-center sm:h-auto sm:w-7 sm:shrink-0 ${dim ? "opacity-35" : ""}`} aria-hidden="true" data-testid="infra-arrow">
+                    <ArrowDown className="size-4 text-primary sm:hidden" strokeWidth={2.5} />
+                    <span className="relative hidden h-0.5 w-full overflow-hidden rounded-full bg-primary/40 sm:block">
+                      {!reduce && !dim ? (
+                        <motion.span
+                          className="absolute -top-px size-1 rounded-full bg-primary"
+                          animate={{ left: ["-10%", "110%"] }}
+                          transition={{ duration: here.length ? 1.1 : 2.4, repeat: Infinity, ease: "linear" }}
+                        />
+                      ) : null}
+                    </span>
+                    <ArrowRight className="-ml-2 hidden size-4 shrink-0 text-primary sm:block" strokeWidth={2.5} />
                   </span>
                 ) : null}
               </li>

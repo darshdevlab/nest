@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Bot, Box, Database, GitPullRequest, Globe, Server, Shield } from "lucide-react";
+import { ArrowDown, ArrowRight, Bot, Box, Database, GitPullRequest, Globe, Server, Shield } from "lucide-react";
 
 interface Endpoint {
   method: string;
@@ -58,17 +58,19 @@ export function ArchitectureFlow({
   return (
     <div className="flex flex-col gap-4" data-testid="architecture-panel">
       <h2 className="text-sm font-semibold">Architecture for {name}</h2>
-      <ol className="flex flex-col gap-2 xl:flex-row xl:items-stretch xl:gap-0">
+      <ol className="flex flex-col items-stretch gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-1 sm:gap-y-3" data-testid="architecture-flow">
         {NODES.map((node, index) => (
-          <li key={node.name} className="flex min-w-0 flex-1 flex-col xl:flex-row xl:items-center">
-            <article className="flex min-w-0 flex-1 flex-col gap-1 rounded-2xl border border-border bg-card px-3 py-3">
+          <li key={node.name} className="flex flex-col items-stretch sm:flex-row sm:items-center">
+            <article className="flex flex-col gap-1 rounded-2xl border border-border bg-card px-3 py-3 sm:h-[132px] sm:w-[148px]">
               <span className="flex size-8 items-center justify-center rounded-lg bg-tint text-primary">{node.icon}</span>
-              <p className="text-sm font-semibold">{index === 0 ? source : node.name}</p>
-              <p className="text-xs leading-5 text-muted-foreground">{node.role}</p>
-              <p className="text-xs font-semibold text-primary">In the path</p>
+              <p className="text-sm leading-5 font-semibold break-words">{index === 0 ? source : node.name}</p>
+              <p className="text-xs leading-4 text-muted-foreground">{node.role}</p>
             </article>
             {index < NODES.length - 1 ? (
-              <span className="mx-auto my-1 h-4 w-px bg-border xl:mx-1 xl:h-px xl:w-4" aria-hidden="true" />
+              <span className="flex items-center justify-center py-0.5 text-primary sm:px-0.5 sm:py-0" aria-hidden="true" data-testid="architecture-arrow">
+                <ArrowDown className="size-4 sm:hidden" strokeWidth={2.5} />
+                <ArrowRight className="hidden size-4 sm:block" strokeWidth={2.5} />
+              </span>
             ) : null}
           </li>
         ))}

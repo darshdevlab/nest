@@ -781,6 +781,58 @@ async function scriptedBuild(store: Store, run: Run, automatic: boolean): Promis
   return run;
 }
 
+/**
+ * Reads every check on the pull request head. Returns true only when all of them passed.
+ * A failed check stops the run, a pending one keeps it at the merge step. Fails closed when the
+ * head commit or branch is unknown.
+ */
+async function ciAllowsMerge(store: Store, run: Run, token: string, automatic: boolean, label: string): Promise<boolean> {
+  const product = run.product;
+  const delivery = run.delivery;
+  if (!product || !delivery?.prUrl) return false;
+  if (!product.pr.branch || !delivery.headSha) {
+    run.state = "NEEDS_HUMAN";
+    run.error = `I could not read the CI checks for ${delivery.prUrl}, so I did not merge it.`;
+    await talk(store, run, "devops", run.error, "activity");
+    await store.saveRun(run);
+    return false;
+  }
+  const { readPullRequestChecks, formatCheckSummary } = await import("./github");
+  const previous = delivery.ci;
+  const latest = await readPullRequestChecks({
+    number: delivery.number,
+    sha: delivery.headSha,
+    branch: product.pr.branch,
+    token,
+    requireWorkflow: "Nest integrations",
+  });
+  const listed = latest.checks.length ? latest.checks : [{ name: "CI", status: latest.status }];
+  const summary = formatCheckSummary(listed, latest.status);
+  product.pr = { ...product.pr, ciUrl: latest.ciUrl ?? product.pr.ciUrl, checks: listed };
+  run.delivery = { ...delivery, ci: latest.status };
+  if (latest.status === "pass") return true;
+  if (latest.status === "fail") {
+    run.state = "NEEDS_HUMAN";
+    run.error = `CI failed on ${delivery.prUrl}. ${summary}`;
+    const failing = await store.getIntegration(run.userId, run.integrationId);
+    if (failing) {
+      failing.status = "Failing";
+      await store.saveIntegration(failing);
+    }
+    await talk(store, run, "devops", `CI failed on ${delivery.prUrl}. ${summary} I did not merge it.`, "activity");
+    await notify(store, run.userId, run.integrationId, "warning", "ci", `CI failed for ${label}.`);
+  } else {
+    run.state = "MERGE";
+    product.gate = "merge";
+    if (!automatic || previous !== "pending") {
+      await talk(store, run, "orchestrator", `CI is still running on ${delivery.prUrl}. ${summary} I will merge it once every check has passed.`);
+    }
+  }
+  await rememberPullRequest(store, run);
+  await store.saveRun(run);
+  return false;
+}
+
 async function scriptedMerge(store: Store, run: Run, automatic: boolean): Promise<Run> {
   const product = run.product;
   if (!product) return run;
@@ -792,8 +844,19 @@ async function scriptedMerge(store: Store, run: Run, automatic: boolean): Promis
     return run;
   }
   const { mergeIntegrationPullRequest } = await import("./github");
-  const merged = await mergeIntegrationPullRequest(delivery.number, fetch, token);
   const label = await integrationLabel(store, run);
+  // Test runs open a real pull request too, so they merge on green CI only, like Live runs.
+  if (!(await ciAllowsMerge(store, run, token, automatic, label))) return run;
+  let merged: { sha: string };
+  try {
+    merged = await mergeIntegrationPullRequest(delivery.number, fetch, token);
+  } catch (error) {
+    run.state = "NEEDS_HUMAN";
+    run.error = `GitHub did not merge ${delivery.prUrl}: ${error instanceof Error ? error.message : "unknown error"}`;
+    await talk(store, run, "devops", run.error, "activity");
+    await store.saveRun(run);
+    return run;
+  }
   product.pr = {
     ...product.pr,
     title: product.pr.title || `Read ${label} users and memberships`,
@@ -1005,9 +1068,24 @@ interface LiveState {
   lastSandboxFailures?: string[];
   loops: number;
   models: Record<string, string>;
+  /** The per-run cap that applied at the last check, in USD. */
+  capUsd?: number;
 }
 
+/** Used only when no account budget can be read. The account's Settings cap normally decides. */
 const LIVE_RUN_CAP_USD = 1.5;
+type RunCapResolver = (userId: string) => Promise<{ runCapUsd: number; safetyCeilingUsd: number } | null>;
+let runCapResolver: RunCapResolver | null = null;
+/** The API registers this so Live runs stop at the per-run cap and safety ceiling saved in Settings. */
+export function setRunCapResolver(resolver: RunCapResolver | null) {
+  runCapResolver = resolver;
+}
+export async function liveRunCapUsd(userId: string): Promise<number> {
+  const budgets = runCapResolver ? await runCapResolver(userId).catch(() => null) : null;
+  if (!budgets) return LIVE_RUN_CAP_USD;
+  const cap = Math.min(Number(budgets.runCapUsd) || LIVE_RUN_CAP_USD, Number(budgets.safetyCeilingUsd) || 5);
+  return Number(cap.toFixed(2));
+}
 /** Vercel Sandbox or Tool Gateway errors. The generated code cannot fix these. */
 const PLATFORM_ERROR = /did not start|Token leaked|Sandbox failed|Status code \d+ is not ok|injection rule|network policy|usage limit/i;
 
@@ -1079,8 +1157,14 @@ async function liveStop(store: Store, run: Run, message: string): Promise<Run> {
   return run;
 }
 
-function overCap(run: Run) {
-  return run.costUsd >= LIVE_RUN_CAP_USD;
+async function overCap(run: Run) {
+  const cap = await liveRunCapUsd(run.userId);
+  liveState(run).capUsd = cap;
+  return run.costUsd >= cap;
+}
+
+function capLine(run: Run) {
+  return `$${(liveState(run).capUsd ?? LIVE_RUN_CAP_USD).toFixed(2)}`;
 }
 
 function liveCredentialField(spec: LiveSpec): CredentialField {
@@ -1165,7 +1249,7 @@ async function liveReady(store: Store, run: Run): Promise<Run> {
         return liveStop(store, run, `I could not read the docs at ${product.source.label}. ${error instanceof Error ? error.message : ""}`.trim());
       }
     }
-    if (overCap(run)) return liveStop(store, run, `This run reached its $${LIVE_RUN_CAP_USD} model cap. I stopped before the Doc Reader.`);
+    if (await overCap(run)) return liveStop(store, run, `This run reached its ${capLine(run)} per-run cap from Settings. I stopped before the Doc Reader.`);
     let call: ModelCall<Partial<LiveSpec>>;
     try {
       call = await callModel<Partial<LiveSpec>>({
@@ -1217,7 +1301,7 @@ async function liveReady(store: Store, run: Run): Promise<Run> {
   }
   if (!state.design) {
     run.state = "DESIGN";
-    if (overCap(run)) return liveStop(store, run, `This run reached its $${LIVE_RUN_CAP_USD} model cap. I stopped before the Architect.`);
+    if (await overCap(run)) return liveStop(store, run, `This run reached its ${capLine(run)} per-run cap from Settings. I stopped before the Architect.`);
     let call: ModelCall<Partial<LiveDesign>>;
     try {
       call = await callModel<Partial<LiveDesign>>({
@@ -1353,7 +1437,7 @@ async function liveBuild(store: Store, run: Run, deadline = Date.now() + 280_000
         await store.saveRun(run);
         return liveStop(store, run, "The Developer needs a fresh request window. Press Ready to build to continue from the last good step.");
       }
-      if (overCap(run)) return liveStop(store, run, `This run reached its $${LIVE_RUN_CAP_USD} model cap. I stopped before the Developer.`);
+      if (await overCap(run)) return liveStop(store, run, `This run reached its ${capLine(run)} per-run cap from Settings. I stopped before the Developer.`);
       const repair = state.files?.length && state.contract
         ? `\n\nYour previous files failed these sandbox checks. Fix them and return all four files again.\nFailures: ${failures.join("; ")}\nIf Followed page 2 failed, paginate did not request the next page. After each list response, if the Link header has rel="next", follow that URL or request the same list path with that query, for example page=2. Do not stop after one page when a next page exists.\nPrevious files:\n${JSON.stringify(state.files)}`
         : "";
@@ -1494,7 +1578,7 @@ async function liveVerify(store: Store, run: Run, ciphertext: string, deadline: 
   });
   const liveError = report.error ?? report.checks.filter((check) => !check.pass).map((check) => check.detail).join(", ");
   // A 401 means the token is wrong. Anything else that the real API returned is a code problem the Developer can fix.
-  const codeProblem = !report.ok && Boolean(report.error) && !/HTTP 401/i.test(liveError) && !PLATFORM_ERROR.test(liveError) && state.loops < 5 && !overCap(run);
+  const codeProblem = !report.ok && Boolean(report.error) && !/HTTP 401/i.test(liveError) && !PLATFORM_ERROR.test(liveError) && state.loops < 5 && !(await overCap(run));
   if (codeProblem) {
     state.liveFailure = `${liveError}. Recent requests: ${report.logs.slice(-8).join(" | ")}`.slice(0, 1200);
     state.contract = { ...(state.contract ?? report), ok: false };
@@ -1655,7 +1739,15 @@ async function liveMergeWith(store: Store, run: Run, token: string, automatic: b
   if (!product || !delivery?.prUrl) return run;
   const { mergeIntegrationPullRequest, readPullRequestChecks, formatCheckSummary } = await import("./github");
   const label = await integrationLabel(store, run);
-  if (product.pr.branch && delivery.headSha) {
+  if (!product.pr.branch || !delivery.headSha) {
+    // Fail closed: never merge without reading the checks on the head commit.
+    run.state = "NEEDS_HUMAN";
+    run.error = `I could not read the CI checks for ${delivery.prUrl}, so I did not merge it.`;
+    await talk(store, run, "devops", run.error, "activity");
+    await store.saveRun(run);
+    return run;
+  }
+  {
     const latest = await readPullRequestChecks({
       number: delivery.number,
       sha: delivery.headSha,

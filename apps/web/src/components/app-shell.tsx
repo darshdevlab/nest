@@ -30,6 +30,16 @@ const nav = [
   { href: "/settings", label: "Settings", icon: KeyRound, tour: "tour-settings" },
 ] as const;
 
+/** Remembers the last mode so the next page paints in the right colours before the session loads. */
+function rememberMode(simulation: boolean) {
+  try {
+    window.localStorage.setItem("nest-mode", simulation ? "test" : "live");
+    document.documentElement.setAttribute("data-nest-mode", simulation ? "test" : "live");
+  } catch {
+    /* storage can be blocked */
+  }
+}
+
 export type NavHref = (typeof nav)[number]["href"];
 
 export function AppShell({
@@ -87,12 +97,22 @@ export function AppShell({
         setLlm(session.llm);
         setTourCompleted(session.tourCompleted);
         setSimulation(session.simulation);
+        rememberMode(session.simulation);
         setReady(true);
       })
       .catch((reason: Error) => {
         if (reason instanceof ApiError && reason.status === 401) window.location.replace("/");
       });
   }, []);
+
+  useEffect(() => {
+    if (!drawer) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDrawer(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawer]);
 
   async function updateSimulation(enabled: boolean) {
     const previous = simulation;
@@ -104,6 +124,7 @@ export function AppShell({
         body: JSON.stringify({ enabled }),
       });
       setSimulation(body.enabled);
+      rememberMode(body.enabled);
       setRevision((value) => value + 1);
       if (/^\/integrations\/[^/]+/.test(pathname)) window.location.assign("/integrations");
       api<{ count: number }>("/api/alerts/unread-count")
@@ -120,23 +141,34 @@ export function AppShell({
     <SimulationProvider value={{ ready, simulation, revision, switching, llm, setSimulation: updateSimulation }}>
     <ProfileProvider name={name} email={email}>
     <ToastProvider>
-    <div data-mode={simulation ? "test" : "live"} className="flex h-dvh overflow-hidden border-t-[3px] border-primary">
+    <div data-mode={!ready ? "boot" : simulation ? "test" : "live"} className="flex h-dvh overflow-hidden border-t-[3px] border-primary">
       {drawer ? (
-        <div className="fixed inset-0 z-40 md:hidden">
+        <div className="fixed inset-0 z-40 lg:hidden">
           <button type="button" aria-label="Close menu" className="absolute inset-0 bg-[#142033]/40" onClick={() => setDrawer(false)} />
           <aside className="relative flex h-dvh w-72 max-w-[85vw] flex-col bg-sidebar text-sidebar-foreground" data-testid="nav-drawer">
             <div className="flex h-16 items-center justify-between px-4">
-              <span className="text-base font-semibold">Nest</span>
+              <span className="flex items-center gap-2 text-base font-semibold"><NestMark size={32} />Nest</span>
               <button type="button" aria-label="Close menu" onClick={() => setDrawer(false)} className="flex size-8 items-center justify-center rounded-lg">
                 <X className="size-5" aria-hidden="true" />
               </button>
             </div>
             <nav className="nest-scroll flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3" aria-label="Primary">
-              {nav.map((item) => (
-                <Link key={item.href} href={item.href} onClick={() => setDrawer(false)} className="flex h-10 items-center rounded-lg px-3 text-sm font-medium">
-                  {item.label}
-                </Link>
-              ))}
+              {nav.map((item) => {
+                const Icon = item.icon;
+                const isActive = item.href === active;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setDrawer(false)}
+                    aria-current={isActive ? "page" : undefined}
+                    className={cn("flex h-11 items-center gap-2 rounded-lg px-3 text-sm font-medium", isActive ? "bg-tint text-primary" : "text-muted-foreground hover:bg-tint/70 hover:text-foreground")}
+                  >
+                    <Icon className="size-5 shrink-0" aria-hidden="true" />
+                    {item.label}
+                  </Link>
+                );
+              })}
             </nav>
             <div className="border-t border-border p-3">
               <ProfileMenu name={name} email={email} organization={organization} role={role} ready={ready && Boolean(name)} />
@@ -144,7 +176,7 @@ export function AppShell({
           </aside>
         </div>
       ) : null}
-      <aside className={cn("hidden h-dvh w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex", simulation && "shadow-[inset_3px_0_0_var(--primary)]")}>
+      <aside className={cn("hidden h-dvh w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground lg:flex", ready && simulation && "shadow-[inset_3px_0_0_var(--primary)]")}>
         <div className="flex h-20 items-center gap-2 border-b border-border px-6">
           <NestMark size={32} />
           <div className="flex min-w-0 flex-col">
@@ -184,10 +216,10 @@ export function AppShell({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-card/80 px-4 backdrop-blur md:px-8">
           <div className="flex items-center gap-3">
-            <button type="button" className="flex size-8 items-center justify-center rounded-lg md:hidden" aria-label="Open menu" data-testid="nav-menu" onClick={() => setDrawer(true)}>
+            <button type="button" className="flex size-8 items-center justify-center rounded-lg lg:hidden" aria-label="Open menu" data-testid="nav-menu" onClick={() => setDrawer(true)}>
               <Menu className="size-5" aria-hidden="true" />
             </button>
-            <span className="md:hidden">
+            <span className="lg:hidden">
               <NestMark size={32} />
             </span>
             <h1 className="text-lg leading-6 font-semibold text-foreground">{title}</h1>

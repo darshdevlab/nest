@@ -531,3 +531,28 @@ describe("api", () => {
     expect(after.reusableKey).toBeNull();
   });
 });
+
+describe("revoke", () => {
+  it("deletes a saved key, never returns it, and writes an audit line", async () => {
+    const email = `revoke-${Date.now()}@example.com`;
+    const { db, store } = await getBackend();
+    await provisionCredential(db, { email, password: "correct-horse", name: "Ada Tester" });
+    const response = await app.request("/api/auth/sign-in/email", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://127.0.0.1:3210" },
+      body: JSON.stringify({ email, password: "correct-horse" }),
+    });
+    const { user } = (await response.json()) as { user: { id: string } };
+    const cookie = (response.headers.getSetCookie?.() ?? []).map((item) => item.split(";")[0]).join("; ");
+    const headers = { cookie, "content-type": "application/json", origin: "http://127.0.0.1:3210" };
+    await store.saveSecret(user.id, "api.example.com", "cipher-text", "••••ab12");
+    const before = (await (await app.request("/api/secrets", { headers: { cookie } })).json()) as Array<Record<string, unknown>>;
+    expect(before).toContainEqual(expect.objectContaining({ host: "api.example.com", hint: "••••ab12" }));
+    expect(JSON.stringify(before)).not.toContain("cipher-text");
+    const removed = await app.request(`/api/secrets/${encodeURIComponent("api.example.com")}`, { method: "DELETE", headers });
+    expect(removed.status).toBe(200);
+    expect(((await removed.json()) as Array<{ host: string }>).some((row) => row.host === "api.example.com")).toBe(false);
+    const audit = (await (await app.request("/api/audit", { headers: { cookie } })).json()) as Array<{ tool: string | null; decision: string }>;
+    expect(audit.some((row) => row.tool === "revoke_secret" && row.decision.includes("api.example.com"))).toBe(true);
+  });
+});

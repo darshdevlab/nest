@@ -12,7 +12,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(process.env.BETTER_AUTH_URL || "http://127.0.0.1:3210"),
   title: "Nest by CloudEagle",
   description:
-    "AI-generated integration builder. Keys stay in the Tool Gateway. Nothing is pushed to GitHub.",
+    "AI-generated integration builder. Keys stay in the Tool Gateway. Code ships as a reviewed pull request.",
   icons: { icon: "/nest-app-icon.jpg" },
   openGraph: {
     title: "Nest by cloudeagle.ai",
@@ -27,7 +27,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="nest-canvas flex min-h-full flex-col">
         <script
           dangerouslySetInnerHTML={{
-            __html: `try{if(localStorage.getItem("nest-theme")==="dark")document.documentElement.classList.add("dark")}catch(e){}`,
+            __html: `try{if(localStorage.getItem("nest-theme")==="dark")document.documentElement.classList.add("dark");var m=localStorage.getItem("nest-mode");if(m)document.documentElement.setAttribute("data-nest-mode",m)}catch(e){}`,
           }}
         />
         {children}
