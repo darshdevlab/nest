@@ -63,7 +63,7 @@ export function InfraBoard({
       <InfraDiagram health={health} rows={rows} />
       <section>
         <h2 className="text-sm font-semibold">Component health</h2>
-        <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {health.map((item) => (
             <article key={item.id} className="rounded-xl border border-border bg-card px-3 py-2" data-testid={`health-${item.id}`}>
               <div className="flex items-center gap-2">

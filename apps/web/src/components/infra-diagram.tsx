@@ -136,7 +136,7 @@ export function StageProgress({ rows }: { rows: MatrixRow[] }) {
         return (
           <div key={row.id}>
             <p className="text-sm font-semibold">{row.name}</p>
-            <ol className="mt-1 flex gap-1 overflow-x-auto">
+            <ol className="mt-1 flex flex-wrap gap-1">
               {STAGES.map((phase, index) => {
                 const state = current < 0 ? "pending" : index < current ? "done" : index === current ? "now" : "pending";
                 return (

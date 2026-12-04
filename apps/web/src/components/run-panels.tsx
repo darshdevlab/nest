@@ -187,7 +187,7 @@ export function RunPanels({
             </li>
           ))}
         </ol>
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div className="rounded-xl bg-tint/60 px-3 py-3 text-sm">
             <p className="font-semibold">Endpoints</p>
             {product.endpoints.map((endpoint) => (

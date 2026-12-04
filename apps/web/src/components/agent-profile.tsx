@@ -88,7 +88,7 @@ export function AgentProfile({ id }: { id: string }) {
         </div>
       </div>
       {profile && harness ? <AgentHarness profile={profile} guardrails={harness.guardrails} mcp={harness.mcp} modelTools={harness.modelTools} /> : null}
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="rounded-2xl border border-border bg-card p-4">
           <h3 className="font-semibold">Memory</h3>
           <p className="mt-2 text-sm text-muted-foreground">Stored in Neon tables agent_memories, agent_lessons, and agent_decisions. Kept with the account.</p>

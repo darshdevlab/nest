@@ -51,7 +51,7 @@ export function MonitoringView() {
           preview={["Integration health", "Success rate", "Latency", "Row count"]}
         />
       ) : null}
-      <div className="grid items-stretch gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-1 items-stretch gap-4 xl:grid-cols-2">
         {rows?.map((row) => (
           <article key={row.integration.id} className="flex h-full flex-col rounded-2xl border border-border bg-card p-4" data-testid="monitoring">
             <div className="flex items-center justify-between gap-2">

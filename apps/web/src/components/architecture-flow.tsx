@@ -75,7 +75,7 @@ export function ArchitectureFlow({
           </li>
         ))}
       </ol>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <article className="rounded-2xl border border-border bg-card p-3">
           <h3 className="text-sm font-semibold">Auth</h3>
           <p className="mt-1 text-sm leading-6 text-muted-foreground">{auth || "Bearer token held in the Tool Gateway."}</p>

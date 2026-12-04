@@ -85,7 +85,7 @@ export function IntegrationsView() {
           <Card className="gap-4 rounded-2xl border border-border bg-card px-5 py-5 ring-0">
             <p className="text-xs font-semibold tracking-wide text-primary uppercase">First-time admin</p>
             <h2 className="text-lg font-semibold">Three steps, then Nest runs the checks.</h2>
-            <ol className="grid gap-3 md:grid-cols-3">
+            <ol className="grid grid-cols-1 gap-3 md:grid-cols-3">
               <li className="flex gap-3 rounded-xl bg-tint/70 p-3">
                 <BookOpen className="size-5 text-primary" aria-hidden="true" />
                 <span className="text-sm">Paste an API docs URL. Nest reads the public page and drafts a read-only client.</span>

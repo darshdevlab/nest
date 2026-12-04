@@ -148,7 +148,7 @@ export function SettingsView() {
   }
 
   return (
-    <div className="grid w-full gap-4 xl:grid-cols-2" data-tour="tour-settings">
+    <div className="grid grid-cols-1 w-full gap-4 xl:grid-cols-2" data-tour="tour-settings">
       <Card className="gap-3 rounded-2xl border border-border p-5 ring-0">
         <h2 className="text-base font-semibold">Profile</h2>
         <p className="text-sm">{profile.name || name || "Loading your profile"}</p>
@@ -226,7 +226,7 @@ export function SettingsView() {
         <h2 className="text-base font-semibold">Spend</h2>
         <p className="text-sm text-muted-foreground">The per-run cap starts at $2.50. Nest checks this number before a run continues. Change it here.</p>
         <form
-          className="grid gap-3 sm:grid-cols-2"
+          className="grid grid-cols-1 gap-3 sm:grid-cols-2"
           onSubmit={(event) => {
             event.preventDefault();
             setPending("budget");

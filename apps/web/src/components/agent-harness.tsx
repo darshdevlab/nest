@@ -165,7 +165,7 @@ export function AgentHarness({ profile, guardrails, mcp, modelTools }: { profile
         <p>{mcp}</p>
         <List items={profile.connections} />
       </Block>
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <Block title="Access: can do"><List items={profile.canDo} /></Block>
         <Block title="Access: cannot do"><List items={profile.cannotDo} /></Block>
       </div>

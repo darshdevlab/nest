@@ -50,7 +50,7 @@ export function RichEmpty({
           ))}
         </ul>
       </section> : null}
-      <section className="grid gap-3 sm:grid-cols-2">
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <article className="rounded-2xl border border-border bg-card p-4">
           <p className="text-sm text-muted-foreground">Spend this month</p>
           <p className="text-2xl font-semibold">{spend}</p>

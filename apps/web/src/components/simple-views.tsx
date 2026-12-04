@@ -128,7 +128,7 @@ export function ArmyView() {
               </li>
             ))}
           </ol>
-          <div className="grid gap-3 md:grid-cols-2" data-tour="army">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2" data-tour="army">
             {roster.map((agent) => (
               <Card key={agent.id} className="rounded-2xl border border-border bg-card ring-0">
                 <button type="button" className="block w-full px-4 py-4 text-left" onClick={() => setOpen(agent)} data-testid={`agent-card-${agent.id}`}>
@@ -217,9 +217,10 @@ export function InfraView() {
     .filter((row) => (row.name || row.app || "").trim().length > 0 && (row.name || row.app) !== "Integration")
     .map((row) => ({ id: row.id, name: row.name || row.app, phase: row.phase || "Doc read", live: row.live === true || row.status === "Live" }));
   return (
-    <div className="grid w-full gap-4 xl:grid-cols-2" data-testid="infra-page" data-tour="tour-infra">
-      <div className="xl:col-span-2 rounded-[12px] border border-border bg-card p-4">
-        <InfraBoard health={payload?.health ?? []} endpoints={payload?.endpoints ?? []} rows={matrix} />
+    <div className="grid grid-cols-1 w-full gap-4 xl:grid-cols-2" data-testid="infra-page" data-tour="tour-infra">
+      <div className="min-w-0 rounded-[12px] border border-border bg-card p-4 xl:col-span-2">
+        {!payload && !error ? <div className="h-[560px] animate-pulse rounded-xl bg-muted" aria-busy="true" data-testid="infra-loading" /> : null}
+        {payload ? <InfraBoard health={payload?.health ?? []} endpoints={payload?.endpoints ?? []} rows={matrix} /> : null}
       </div>
       <PlatformCard title="Vercel Functions">
         <p className="font-semibold">{payload?.functions.name ?? "Vercel Functions"}</p>

@@ -313,3 +313,9 @@ body {
     transition: background-color 9999s ease-out;
   }
 }
+/* Long URLs, hashes and identifiers wrap instead of pushing the chat or canvas sideways. */
+[data-testid="run-chat"] :is(p, li, span, a, h2, h3),
+[data-testid="canvas-body"] :is(p, li, h1, h2, h3, h4, td, th, a),
+[data-testid="mobile-panel"] :is(p, li, h1, h2, h3, h4, td, th, a) {
+  overflow-wrap: break-word;
+}
